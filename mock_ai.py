@@ -1,5 +1,6 @@
 
 
+
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
@@ -8,7 +9,6 @@ app = FastAPI(
     version="0.2.0"
 )
 
-# Counts requests that actually reach the AI service.
 AI_REQUEST_COUNT = 0
 
 
