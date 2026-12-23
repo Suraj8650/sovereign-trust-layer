@@ -1,7 +1,10 @@
 
+
 services:
   gateway:
-    build: ./services/gateway
+    build:
+      context: .
+      dockerfile: Dockerfile
     ports:
       - "8000:8000"
     environment:
@@ -21,29 +24,16 @@ services:
       - --server
       - --addr=0.0.0.0:8181
       - /policies
-    ports:
-      - "8181:8181"
     volumes:
-      - ./policies:/policies:ro
+      - ./trust.rego:/policies/trust.rego:ro
 
   mock-ai:
-    build: ./services/mock-ai
+    build:
+      context: .
+      dockerfile: Dockerfile.mock-ai
     expose:
       - "9000"
 
 volumes:
   audit-data:
-  
-FROM python:3.12-slim
-
-WORKDIR /app
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY main.py .
-
-EXPOSE 8000
-
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 
