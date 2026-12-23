@@ -1,1 +1,66 @@
-# sovereign-trust-layer
+# Sovereign AI Trust Layer — Trust Gateway MVP
+
+A local prototype demonstrating policy checks **before** a request reaches an AI service.
+
+## Flow
+1. Client sends a request to the FastAPI gateway.
+2. Gateway asks Open Policy Agent (OPA) for a decision.
+3. OPA allows or denies the request.
+4. Only allowed requests reach the mock AI service.
+5. Gateway records metadata-only audit events; prompt text is not logged.
+
+**Prototype only:** This is not a certified security product and does not establish GDPR, India's DPDP Act, or other legal compliance. Jurisdiction labels are demo inputs, not legal determinations. Do not submit real personal data, credentials, or confidential information.
+
+## Requirements
+Docker Desktop (or Docker Engine + Compose). No paid AI API key is needed.
+
+## Start
+From the repository root:
+
+```bash
+docker compose up --build
+```
+
+Gateway: `http://localhost:8000`
+
+## Test health
+```bash
+curl http://localhost:8000/health
+```
+
+## Test an allowed request
+```bash
+curl -i -X POST http://localhost:8000/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id":"demo-tenant","jurisdiction":"IN-DPDP","prompt":"Summarize this public product description."}'
+```
+Expected: HTTP 200 and a mock response.
+
+## Test a denied request
+```bash
+curl -i -X POST http://localhost:8000/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id":"demo-tenant","jurisdiction":"IN-DPDP","prompt":"My password is example123."}'
+```
+Expected: HTTP 403. It must not reach the mock AI service.
+
+Unsupported jurisdiction is also denied:
+```bash
+curl -i -X POST http://localhost:8000/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id":"demo-tenant","jurisdiction":"UNKNOWN","prompt":"Hello."}'
+```
+
+## Audit log
+Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, tenant, jurisdiction, decision and reason—not prompt text.
+
+## API
+- `GET /health`
+- `POST /v1/chat` with `tenant_id`, `jurisdiction`, and `prompt`.
+- Demo jurisdiction labels: `IN-DPDP`, `EU-GDPR`.
+
+## Known limitations
+- Keyword-based sensitive-data detection is deliberately basic, not a complete PII detector.
+- No authentication, production tenant isolation, rate limiting, TLS termination, key management, or production-grade audit storage.
+- Caller-supplied jurisdiction is not independently verified.
+- Add integration tests, policy versioning, signed audit records, security review and deployment hardening before any real-data pilot.

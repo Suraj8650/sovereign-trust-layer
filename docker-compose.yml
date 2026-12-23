@@ -1,0 +1,21 @@
+services:
+  gateway:
+    build: ./services/gateway
+    ports: ["8000:8000"]
+    environment:
+      OPA_URL: http://opa:8181
+      MOCK_AI_URL: http://mock-ai:9000
+      AUDIT_LOG_PATH: /var/log/trust/audit.jsonl
+    volumes: ["./data:/var/log/trust"]
+    depends_on: [opa, mock-ai]
+    restart: unless-stopped
+  opa:
+    image: openpolicyagent/opa:1.0.0
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
+    ports: ["8181:8181"]
+    volumes: ["./policies:/policies:ro"]
+    restart: unless-stopped
+  mock-ai:
+    build: ./services/mock-ai
+    expose: ["9000"]
+    restart: unless-stopped
