@@ -1,11 +1,15 @@
 
+
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
 app = FastAPI(
     title="Sovereign Trust Layer Mock AI",
-    version="0.1.0"
+    version="0.2.0"
 )
+
+# Counts requests that actually reach the AI service.
+AI_REQUEST_COUNT = 0
 
 
 class GenerateRequest(BaseModel):
@@ -20,8 +24,18 @@ async def health():
     }
 
 
+@app.get("/stats")
+async def stats():
+    return {
+        "generate_requests": AI_REQUEST_COUNT
+    }
+
+
 @app.post("/generate")
 async def generate(request: GenerateRequest):
+    global AI_REQUEST_COUNT
+    AI_REQUEST_COUNT += 1
+
     return {
         "response": (
             "Mock AI response: Your request passed "
@@ -29,3 +43,4 @@ async def generate(request: GenerateRequest):
             f"Received {len(request.prompt)} characters."
         )
     }
+
