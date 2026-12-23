@@ -1,4 +1,5 @@
 
+
 name: Sovereign Trust Layer Security Tests
 
 on:
@@ -54,6 +55,12 @@ jobs:
           cat /tmp/blocked.json
           test "$CODE" = "403"
 
+      - name: Verify blocked request never reached AI
+        run: |
+          docker compose exec -T mock-ai python -c "import json, urllib.request; data=json.load(urllib.request.urlopen('http://localhost:9000/stats')); print(data); assert data['generate_requests'] == 1, 'Blocked request reached AI or approved request was not forwarded'"
+
+          echo "AI isolation verified."
+
       - name: Verify audit records
         run: |
           docker compose exec -T gateway sh -c \
@@ -91,6 +98,4 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
-      - name: Stop services
-        if: always()
-        run: docker compose down -v
+
