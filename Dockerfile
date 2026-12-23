@@ -1,39 +1,16 @@
 
+FROM python:3.12-slim
 
-services:
-  gateway:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    environment:
-      OPA_URL: http://opa:8181
-      AI_URL: http://mock-ai:9000
-      AUDIT_FILE: /var/log/trust/audit.jsonl
-    depends_on:
-      - opa
-      - mock-ai
-    volumes:
-      - audit-data:/var/log/trust
+WORKDIR /app
 
-  opa:
-    image: openpolicyagent/opa:1.0.0
-    command:
-      - run
-      - --server
-      - --addr=0.0.0.0:8181
-      - /policies
-    volumes:
-      - ./trust.rego:/policies/trust.rego:ro
+COPY requirements.txt .
 
-  mock-ai:
-    build:
-      context: .
-      dockerfile: Dockerfile.mock-ai
-    expose:
-      - "9000"
+RUN pip install --no-cache-dir -r requirements.txt
 
-volumes:
-  audit-data:
+COPY main.py .
+
+EXPOSE 8000
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+
 
