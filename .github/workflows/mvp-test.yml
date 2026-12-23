@@ -1,5 +1,5 @@
 
-name: Sovereign Trust Layer MVP Test
+name: Sovereign Trust Layer Security Tests
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  security-test:
     runs-on: ubuntu-latest
 
     steps:
@@ -29,6 +29,7 @@ jobs:
             fi
             sleep 2
           done
+
           echo "Gateway did not become healthy"
           docker compose logs
           exit 1
@@ -43,7 +44,7 @@ jobs:
           cat /tmp/allowed.json
           test "$CODE" = "200"
 
-      - name: Test blocked request
+      - name: Test blocked sensitive request
         run: |
           CODE=$(curl -s -o /tmp/blocked.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
@@ -53,6 +54,36 @@ jobs:
           cat /tmp/blocked.json
           test "$CODE" = "403"
 
+      - name: Verify audit records
+        run: |
+          docker compose exec -T gateway sh -c \
+            "grep -q '\"decision\": \"allowed\"' /var/log/trust/audit.jsonl"
+
+          docker compose exec -T gateway sh -c \
+            "grep -q '\"decision\": \"denied\"' /var/log/trust/audit.jsonl"
+
+          echo "Allowed and denied decisions were recorded."
+
+      - name: Stop policy engine
+        run: docker compose stop opa
+
+      - name: Verify fail-closed behavior
+        run: |
+          CODE=$(curl -s -o /tmp/opa-down.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/chat \
+            -H "Content-Type: application/json" \
+            -d '{"tenant_id":"demo-tenant","jurisdiction":"IN-DPDP","prompt":"Summarize our public product description."}')
+
+          cat /tmp/opa-down.json
+          test "$CODE" = "503"
+
+      - name: Verify policy outage audit
+        run: |
+          docker compose exec -T gateway sh -c \
+            "grep -q 'policy_engine_unavailable' /var/log/trust/audit.jsonl"
+
+          echo "Policy outage was recorded."
+
       - name: Show logs if failed
         if: failure()
         run: docker compose logs
@@ -60,3 +91,4 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
+ocker compose down -v
