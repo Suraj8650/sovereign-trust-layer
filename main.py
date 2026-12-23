@@ -1,30 +1,57 @@
 
-
 import json
 import os
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
-    version="0.2.0"
+    version="0.3.0"
 )
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 
+try:
+    TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
+except json.JSONDecodeError:
+    raise RuntimeError("TENANT_API_KEYS must contain valid JSON")
+
+if not isinstance(TENANT_API_KEYS, dict) or not all(
+    isinstance(key, str)
+    and key
+    and isinstance(value, str)
+    and value
+    for key, value in TENANT_API_KEYS.items()
+):
+    raise RuntimeError("TENANT_API_KEYS must map non-empty API keys to tenant IDs")
+
 
 class ChatRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid"
+    )
 
-    tenant_id: str = Field(min_length=1, max_length=128)
     jurisdiction: str = Field(min_length=1, max_length=32)
     prompt: str = Field(min_length=1, max_length=10000)
+
+
+def authenticate_tenant(api_key):
+    if not api_key:
+        raise HTTPException(status_code=401, detail="API key required")
+
+    for stored_key, tenant_id in TENANT_API_KEYS.items():
+        if secrets.compare_digest(api_key, stored_key):
+            return tenant_id
+
+    raise HTTPException(status_code=401, detail="Invalid API key")
 
 
 def write_audit(tenant_id, jurisdiction, decision, reason):
@@ -53,17 +80,20 @@ async def health():
 
 
 @app.post("/v1/chat")
-async def chat(request: ChatRequest):
+async def chat(
+    request: ChatRequest,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key")
+):
+    tenant_id = authenticate_tenant(x_api_key)
 
     policy_input = {
         "input": {
-            "tenant_id": request.tenant_id,
+            "tenant_id": tenant_id,
             "jurisdiction": request.jurisdiction,
             "prompt": request.prompt
         }
     }
 
-    # Step 1: Policy check. Fail closed if OPA is unavailable.
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             policy_response = await client.post(
@@ -76,10 +106,8 @@ async def chat(request: ChatRequest):
 
     except (httpx.HTTPError, ValueError):
         write_audit(
-            request.tenant_id,
-            request.jurisdiction,
-            "error",
-            "policy_engine_unavailable"
+            tenant_id, request.jurisdiction,
+            "error", "policy_engine_unavailable"
         )
         raise HTTPException(
             status_code=503,
@@ -92,10 +120,8 @@ async def chat(request: ChatRequest):
         or not isinstance(policy_result.get("reasons"), list)
     ):
         write_audit(
-            request.tenant_id,
-            request.jurisdiction,
-            "error",
-            "invalid_policy_response"
+            tenant_id, request.jurisdiction,
+            "error", "invalid_policy_response"
         )
         raise HTTPException(
             status_code=503,
@@ -107,13 +133,10 @@ async def chat(request: ChatRequest):
         if isinstance(item, str)
     ]
 
-    # Step 2: Denied requests never reach AI.
     if policy_result["allow"] is not True:
         write_audit(
-            request.tenant_id,
-            request.jurisdiction,
-            "denied",
-            ",".join(reasons) or "policy_denied"
+            tenant_id, request.jurisdiction,
+            "denied", ",".join(reasons) or "policy_denied"
         )
         raise HTTPException(
             status_code=403,
@@ -123,7 +146,6 @@ async def chat(request: ChatRequest):
             }
         )
 
-    # Step 3: Approved request reaches AI.
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             ai_response = await client.post(
@@ -135,10 +157,8 @@ async def chat(request: ChatRequest):
 
     except (httpx.HTTPError, ValueError):
         write_audit(
-            request.tenant_id,
-            request.jurisdiction,
-            "error",
-            "ai_service_unavailable"
+            tenant_id, request.jurisdiction,
+            "error", "ai_service_unavailable"
         )
         raise HTTPException(
             status_code=502,
@@ -150,10 +170,8 @@ async def chat(request: ChatRequest):
         or not isinstance(ai_result.get("response"), str)
     ):
         write_audit(
-            request.tenant_id,
-            request.jurisdiction,
-            "error",
-            "invalid_ai_response"
+            tenant_id, request.jurisdiction,
+            "error", "invalid_ai_response"
         )
         raise HTTPException(
             status_code=502,
@@ -161,15 +179,15 @@ async def chat(request: ChatRequest):
         )
 
     write_audit(
-        request.tenant_id,
-        request.jurisdiction,
-        "allowed",
-        "policy_approved"
+        tenant_id, request.jurisdiction,
+        "allowed", "policy_approved"
     )
 
     return {
         "status": "allowed",
+        "tenant_id": tenant_id,
         "trust_decision": "approved",
         "policy_reasons": reasons,
         "response": ai_result["response"]
     }
+
