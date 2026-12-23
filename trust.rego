@@ -1,40 +1,76 @@
+
 package trust
 
 import rego.v1
 
-default decision := {"allow": false, "reason": "policy_no_match"}
+default decision := {
+    "allow": false,
+    "reasons": ["policy_evaluation_failed"]
+}
 
-supported_jurisdictions := {"IN-DPDP", "EU-GDPR"}
-sensitive_markers := {
+supported_jurisdiction if {
+    input.jurisdiction == "IN-DPDP"
+}
+
+supported_jurisdiction if {
+    input.jurisdiction == "EU-GDPR"
+}
+
+sensitive_terms := {
     "password",
-    "api key",
-    "secret key",
-    "social security number",
+    "api_key",
+    "secret_key",
     "credit card number",
+    "social security number"
 }
 
-decision := {"allow": false, "reason": "missing_tenant_id"} if {
-    trim_space(input.tenant_id) == ""
+deny_reasons contains "unsupported_jurisdiction" if {
+    not supported_jurisdiction
 }
 
-decision := {"allow": false, "reason": "unsupported_jurisdiction"} if {
-    not input.jurisdiction in supported_jurisdictions
-}
-
-decision := {"allow": false, "reason": "sensitive_marker_detected"} if {
+deny_reasons contains "sensitive_data_indicator" if {
     prompt := lower(input.prompt)
-    some marker in sensitive_markers
-    contains(prompt, marker)
+    some term in sensitive_terms
+    contains(prompt, term)
 }
 
-decision := {"allow": true, "reason": "policy_allowed"} if {
-    trim_space(input.tenant_id) != ""
-    input.jurisdiction in supported_jurisdictions
-    prompt := lower(input.prompt)
-    not contains_any_sensitive_marker(prompt)
+decision := {
+    "allow": count(deny_reasons) == 0,
+    "reasons": sort(deny_reasons)
+} if {
+    input.tenant_id != ""
+    input.prompt != ""
+    input.jurisdiction != ""
 }
 
-contains_any_sensitive_marker(prompt) if {
-    some marker in sensitive_markers
-    contains(prompt, marker)
+decision := {
+    "allow": false,
+    "reasons": ["missing_required_input"]
+} if {
+    not is_object(input)
 }
+
+decision := {
+    "allow": false,
+    "reasons": ["missing_required_input"]
+} if {
+    is_object(input)
+    not input.tenant_id
+}
+
+decision := {
+    "allow": false,
+    "reasons": ["missing_required_input"]
+} if {
+    is_object(input)
+    not input.prompt
+}
+
+decision := {
+    "allow": false,
+    "reasons": ["missing_required_input"]
+} if {
+    is_object(input)
+    not input.jurisdiction
+}
+
