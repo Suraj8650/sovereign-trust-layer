@@ -91,4 +91,6 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
-ocker compose down -v
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
