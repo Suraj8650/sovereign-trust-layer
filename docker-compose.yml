@@ -1,5 +1,6 @@
 
 
+
 services:
   gateway:
     build:
@@ -12,6 +13,7 @@ services:
       AI_URL: http://mock-ai:9000
       AUDIT_FILE: /var/log/trust/audit.jsonl
       TENANT_API_KEYS: '{"demo-key":"demo-tenant","other-key":"other-tenant"}'
+      ACTION_PERMISSIONS: '[{"tenant_id":"demo-tenant","agent_id":"agent-demo","action":"send_email","resource":"invoice-123","allow_high_risk":false}]'
     depends_on:
       - opa
       - mock-ai
@@ -37,4 +39,5 @@ services:
 
 volumes:
   audit-data:
+
 
