@@ -1,0 +1,169 @@
+
+name: Action Execution Safety Tests
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  execution-safety:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose config
+
+      - name: Build and start services
+        run: docker compose up --build -d
+
+      - name: Wait for gateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Authorize low-risk action
+        run: |
+          CODE=$(curl -s -o /tmp/allow.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+
+          cat /tmp/allow.json
+          test "$CODE" = "200"
+          ID=$(jq -r '.authorization_id' /tmp/allow.json)
+          test "$ID" != "null"
+          echo "ALLOW_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Reject execution without tenant key
+        run: |
+          CODE=$(curl -s -o /tmp/no-key.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
+            -H "Idempotency-Key: no-key-test")
+          test "$CODE" = "401"
+
+      - name: Reject cross-tenant execution
+        run: |
+          CODE=$(curl -s -o /tmp/cross-tenant.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
+            -H "X-API-Key: other-key" \
+            -H "Idempotency-Key: cross-tenant-test")
+          test "$CODE" = "404"
+
+      - name: Execute authorized action in simulation mode
+        run: |
+          CODE=$(curl -s -o /tmp/executed.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "Idempotency-Key: low-risk-execution-001")
+
+          cat /tmp/executed.json
+          test "$CODE" = "200"
+          grep -q '"execution_status":"succeeded"' /tmp/executed.json
+          grep -q '"mode":"simulation"' /tmp/executed.json
+          grep -q '"side_effect_performed":false' /tmp/executed.json
+
+      - name: Block duplicate execution with same key safely
+        run: |
+          CODE=$(curl -s -o /tmp/replay.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "Idempotency-Key: low-risk-execution-001")
+
+          test "$CODE" = "200"
+          grep -q '"replayed":true' /tmp/replay.json
+
+      - name: Block execution with a different key
+        run: |
+          CODE=$(curl -s -o /tmp/duplicate-key.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "Idempotency-Key: low-risk-execution-002")
+
+          test "$CODE" = "409"
+
+      - name: Authorize high-risk action
+        run: |
+          CODE=$(curl -s -o /tmp/high.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
+
+          test "$CODE" = "200"
+          ID=$(jq -r '.authorization_id' /tmp/high.json)
+          APPROVAL=$(jq -r '.approval_id' /tmp/high.json)
+          test "$ID" != "null"
+          test "$APPROVAL" != "null"
+          echo "HIGH_ID=$ID" >> "$GITHUB_ENV"
+          echo "APPROVAL_ID=$APPROVAL" >> "$GITHUB_ENV"
+
+      - name: Block execution while approval is pending
+        run: |
+          CODE=$(curl -s -o /tmp/pending-execution.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$HIGH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "Idempotency-Key: high-risk-pending-001")
+          test "$CODE" = "409"
+
+      - name: Approve high-risk action
+        run: |
+          CODE=$(curl -s -o /tmp/approved.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"approve"}')
+
+          test "$CODE" = "200"
+          grep -q '"status":"approved"' /tmp/approved.json
+
+      - name: Execute approved action in simulation mode
+        run: |
+          CODE=$(curl -s -o /tmp/approved-execution.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$HIGH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "Idempotency-Key: high-risk-approved-001")
+
+          cat /tmp/approved-execution.json
+          test "$CODE" = "200"
+          grep -q '"execution_status":"succeeded"' /tmp/approved-execution.json
+          grep -q '"side_effect_performed":false' /tmp/approved-execution.json
+
+      - name: Verify execution records and audit events
+        run: |
+          docker compose exec -T gateway python -c '
+          import sqlite3
+          db = sqlite3.connect("/var/lib/trust/approvals.db")
+          rows = db.execute(
+              "SELECT status FROM action_executions ORDER BY created_at"
+          ).fetchall()
+          assert len(rows) == 2, rows
+          assert all(row[0] == "succeeded" for row in rows), rows
+
+          events = db.execute(
+              "SELECT event_type FROM execution_events ORDER BY event_id"
+          ).fetchall()
+          names = [row[0] for row in events]
+          assert names.count("execution_started") == 2, names
+          assert names.count("execution_succeeded") == 2, names
+          print("Execution persistence and audit checks passed")
+          '
+
+      - name: Show logs if failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
