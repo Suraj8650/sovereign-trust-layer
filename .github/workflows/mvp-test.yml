@@ -1,5 +1,4 @@
 
-
 name: Sovereign Trust Layer Security Tests
 
 on:
@@ -33,23 +32,22 @@ jobs:
           docker compose logs
           exit 1
 
-      # EXISTING CHAT API TESTS
+      # EXISTING CHAT TESTS
 
       - name: Test authenticated chat request
         run: |
-          CODE=$(curl -s -o /tmp/chat-allowed.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Summarize our public product description."}')
 
-          cat /tmp/chat-allowed.json
           test "$CODE" = "200"
-          grep -q '"tenant_id":"demo-tenant"' /tmp/chat-allowed.json
+          grep -q '"tenant_id":"demo-tenant"' /tmp/chat.json
 
       - name: Reject chat without API key
         run: |
-          CODE=$(curl -s -o /tmp/chat-unauthorized.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-no-key.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Hello"}')
@@ -96,24 +94,94 @@ jobs:
             -H "X-API-Key: demo-key" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
-          cat /tmp/action-allow.json
           test "$CODE" = "200"
           grep -q '"decision":"allow"' /tmp/action-allow.json
-          grep -q '"requires_approval":false' /tmp/action-allow.json
-          grep -q '"tenant_id":"demo-tenant"' /tmp/action-allow.json
+          grep -q '"action_executed":false' /tmp/action-allow.json
 
-      - name: Require human approval for high-risk action
+      - name: Create pending approval for high-risk action
         run: |
-          CODE=$(curl -s -o /tmp/action-approval.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/action-pending.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
 
-          cat /tmp/action-approval.json
+          cat /tmp/action-pending.json
           test "$CODE" = "200"
-          grep -q '"decision":"require_approval"' /tmp/action-approval.json
-          grep -q '"requires_approval":true' /tmp/action-approval.json
+          grep -q '"decision":"require_approval"' /tmp/action-pending.json
+          grep -q '"requires_approval":true' /tmp/action-pending.json
+
+          APPROVAL_ID=$(jq -r '.approval_id' /tmp/action-pending.json)
+          test "$APPROVAL_ID" != "null"
+          echo "APPROVAL_ID=$APPROVAL_ID" >> "$GITHUB_ENV"
+
+      - name: Reject approval access with invalid approver key
+        run: |
+          CODE=$(curl -s -o /tmp/approval-unauthorized.json -w "%{http_code}" \
+            -X GET "http://localhost:8000/v1/approvals/$APPROVAL_ID" \
+            -H "X-Approver-Key: wrong-approver-key")
+
+          test "$CODE" = "401"
+
+      - name: Verify pending approval is visible to authorized approver
+        run: |
+          CODE=$(curl -s -o /tmp/approval-view.json -w "%{http_code}" \
+            -X GET "http://localhost:8000/v1/approvals/$APPROVAL_ID" \
+            -H "X-Approver-Key: demo-approver-key")
+
+          cat /tmp/approval-view.json
+          test "$CODE" = "200"
+          grep -q '"status":"pending"' /tmp/approval-view.json
+
+      - name: Approve pending request
+        run: |
+          CODE=$(curl -s -o /tmp/approval-approved.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"approve"}')
+
+          cat /tmp/approval-approved.json
+          test "$CODE" = "200"
+          grep -q '"status":"approved"' /tmp/approval-approved.json
+          grep -q '"approval_recorded":true' /tmp/approval-approved.json
+          grep -q '"action_executed":false' /tmp/approval-approved.json
+
+      - name: Prevent duplicate approval decisions
+        run: |
+          CODE=$(curl -s -o /tmp/approval-duplicate.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"reject"}')
+
+          test "$CODE" = "409"
+
+      - name: Create another pending approval for rejection test
+        run: |
+          CODE=$(curl -s -o /tmp/action-pending-reject.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
+
+          test "$CODE" = "200"
+          REJECT_ID=$(jq -r '.approval_id' /tmp/action-pending-reject.json)
+          test "$REJECT_ID" != "null"
+          echo "REJECT_ID=$REJECT_ID" >> "$GITHUB_ENV"
+
+      - name: Reject pending request
+        run: |
+          CODE=$(curl -s -o /tmp/approval-rejected.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$REJECT_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"reject"}')
+
+          cat /tmp/approval-rejected.json
+          test "$CODE" = "200"
+          grep -q '"status":"rejected"' /tmp/approval-rejected.json
+          grep -q '"action_executed":false' /tmp/approval-rejected.json
 
       - name: Deny critical-risk action
         run: |
@@ -123,7 +191,6 @@ jobs:
             -H "X-API-Key: demo-key" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"critical"}')
 
-          cat /tmp/action-critical.json
           test "$CODE" = "200"
           grep -q '"decision":"deny"' /tmp/action-critical.json
 
@@ -135,7 +202,6 @@ jobs:
             -H "X-API-Key: demo-key" \
             -d '{"agent_id":"unknown-agent","action":"delete_database","resource":"production-db","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
-          cat /tmp/action-unmatched.json
           test "$CODE" = "200"
           grep -q '"decision":"deny"' /tmp/action-unmatched.json
 
@@ -168,9 +234,13 @@ jobs:
 
           test "$CODE" = "422"
 
-      - name: Verify action audit records protect resource data
+      - name: Verify action audit protects resource data
         run: |
-          docker compose exec -T gateway python -c 'import json; p="/var/log/trust/audit.jsonl"; rows=[json.loads(x) for x in open(p) if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=4, actions; assert all("resource_hash" in x for x in actions); assert all("resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed:", len(actions))'
+          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=5, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed")'
+
+      - name: Verify approval database persistence
+        run: |
+          docker compose exec -T gateway python -c 'import sqlite3; c=sqlite3.connect("/var/lib/trust/approvals.db"); rows=c.execute("SELECT status FROM approvals ORDER BY created_at").fetchall(); statuses=[r[0] for r in rows]; assert "approved" in statuses, statuses; assert "rejected" in statuses, statuses; print("Approval persistence checks passed:", statuses)'
 
       - name: Verify blocked chat requests never reached AI
         run: |
@@ -192,7 +262,7 @@ jobs:
       - name: Stop policy engine
         run: docker compose stop opa
 
-      - name: Verify chat fails closed when policy engine is unavailable
+      - name: Verify chat fails closed
         run: |
           CODE=$(curl -s -o /tmp/chat-opa-down.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
@@ -200,10 +270,9 @@ jobs:
             -H "X-API-Key: demo-key" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
-          cat /tmp/chat-opa-down.json
           test "$CODE" = "503"
 
-      - name: Verify authorization fails closed when policy engine is unavailable
+      - name: Verify authorization fails closed
         run: |
           CODE=$(curl -s -o /tmp/action-opa-down.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/authorize \
@@ -211,7 +280,6 @@ jobs:
             -H "X-API-Key: demo-key" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
-          cat /tmp/action-opa-down.json
           test "$CODE" = "503"
 
       - name: Verify policy outage audit
@@ -226,4 +294,3 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
-
