@@ -1,4 +1,5 @@
 
+
 import json
 import os
 import secrets
@@ -9,10 +10,16 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from action_authorization import (
+    router as action_authorization_router,
+)
+
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
-    version="0.3.0"
+    version="0.4.0"
 )
+
+app.include_router(action_authorization_router)
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
@@ -30,7 +37,9 @@ if not isinstance(TENANT_API_KEYS, dict) or not all(
     and value
     for key, value in TENANT_API_KEYS.items()
 ):
-    raise RuntimeError("TENANT_API_KEYS must map non-empty API keys to tenant IDs")
+    raise RuntimeError(
+        "TENANT_API_KEYS must map non-empty API keys to tenant IDs"
+    )
 
 
 class ChatRequest(BaseModel):
@@ -82,7 +91,10 @@ async def health():
 @app.post("/v1/chat")
 async def chat(
     request: ChatRequest,
-    x_api_key: str | None = Header(default=None, alias="X-API-Key")
+    x_api_key: str | None = Header(
+        default=None,
+        alias="X-API-Key"
+    )
 ):
     tenant_id = authenticate_tenant(x_api_key)
 
@@ -106,8 +118,10 @@ async def chat(
 
     except (httpx.HTTPError, ValueError):
         write_audit(
-            tenant_id, request.jurisdiction,
-            "error", "policy_engine_unavailable"
+            tenant_id,
+            request.jurisdiction,
+            "error",
+            "policy_engine_unavailable"
         )
         raise HTTPException(
             status_code=503,
@@ -120,8 +134,10 @@ async def chat(
         or not isinstance(policy_result.get("reasons"), list)
     ):
         write_audit(
-            tenant_id, request.jurisdiction,
-            "error", "invalid_policy_response"
+            tenant_id,
+            request.jurisdiction,
+            "error",
+            "invalid_policy_response"
         )
         raise HTTPException(
             status_code=503,
@@ -135,8 +151,10 @@ async def chat(
 
     if policy_result["allow"] is not True:
         write_audit(
-            tenant_id, request.jurisdiction,
-            "denied", ",".join(reasons) or "policy_denied"
+            tenant_id,
+            request.jurisdiction,
+            "denied",
+            ",".join(reasons) or "policy_denied"
         )
         raise HTTPException(
             status_code=403,
@@ -157,8 +175,10 @@ async def chat(
 
     except (httpx.HTTPError, ValueError):
         write_audit(
-            tenant_id, request.jurisdiction,
-            "error", "ai_service_unavailable"
+            tenant_id,
+            request.jurisdiction,
+            "error",
+            "ai_service_unavailable"
         )
         raise HTTPException(
             status_code=502,
@@ -170,8 +190,10 @@ async def chat(
         or not isinstance(ai_result.get("response"), str)
     ):
         write_audit(
-            tenant_id, request.jurisdiction,
-            "error", "invalid_ai_response"
+            tenant_id,
+            request.jurisdiction,
+            "error",
+            "invalid_ai_response"
         )
         raise HTTPException(
             status_code=502,
@@ -179,8 +201,10 @@ async def chat(
         )
 
     write_audit(
-        tenant_id, request.jurisdiction,
-        "allowed", "policy_approved"
+        tenant_id,
+        request.jurisdiction,
+        "allowed",
+        "policy_approved"
     )
 
     return {
@@ -190,4 +214,5 @@ async def chat(
         "policy_reasons": reasons,
         "response": ai_result["response"]
     }
+
 
