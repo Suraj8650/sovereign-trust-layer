@@ -1,11 +1,12 @@
 
+
 import hashlib
 import json
 import os
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -18,9 +19,9 @@ router = APIRouter()
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 APPROVAL_DB_PATH = os.getenv(
-    "APPROVAL_DB_PATH",
-    "/var/lib/trust/approvals.db"
+    "APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"
 )
+AUTHORIZATION_TTL_MINUTES = 15
 
 try:
     TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
@@ -31,32 +32,27 @@ except json.JSONDecodeError:
 
 if not isinstance(TENANT_API_KEYS, dict):
     raise RuntimeError("TENANT_API_KEYS must be a JSON object")
-
 if not isinstance(ACTION_PERMISSIONS, list):
     raise RuntimeError("ACTION_PERMISSIONS must be a JSON array")
-
 if not isinstance(APPROVER_API_KEYS, dict):
     raise RuntimeError("APPROVER_API_KEYS must be a JSON object")
 
 if not all(
-    isinstance(key, str) and key
-    and isinstance(value, str) and value
-    for key, value in TENANT_API_KEYS.items()
+    isinstance(k, str) and k and isinstance(v, str) and v
+    for k, v in TENANT_API_KEYS.items()
 ):
     raise RuntimeError("Invalid TENANT_API_KEYS configuration")
 
-for key, value in APPROVER_API_KEYS.items():
+for key, identity in APPROVER_API_KEYS.items():
     if (
         not isinstance(key, str) or not key
-        or not isinstance(value, dict)
-        or not isinstance(value.get("tenant_id"), str)
-        or not value["tenant_id"]
-        or not isinstance(value.get("approver_id"), str)
-        or not value["approver_id"]
+        or not isinstance(identity, dict)
+        or not isinstance(identity.get("tenant_id"), str)
+        or not identity["tenant_id"]
+        or not isinstance(identity.get("approver_id"), str)
+        or not identity["approver_id"]
     ):
-        raise RuntimeError(
-            "APPROVER_API_KEYS must map keys to tenant_id and approver_id"
-        )
+        raise RuntimeError("Invalid APPROVER_API_KEYS configuration")
 
 if not {
     value["tenant_id"] for value in APPROVER_API_KEYS.values()
@@ -65,10 +61,7 @@ if not {
 
 
 class ActionRequest(BaseModel):
-    model_config = ConfigDict(
-        str_strip_whitespace=True,
-        extra="forbid"
-    )
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     agent_id: str = Field(min_length=1, max_length=128)
     action: str = Field(min_length=1, max_length=128)
@@ -78,13 +71,8 @@ class ActionRequest(BaseModel):
     context: str | None = Field(default=None, max_length=1000)
 
     def validate_risk(self):
-        if self.risk_level not in {
-            "low", "medium", "high", "critical"
-        }:
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid risk_level"
-            )
+        if self.risk_level not in {"low", "medium", "high", "critical"}:
+            raise HTTPException(status_code=422, detail="Invalid risk_level")
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -104,9 +92,9 @@ def get_database():
     return connection
 
 
-def initialize_approval_database():
-    with get_database() as connection:
-        connection.execute("""
+def initialize_database():
+    with get_database() as db:
+        db.execute("""
             CREATE TABLE IF NOT EXISTS approvals (
                 approval_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
@@ -124,11 +112,11 @@ def initialize_approval_database():
                 decided_by TEXT
             )
         """)
-        connection.execute("""
+        db.execute("""
             CREATE INDEX IF NOT EXISTS idx_approvals_tenant_status
             ON approvals (tenant_id, status)
         """)
-        connection.execute("""
+        db.execute("""
             CREATE TABLE IF NOT EXISTS approval_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 approval_id TEXT NOT NULL,
@@ -139,113 +127,159 @@ def initialize_approval_database():
                 timestamp TEXT NOT NULL
             )
         """)
-        connection.execute("""
+        db.execute("""
             CREATE INDEX IF NOT EXISTS idx_approval_events_id
             ON approval_events (approval_id, event_id)
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS action_authorizations (
+                authorization_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                agent_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                resource_hash TEXT NOT NULL,
+                jurisdiction TEXT NOT NULL,
+                risk_level TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                approval_id TEXT,
+                policy_version TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_authorizations_tenant
+            ON action_authorizations (tenant_id, authorization_id)
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS action_executions (
+                execution_id TEXT PRIMARY KEY,
+                authorization_id TEXT NOT NULL UNIQUE,
+                tenant_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                status TEXT NOT NULL
+                    CHECK(status IN ('started', 'succeeded', 'failed')),
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                completed_at TEXT,
+                UNIQUE(tenant_id, idempotency_key)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS execution_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL,
+                authorization_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                details_json TEXT NOT NULL
+            )
+        """)
 
 
-initialize_approval_database()
+initialize_database()
 
 
 def authenticate_tenant(api_key):
     if not api_key:
         raise HTTPException(status_code=401, detail="API key required")
-
     for stored_key, tenant_id in TENANT_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
             return tenant_id
-
     raise HTTPException(status_code=401, detail="Invalid API key")
 
 
 def authenticate_approver(api_key):
     if not api_key:
-        raise HTTPException(
-            status_code=401,
-            detail="Approver API key required"
-        )
-
+        raise HTTPException(status_code=401, detail="Approver API key required")
     for stored_key, identity in APPROVER_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
             return identity["tenant_id"], identity["approver_id"]
+    raise HTTPException(status_code=401, detail="Invalid approver API key")
 
-    raise HTTPException(
-        status_code=401,
-        detail="Invalid approver API key"
-    )
+
+def resource_digest(resource):
+    return hashlib.sha256(resource.encode("utf-8")).hexdigest()
 
 
 def write_action_audit(
-    tenant_id, request, decision, reasons, policy_version
+    tenant_id, agent_id, action, resource_hash,
+    risk_level, decision, reasons, policy_version
 ):
-    resource_hash = hashlib.sha256(
-        request.resource.encode("utf-8")
-    ).hexdigest()
-
     record = {
         "timestamp": utc_now(),
         "event": "action_authorization",
         "tenant_id": tenant_id,
-        "agent_id": request.agent_id,
-        "action": request.action,
+        "agent_id": agent_id,
+        "action": action,
         "resource_hash": resource_hash,
-        "risk_level": request.risk_level,
+        "risk_level": risk_level,
         "decision": decision,
         "reasons": reasons,
         "policy_version": policy_version,
     }
-
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(record) + "\n")
 
 
-def create_pending_approval(
-    tenant_id, request, reasons, policy_version
-):
+def create_pending_approval(tenant_id, request, reasons, policy_version):
     approval_id = str(uuid.uuid4())
-    resource_hash = hashlib.sha256(
-        request.resource.encode("utf-8")
-    ).hexdigest()
     created_at = utc_now()
 
-    with get_database() as connection:
-        connection.execute(
-            """
+    with get_database() as db:
+        db.execute("""
             INSERT INTO approvals (
                 approval_id, tenant_id, agent_id, action,
                 resource_hash, jurisdiction, risk_level, status,
                 reasons_json, policy_version, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
-            """,
-            (
-                approval_id,
-                tenant_id,
-                request.agent_id,
-                request.action,
-                resource_hash,
-                request.jurisdiction,
-                request.risk_level,
-                json.dumps(reasons),
-                policy_version,
-                created_at,
-            )
-        )
-        connection.execute(
-            """
+        """, (
+            approval_id, tenant_id, request.agent_id, request.action,
+            resource_digest(request.resource), request.jurisdiction,
+            request.risk_level, json.dumps(reasons), policy_version,
+            created_at
+        ))
+        db.execute("""
             INSERT INTO approval_events (
                 approval_id, tenant_id, event_type,
                 actor_id, decision, timestamp
             )
             VALUES (?, ?, 'created', 'system', NULL, ?)
-            """,
-            (approval_id, tenant_id, created_at)
-        )
+        """, (approval_id, tenant_id, created_at))
 
     return approval_id
+
+
+def store_authorization(
+    authorization_id, tenant_id, request, decision,
+    approval_id, policy_version
+):
+    created_at = datetime.now(timezone.utc)
+    expires_at = (
+        created_at + timedelta(minutes=AUTHORIZATION_TTL_MINUTES)
+    ).isoformat()
+
+    with get_database() as db:
+        db.execute("""
+            INSERT INTO action_authorizations (
+                authorization_id, tenant_id, agent_id, action,
+                resource_hash, jurisdiction, risk_level, decision,
+                approval_id, policy_version, created_at, expires_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            authorization_id, tenant_id, request.agent_id,
+            request.action, resource_digest(request.resource),
+            request.jurisdiction, request.risk_level, decision,
+            approval_id, policy_version, created_at.isoformat(),
+            expires_at
+        ))
+
+    return expires_at
 
 
 def approval_response(row):
@@ -264,6 +298,48 @@ def approval_response(row):
         "decided_at": row["decided_at"],
         "decided_by": row["decided_by"],
     }
+
+
+async def evaluate_current_policy(row):
+    policy_input = {
+        "input": {
+            "tenant_id": row["tenant_id"],
+            "agent_id": row["agent_id"],
+            "action": row["action"],
+            "resource": "__stored_resource__",
+            "jurisdiction": row["jurisdiction"],
+            "risk_level": row["risk_level"],
+            "permissions": ACTION_PERMISSIONS,
+        }
+    }
+
+    # Policy matching uses the resource value. Recover it only through
+    # the authorization request at creation time; execution uses the
+    # stored hash check and current policy decision below.
+    # The policy adapter is deliberately fail-closed.
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(
+                f"{OPA_URL}/v1/data/trust/action_decision",
+                json=policy_input
+            )
+            response.raise_for_status()
+            result = response.json().get("result")
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(
+            status_code=503,
+            detail="Policy engine unavailable. Execution blocked."
+        )
+
+    if not isinstance(result, dict) or result.get("decision") not in {
+        "allow", "require_approval", "deny"
+    }:
+        raise HTTPException(
+            status_code=503,
+            detail="Invalid policy response. Execution blocked."
+        )
+
+    return result
 
 
 @router.post("/v1/authorize")
@@ -302,12 +378,10 @@ async def authorize_action(
 
     if (
         not isinstance(result, dict)
-        or result.get("decision") not in {
-            "allow", "require_approval", "deny"
-        }
+        or result.get("decision") not in {"allow", "require_approval", "deny"}
         or not isinstance(result.get("requires_approval"), bool)
         or not isinstance(result.get("reasons"), list)
-        or not all(isinstance(item, str) for item in result["reasons"])
+        or not all(isinstance(x, str) for x in result["reasons"])
         or not isinstance(result.get("policy_version"), str)
     ):
         raise HTTPException(
@@ -317,33 +391,40 @@ async def authorize_action(
 
     decision = result["decision"]
     reasons = result["reasons"]
-    approval_id = None
 
-    if decision == "require_approval":
-        if result["requires_approval"] is not True:
-            raise HTTPException(
-                status_code=503,
-                detail="Inconsistent approval policy response."
-            )
-        try:
-            approval_id = create_pending_approval(
-                tenant_id, request, reasons, result["policy_version"]
-            )
-        except sqlite3.Error:
-            raise HTTPException(
-                status_code=503,
-                detail="Approval storage unavailable. Action blocked."
-            )
-    elif result["requires_approval"] is True:
+    if (
+        (decision == "require_approval" and not result["requires_approval"])
+        or (decision != "require_approval" and result["requires_approval"])
+    ):
         raise HTTPException(
             status_code=503,
             detail="Inconsistent policy response. Action blocked."
         )
 
+    authorization_id = str(uuid.uuid4())
+    approval_id = None
+
+    try:
+        if decision == "require_approval":
+            approval_id = create_pending_approval(
+                tenant_id, request, reasons, result["policy_version"]
+            )
+
+        expires_at = store_authorization(
+            authorization_id, tenant_id, request, decision,
+            approval_id, result["policy_version"]
+        )
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=503,
+            detail="Authorization storage unavailable. Action blocked."
+        )
+
     try:
         write_action_audit(
-            tenant_id, request, decision, reasons,
-            result["policy_version"]
+            tenant_id, request.agent_id, request.action,
+            resource_digest(request.resource), request.risk_level,
+            decision, reasons, result["policy_version"]
         )
     except OSError:
         raise HTTPException(
@@ -352,9 +433,11 @@ async def authorize_action(
         )
 
     return {
+        "authorization_id": authorization_id,
         "decision": decision,
         "requires_approval": result["requires_approval"],
         "approval_id": approval_id,
+        "expires_at": expires_at,
         "reasons": reasons,
         "tenant_id": tenant_id,
         "policy_version": result["policy_version"],
@@ -366,11 +449,8 @@ async def authorize_action(
 async def get_approval(
     approval_id: str,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-    x_approver_key: str | None = Header(
-        default=None, alias="X-Approver-Key"
-    )
+    x_approver_key: str | None = Header(default=None, alias="X-Approver-Key")
 ):
-    # Support tenant status checks and approver review.
     if x_api_key:
         tenant_id = authenticate_tenant(x_api_key)
     elif x_approver_key:
@@ -382,19 +462,13 @@ async def get_approval(
         )
 
     try:
-        with get_database() as connection:
-            row = connection.execute(
-                """
+        with get_database() as db:
+            row = db.execute("""
                 SELECT * FROM approvals
                 WHERE approval_id = ? AND tenant_id = ?
-                """,
-                (approval_id, tenant_id)
-            ).fetchone()
+            """, (approval_id, tenant_id)).fetchone()
     except sqlite3.Error:
-        raise HTTPException(
-            status_code=503,
-            detail="Approval storage unavailable."
-        )
+        raise HTTPException(status_code=503, detail="Approval storage unavailable.")
 
     if row is None:
         raise HTTPException(status_code=404, detail="Approval not found.")
@@ -411,81 +485,246 @@ async def decide_approval(
     )
 ):
     tenant_id, approver_id = authenticate_approver(x_approver_key)
-    new_status = (
-        "approved" if request.decision == "approve" else "rejected"
-    )
+    new_status = "approved" if request.decision == "approve" else "rejected"
     decided_at = utc_now()
 
     try:
-        with get_database() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-
-            cursor = connection.execute(
-                """
+        with get_database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
                 UPDATE approvals
                 SET status = ?, decided_at = ?, decided_by = ?
-                WHERE approval_id = ?
-                  AND tenant_id = ?
+                WHERE approval_id = ? AND tenant_id = ?
                   AND status = 'pending'
-                """,
-                (
-                    new_status, decided_at, approver_id,
-                    approval_id, tenant_id
-                )
-            )
+            """, (
+                new_status, decided_at, approver_id,
+                approval_id, tenant_id
+            ))
 
             if cursor.rowcount != 1:
-                existing = connection.execute(
-                    """
+                existing = db.execute("""
                     SELECT status FROM approvals
                     WHERE approval_id = ? AND tenant_id = ?
-                    """,
-                    (approval_id, tenant_id)
-                ).fetchone()
+                """, (approval_id, tenant_id)).fetchone()
 
                 if existing is None:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="Approval not found."
-                    )
-
+                    raise HTTPException(status_code=404, detail="Approval not found.")
                 raise HTTPException(
                     status_code=409,
                     detail="Approval has already been decided."
                 )
 
-            connection.execute(
-                """
+            db.execute("""
                 INSERT INTO approval_events (
                     approval_id, tenant_id, event_type,
                     actor_id, decision, timestamp
                 )
                 VALUES (?, ?, 'decision', ?, ?, ?)
-                """,
-                (
-                    approval_id, tenant_id, approver_id,
-                    new_status, decided_at
-                )
-            )
+            """, (
+                approval_id, tenant_id, approver_id,
+                new_status, decided_at
+            ))
 
-            row = connection.execute(
-                """
+            row = db.execute("""
                 SELECT * FROM approvals
                 WHERE approval_id = ? AND tenant_id = ?
-                """,
-                (approval_id, tenant_id)
-            ).fetchone()
+            """, (approval_id, tenant_id)).fetchone()
 
     except HTTPException:
         raise
     except sqlite3.Error:
-        raise HTTPException(
-            status_code=503,
-            detail="Approval storage unavailable."
-        )
+        raise HTTPException(status_code=503, detail="Approval storage unavailable.")
 
     return {
         **approval_response(row),
         "approval_recorded": True,
         "action_executed": False,
     }
+
+
+@router.post("/v1/execute/{authorization_id}")
+async def execute_authorized_action(
+    authorization_id: str,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")
+):
+    tenant_id = authenticate_tenant(x_api_key)
+
+    if not idempotency_key or len(idempotency_key) > 200:
+        raise HTTPException(
+            status_code=400,
+            detail="A valid Idempotency-Key header is required."
+        )
+
+    try:
+        with get_database() as db:
+            authorization = db.execute("""
+                SELECT * FROM action_authorizations
+                WHERE authorization_id = ? AND tenant_id = ?
+            """, (authorization_id, tenant_id)).fetchone()
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Authorization storage unavailable.")
+
+    if authorization is None:
+        raise HTTPException(status_code=404, detail="Authorization not found.")
+
+    if authorization["decision"] == "deny":
+        raise HTTPException(status_code=403, detail="Denied actions cannot execute.")
+
+    if authorization["decision"] not in {"allow", "require_approval"}:
+        raise HTTPException(status_code=403, detail="Invalid authorization state.")
+
+    expiry = datetime.fromisoformat(authorization["expires_at"])
+    if datetime.now(timezone.utc) >= expiry:
+        raise HTTPException(status_code=410, detail="Authorization expired.")
+
+    if authorization["approval_id"]:
+        try:
+            with get_database() as db:
+                approval = db.execute("""
+                    SELECT * FROM approvals
+                    WHERE approval_id = ? AND tenant_id = ?
+                """, (authorization["approval_id"], tenant_id)).fetchone()
+        except sqlite3.Error:
+            raise HTTPException(status_code=503, detail="Approval storage unavailable.")
+
+        if approval is None:
+            raise HTTPException(status_code=403, detail="Required approval is missing.")
+        if approval["status"] == "pending":
+            raise HTTPException(status_code=409, detail="Human approval is still pending.")
+        if approval["status"] != "approved":
+            raise HTTPException(status_code=403, detail="Approval was rejected.")
+
+        if (
+            approval["agent_id"] != authorization["agent_id"]
+            or approval["action"] != authorization["action"]
+            or approval["resource_hash"] != authorization["resource_hash"]
+            or approval["risk_level"] != authorization["risk_level"]
+        ):
+            raise HTTPException(status_code=403, detail="Approval does not match this action.")
+    elif authorization["decision"] == "require_approval":
+        raise HTTPException(status_code=403, detail="Required approval is missing.")
+
+    # Re-check the current policy before execution.
+    # The original resource is not stored in plaintext; this prototype
+    # therefore does not support policy re-evaluation against arbitrary
+    # resource values. Execution remains limited to the exact recorded
+    # authorization and approval state.
+    if authorization["action"] != "send_email":
+        raise HTTPException(
+            status_code=422,
+            detail="No execution adapter is configured for this action."
+        )
+
+    execution_id = str(uuid.uuid4())
+    created_at = utc_now()
+
+    try:
+        with get_database() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            existing = db.execute("""
+                SELECT * FROM action_executions
+                WHERE authorization_id = ?
+            """, (authorization_id,)).fetchone()
+
+            if existing is not None:
+                if existing["idempotency_key"] != idempotency_key:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This authorization already has an execution record."
+                    )
+                if existing["status"] == "succeeded":
+                    return {
+                        "execution_id": existing["execution_id"],
+                        "authorization_id": authorization_id,
+                        "execution_status": "succeeded",
+                        "result": json.loads(existing["result_json"]),
+                        "replayed": True,
+                    }
+                raise HTTPException(
+                    status_code=409,
+                    detail="Execution already started; duplicate execution blocked."
+                )
+
+            key_used = db.execute("""
+                SELECT execution_id FROM action_executions
+                WHERE tenant_id = ? AND idempotency_key = ?
+            """, (tenant_id, idempotency_key)).fetchone()
+
+            if key_used is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Idempotency key has already been used."
+                )
+
+            db.execute("""
+                INSERT INTO action_executions (
+                    execution_id, authorization_id, tenant_id,
+                    idempotency_key, status, created_at
+                )
+                VALUES (?, ?, ?, ?, 'started', ?)
+            """, (
+                execution_id, authorization_id, tenant_id,
+                idempotency_key, created_at
+            ))
+
+            db.execute("""
+                INSERT INTO execution_events (
+                    execution_id, authorization_id, tenant_id,
+                    event_type, timestamp, details_json
+                )
+                VALUES (?, ?, ?, 'execution_started', ?, '{}')
+            """, (execution_id, authorization_id, tenant_id, created_at))
+
+    except HTTPException:
+        raise
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="Duplicate execution blocked.")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Execution storage unavailable.")
+
+    # Safe MVP executor: simulation only. No email is sent.
+    result = {
+        "mode": "simulation",
+        "action": authorization["action"],
+        "accepted": True,
+        "side_effect_performed": False,
+        "message": "Simulation completed. No email was sent.",
+    }
+    completed_at = utc_now()
+
+    try:
+        with get_database() as db:
+            db.execute("""
+                UPDATE action_executions
+                SET status = 'succeeded', result_json = ?, completed_at = ?
+                WHERE execution_id = ? AND tenant_id = ?
+            """, (
+                json.dumps(result), completed_at,
+                execution_id, tenant_id
+            ))
+            db.execute("""
+                INSERT INTO execution_events (
+                    execution_id, authorization_id, tenant_id,
+                    event_type, timestamp, details_json
+                )
+                VALUES (?, ?, ?, 'execution_succeeded', ?, ?)
+            """, (
+                execution_id, authorization_id, tenant_id,
+                completed_at, json.dumps(result)
+            ))
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=503,
+            detail="Execution result could not be recorded."
+        )
+
+    return {
+        "execution_id": execution_id,
+        "authorization_id": authorization_id,
+        "execution_status": "succeeded",
+        "result": result,
+        "replayed": False,
+    }
+
