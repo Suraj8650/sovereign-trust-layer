@@ -1,5 +1,4 @@
 
-
 import hashlib
 import json
 import os
@@ -13,7 +12,6 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-
 
 router = APIRouter()
 
@@ -47,16 +45,22 @@ if not all(
 ):
     raise RuntimeError("Invalid TENANT_API_KEYS configuration")
 
-if not all(
-    isinstance(key, str) and key
-    and isinstance(value, str) and value
-    for key, value in APPROVER_API_KEYS.items()
-):
-    raise RuntimeError("Invalid APPROVER_API_KEYS configuration")
+for key, value in APPROVER_API_KEYS.items():
+    if (
+        not isinstance(key, str) or not key
+        or not isinstance(value, dict)
+        or not isinstance(value.get("tenant_id"), str)
+        or not value["tenant_id"]
+        or not isinstance(value.get("approver_id"), str)
+        or not value["approver_id"]
+    ):
+        raise RuntimeError(
+            "APPROVER_API_KEYS must map keys to tenant_id and approver_id"
+        )
 
-if not set(APPROVER_API_KEYS.values()).issubset(
-    set(TENANT_API_KEYS.values())
-):
+if not {
+    value["tenant_id"] for value in APPROVER_API_KEYS.values()
+}.issubset(set(TENANT_API_KEYS.values())):
     raise RuntimeError("Approver tenant must exist in TENANT_API_KEYS")
 
 
@@ -85,7 +89,6 @@ class ActionRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
     decision: Literal["approve", "reject"]
 
 
@@ -96,11 +99,7 @@ def utc_now():
 def get_database():
     path = Path(APPROVAL_DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-
-    connection = sqlite3.connect(
-        str(path),
-        timeout=10
-    )
+    connection = sqlite3.connect(str(path), timeout=10)
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -129,12 +128,27 @@ def initialize_approval_database():
             CREATE INDEX IF NOT EXISTS idx_approvals_tenant_status
             ON approvals (tenant_id, status)
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS approval_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                approval_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                decision TEXT,
+                timestamp TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_approval_events_id
+            ON approval_events (approval_id, event_id)
+        """)
 
 
 initialize_approval_database()
 
 
-def authenticate_action_tenant(api_key):
+def authenticate_tenant(api_key):
     if not api_key:
         raise HTTPException(status_code=401, detail="API key required")
 
@@ -152,9 +166,9 @@ def authenticate_approver(api_key):
             detail="Approver API key required"
         )
 
-    for stored_key, tenant_id in APPROVER_API_KEYS.items():
+    for stored_key, identity in APPROVER_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
-            return tenant_id
+            return identity["tenant_id"], identity["approver_id"]
 
     raise HTTPException(
         status_code=401,
@@ -184,7 +198,6 @@ def write_action_audit(
 
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
-
     with path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(record) + "\n")
 
@@ -193,26 +206,18 @@ def create_pending_approval(
     tenant_id, request, reasons, policy_version
 ):
     approval_id = str(uuid.uuid4())
-
     resource_hash = hashlib.sha256(
         request.resource.encode("utf-8")
     ).hexdigest()
+    created_at = utc_now()
 
     with get_database() as connection:
         connection.execute(
             """
             INSERT INTO approvals (
-                approval_id,
-                tenant_id,
-                agent_id,
-                action,
-                resource_hash,
-                jurisdiction,
-                risk_level,
-                status,
-                reasons_json,
-                policy_version,
-                created_at
+                approval_id, tenant_id, agent_id, action,
+                resource_hash, jurisdiction, risk_level, status,
+                reasons_json, policy_version, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
             """,
@@ -226,8 +231,18 @@ def create_pending_approval(
                 request.risk_level,
                 json.dumps(reasons),
                 policy_version,
-                utc_now(),
+                created_at,
             )
+        )
+        connection.execute(
+            """
+            INSERT INTO approval_events (
+                approval_id, tenant_id, event_type,
+                actor_id, decision, timestamp
+            )
+            VALUES (?, ?, 'created', 'system', NULL, ?)
+            """,
+            (approval_id, tenant_id, created_at)
         )
 
     return approval_id
@@ -247,18 +262,16 @@ def approval_response(row):
         "policy_version": row["policy_version"],
         "created_at": row["created_at"],
         "decided_at": row["decided_at"],
+        "decided_by": row["decided_by"],
     }
 
 
 @router.post("/v1/authorize")
 async def authorize_action(
     request: ActionRequest,
-    x_api_key: str | None = Header(
-        default=None,
-        alias="X-API-Key"
-    )
+    x_api_key: str | None = Header(default=None, alias="X-API-Key")
 ):
-    tenant_id = authenticate_action_tenant(x_api_key)
+    tenant_id = authenticate_tenant(x_api_key)
     request.validate_risk()
 
     policy_input = {
@@ -280,9 +293,7 @@ async def authorize_action(
                 json=policy_input
             )
             response.raise_for_status()
-            body = response.json()
-            result = body.get("result")
-
+            result = response.json().get("result")
     except (httpx.HTTPError, ValueError):
         raise HTTPException(
             status_code=503,
@@ -314,20 +325,15 @@ async def authorize_action(
                 status_code=503,
                 detail="Inconsistent approval policy response."
             )
-
         try:
             approval_id = create_pending_approval(
-                tenant_id,
-                request,
-                reasons,
-                result["policy_version"]
+                tenant_id, request, reasons, result["policy_version"]
             )
         except sqlite3.Error:
             raise HTTPException(
                 status_code=503,
                 detail="Approval storage unavailable. Action blocked."
             )
-
     elif result["requires_approval"] is True:
         raise HTTPException(
             status_code=503,
@@ -336,10 +342,7 @@ async def authorize_action(
 
     try:
         write_action_audit(
-            tenant_id,
-            request,
-            decision,
-            reasons,
+            tenant_id, request, decision, reasons,
             result["policy_version"]
         )
     except OSError:
@@ -362,12 +365,21 @@ async def authorize_action(
 @router.get("/v1/approvals/{approval_id}")
 async def get_approval(
     approval_id: str,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     x_approver_key: str | None = Header(
-        default=None,
-        alias="X-Approver-Key"
+        default=None, alias="X-Approver-Key"
     )
 ):
-    tenant_id = authenticate_approver(x_approver_key)
+    # Support tenant status checks and approver review.
+    if x_api_key:
+        tenant_id = authenticate_tenant(x_api_key)
+    elif x_approver_key:
+        tenant_id, _ = authenticate_approver(x_approver_key)
+    else:
+        raise HTTPException(
+            status_code=401,
+            detail="Tenant or approver credential required"
+        )
 
     try:
         with get_database() as connection:
@@ -385,10 +397,7 @@ async def get_approval(
         )
 
     if row is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Approval not found."
-        )
+        raise HTTPException(status_code=404, detail="Approval not found.")
 
     return approval_response(row)
 
@@ -398,20 +407,19 @@ async def decide_approval(
     approval_id: str,
     request: ApprovalDecisionRequest,
     x_approver_key: str | None = Header(
-        default=None,
-        alias="X-Approver-Key"
+        default=None, alias="X-Approver-Key"
     )
 ):
-    tenant_id = authenticate_approver(x_approver_key)
-
+    tenant_id, approver_id = authenticate_approver(x_approver_key)
     new_status = (
-        "approved" if request.decision == "approve"
-        else "rejected"
+        "approved" if request.decision == "approve" else "rejected"
     )
     decided_at = utc_now()
 
     try:
         with get_database() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+
             cursor = connection.execute(
                 """
                 UPDATE approvals
@@ -421,16 +429,13 @@ async def decide_approval(
                   AND status = 'pending'
                 """,
                 (
-                    new_status,
-                    decided_at,
-                    "authorized_approver",
-                    approval_id,
-                    tenant_id,
+                    new_status, decided_at, approver_id,
+                    approval_id, tenant_id
                 )
             )
 
             if cursor.rowcount != 1:
-                row = connection.execute(
+                existing = connection.execute(
                     """
                     SELECT status FROM approvals
                     WHERE approval_id = ? AND tenant_id = ?
@@ -438,7 +443,7 @@ async def decide_approval(
                     (approval_id, tenant_id)
                 ).fetchone()
 
-                if row is None:
+                if existing is None:
                     raise HTTPException(
                         status_code=404,
                         detail="Approval not found."
@@ -449,6 +454,20 @@ async def decide_approval(
                     detail="Approval has already been decided."
                 )
 
+            connection.execute(
+                """
+                INSERT INTO approval_events (
+                    approval_id, tenant_id, event_type,
+                    actor_id, decision, timestamp
+                )
+                VALUES (?, ?, 'decision', ?, ?, ?)
+                """,
+                (
+                    approval_id, tenant_id, approver_id,
+                    new_status, decided_at
+                )
+            )
+
             row = connection.execute(
                 """
                 SELECT * FROM approvals
@@ -457,6 +476,8 @@ async def decide_approval(
                 (approval_id, tenant_id)
             ).fetchone()
 
+    except HTTPException:
+        raise
     except sqlite3.Error:
         raise HTTPException(
             status_code=503,
