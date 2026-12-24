@@ -1,7 +1,4 @@
 
-
-
-
 services:
   gateway:
     build:
@@ -15,7 +12,7 @@ services:
       AUDIT_FILE: /var/log/trust/audit.jsonl
       APPROVAL_DB_PATH: /var/lib/trust/approvals.db
       TENANT_API_KEYS: '{"demo-key":"demo-tenant","other-key":"other-tenant"}'
-      APPROVER_API_KEYS: '{"demo-approver-key":"demo-tenant"}'
+      APPROVER_API_KEYS: '{"demo-approver-key":{"tenant_id":"demo-tenant","approver_id":"demo-approver"},"other-approver-key":{"tenant_id":"other-tenant","approver_id":"other-approver"}}'
       ACTION_PERMISSIONS: '[{"tenant_id":"demo-tenant","agent_id":"agent-demo","action":"send_email","resource":"invoice-123","allow_high_risk":false}]'
     depends_on:
       - opa
@@ -44,5 +41,3 @@ services:
 volumes:
   audit-data:
   approval-data:
-
-
