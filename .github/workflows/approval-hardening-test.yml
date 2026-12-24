@@ -1,0 +1,159 @@
+
+name: Approval Security Hardening Tests
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  approval-security:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose config
+
+      - name: Build and start services
+        run: docker compose up --build -d
+
+      - name: Wait for gateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Create pending high-risk approval
+        run: |
+          CODE=$(curl -s -o /tmp/pending.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
+
+          cat /tmp/pending.json
+          test "$CODE" = "200"
+          grep -q '"decision":"require_approval"' /tmp/pending.json
+
+          ID=$(jq -r '.approval_id' /tmp/pending.json)
+          test "$ID" != "null"
+          echo "APPROVAL_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Tenant can check its own approval
+        run: |
+          CODE=$(curl -s -o /tmp/tenant-status.json -w "%{http_code}" \
+            "http://localhost:8000/v1/approvals/$APPROVAL_ID" \
+            -H "X-API-Key: demo-key")
+
+          test "$CODE" = "200"
+          grep -q '"status":"pending"' /tmp/tenant-status.json
+
+      - name: Different tenant cannot read approval
+        run: |
+          CODE=$(curl -s -o /tmp/tenant-isolation.json -w "%{http_code}" \
+            "http://localhost:8000/v1/approvals/$APPROVAL_ID" \
+            -H "X-API-Key: other-key")
+
+          test "$CODE" = "404"
+
+      - name: Different tenant approver cannot read approval
+        run: |
+          CODE=$(curl -s -o /tmp/approver-isolation.json -w "%{http_code}" \
+            "http://localhost:8000/v1/approvals/$APPROVAL_ID" \
+            -H "X-Approver-Key: other-approver-key")
+
+          test "$CODE" = "404"
+
+      - name: Missing approver credential is rejected
+        run: |
+          CODE=$(curl -s -o /tmp/no-approver.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -d '{"decision":"approve"}')
+
+          test "$CODE" = "401"
+
+      - name: Tenant credential cannot approve
+        run: |
+          CODE=$(curl -s -o /tmp/tenant-cannot-approve.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-key" \
+            -d '{"decision":"approve"}')
+
+          test "$CODE" = "401"
+
+      - name: Authorized approver approves request
+        run: |
+          CODE=$(curl -s -o /tmp/approved.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"approve"}')
+
+          cat /tmp/approved.json
+          test "$CODE" = "200"
+          grep -q '"status":"approved"' /tmp/approved.json
+          grep -q '"decided_by":"demo-approver"' /tmp/approved.json
+          grep -q '"action_executed":false' /tmp/approved.json
+
+      - name: Tenant sees final approval status
+        run: |
+          CODE=$(curl -s -o /tmp/final-status.json -w "%{http_code}" \
+            "http://localhost:8000/v1/approvals/$APPROVAL_ID" \
+            -H "X-API-Key: demo-key")
+
+          test "$CODE" = "200"
+          grep -q '"status":"approved"' /tmp/final-status.json
+          grep -q '"decided_by":"demo-approver"' /tmp/final-status.json
+
+      - name: Duplicate decision is rejected
+        run: |
+          CODE=$(curl -s -o /tmp/duplicate.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"reject"}')
+
+          test "$CODE" = "409"
+
+      - name: Unknown approval ID is rejected
+        run: |
+          CODE=$(curl -s -o /tmp/unknown.json -w "%{http_code}" \
+            "http://localhost:8000/v1/approvals/not-a-real-id" \
+            -H "X-API-Key: demo-key")
+
+          test "$CODE" = "404"
+
+      - name: Verify durable approval audit events
+        run: |
+          docker compose exec -T gateway python -c '
+          import sqlite3
+          db = sqlite3.connect("/var/lib/trust/approvals.db")
+          events = db.execute(
+              "SELECT event_type, actor_id, decision FROM approval_events WHERE approval_id = ? ORDER BY event_id",
+              ("'"$APPROVAL_ID"'",)
+          ).fetchall()
+          print(events)
+          assert events[0] == ("created", "system", None), events
+          assert events[1] == ("decision", "demo-approver", "approved"), events
+          assert len(events) == 2, events
+          print("Approval audit verification passed")
+          '
+
+      - name: Show logs if failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
