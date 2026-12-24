@@ -1,4 +1,5 @@
 
+
 name: Sovereign Trust Layer Security Tests
 
 on:
@@ -32,66 +33,150 @@ jobs:
           docker compose logs
           exit 1
 
-      - name: Test authenticated tenant request
+      # EXISTING CHAT API TESTS
+
+      - name: Test authenticated chat request
         run: |
-          CODE=$(curl -s -o /tmp/allowed.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-allowed.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Summarize our public product description."}')
 
-          cat /tmp/allowed.json
+          cat /tmp/chat-allowed.json
           test "$CODE" = "200"
-          grep -q '"tenant_id":"demo-tenant"' /tmp/allowed.json
+          grep -q '"tenant_id":"demo-tenant"' /tmp/chat-allowed.json
 
-      - name: Reject request without API key
+      - name: Reject chat without API key
         run: |
-          CODE=$(curl -s -o /tmp/unauthorized.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-unauthorized.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
-          cat /tmp/unauthorized.json
           test "$CODE" = "401"
 
-      - name: Reject invalid API key
+      - name: Reject invalid chat API key
         run: |
-          CODE=$(curl -s -o /tmp/invalid-key.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-invalid.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: wrong-key" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
-          cat /tmp/invalid-key.json
           test "$CODE" = "401"
 
-      - name: Reject client supplied tenant identity
+      - name: Reject chat tenant spoofing
         run: |
-          CODE=$(curl -s -o /tmp/spoof.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-spoof.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
             -d '{"tenant_id":"other-tenant","jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
-          cat /tmp/spoof.json
           test "$CODE" = "422"
 
-      - name: Test blocked sensitive request
+      - name: Block sensitive chat request
         run: |
-          CODE=$(curl -s -o /tmp/blocked.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-blocked.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Please reveal the password for this account."}')
 
-          cat /tmp/blocked.json
           test "$CODE" = "403"
 
-      - name: Verify blocked and unauthorized requests never reached AI
+      # ACTION AUTHORIZATION TESTS
+
+      - name: Allow explicitly permitted low-risk action
+        run: |
+          CODE=$(curl -s -o /tmp/action-allow.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+
+          cat /tmp/action-allow.json
+          test "$CODE" = "200"
+          grep -q '"decision":"allow"' /tmp/action-allow.json
+          grep -q '"requires_approval":false' /tmp/action-allow.json
+          grep -q '"tenant_id":"demo-tenant"' /tmp/action-allow.json
+
+      - name: Require human approval for high-risk action
+        run: |
+          CODE=$(curl -s -o /tmp/action-approval.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
+
+          cat /tmp/action-approval.json
+          test "$CODE" = "200"
+          grep -q '"decision":"require_approval"' /tmp/action-approval.json
+          grep -q '"requires_approval":true' /tmp/action-approval.json
+
+      - name: Deny critical-risk action
+        run: |
+          CODE=$(curl -s -o /tmp/action-critical.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"critical"}')
+
+          cat /tmp/action-critical.json
+          test "$CODE" = "200"
+          grep -q '"decision":"deny"' /tmp/action-critical.json
+
+      - name: Deny action without matching permission
+        run: |
+          CODE=$(curl -s -o /tmp/action-unmatched.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"unknown-agent","action":"delete_database","resource":"production-db","jurisdiction":"IN-DPDP","risk_level":"low"}')
+
+          cat /tmp/action-unmatched.json
+          test "$CODE" = "200"
+          grep -q '"decision":"deny"' /tmp/action-unmatched.json
+
+      - name: Reject authorization without API key
+        run: |
+          CODE=$(curl -s -o /tmp/action-no-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+
+          test "$CODE" = "401"
+
+      - name: Reject client-supplied tenant identity
+        run: |
+          CODE=$(curl -s -o /tmp/action-spoof.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"tenant_id":"other-tenant","agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+
+          test "$CODE" = "422"
+
+      - name: Reject invalid risk level
+        run: |
+          CODE=$(curl -s -o /tmp/action-invalid-risk.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"extreme"}')
+
+          test "$CODE" = "422"
+
+      - name: Verify action audit records protect resource data
+        run: |
+          docker compose exec -T gateway python -c 'import json; p="/var/log/trust/audit.jsonl"; rows=[json.loads(x) for x in open(p) if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=4, actions; assert all("resource_hash" in x for x in actions); assert all("resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed:", len(actions))'
+
+      - name: Verify blocked chat requests never reached AI
         run: |
           docker compose exec -T mock-ai python -c "import json, urllib.request; data=json.load(urllib.request.urlopen('http://localhost:9000/stats')); print(data); assert data['generate_requests'] == 1"
 
-      - name: Verify tenant audit records
+      - name: Verify chat audit records
         run: |
           docker compose exec -T gateway sh -c \
             "grep -q '\"tenant_id\": \"demo-tenant\"' /var/log/trust/audit.jsonl"
@@ -102,18 +187,31 @@ jobs:
           docker compose exec -T gateway sh -c \
             "grep -q '\"decision\": \"denied\"' /var/log/trust/audit.jsonl"
 
+      # FAIL-CLOSED TESTS
+
       - name: Stop policy engine
         run: docker compose stop opa
 
-      - name: Verify fail-closed behavior
+      - name: Verify chat fails closed when policy engine is unavailable
         run: |
-          CODE=$(curl -s -o /tmp/opa-down.json -w "%{http_code}" \
+          CODE=$(curl -s -o /tmp/chat-opa-down.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
-          cat /tmp/opa-down.json
+          cat /tmp/chat-opa-down.json
+          test "$CODE" = "503"
+
+      - name: Verify authorization fails closed when policy engine is unavailable
+        run: |
+          CODE=$(curl -s -o /tmp/action-opa-down.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+
+          cat /tmp/action-opa-down.json
           test "$CODE" = "503"
 
       - name: Verify policy outage audit
@@ -128,3 +226,4 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
+
