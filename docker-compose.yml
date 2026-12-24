@@ -1,6 +1,7 @@
 
 
 
+
 services:
   gateway:
     build:
@@ -12,13 +13,16 @@ services:
       OPA_URL: http://opa:8181
       AI_URL: http://mock-ai:9000
       AUDIT_FILE: /var/log/trust/audit.jsonl
+      APPROVAL_DB_PATH: /var/lib/trust/approvals.db
       TENANT_API_KEYS: '{"demo-key":"demo-tenant","other-key":"other-tenant"}'
+      APPROVER_API_KEYS: '{"demo-approver-key":"demo-tenant"}'
       ACTION_PERMISSIONS: '[{"tenant_id":"demo-tenant","agent_id":"agent-demo","action":"send_email","resource":"invoice-123","allow_high_risk":false}]'
     depends_on:
       - opa
       - mock-ai
     volumes:
       - audit-data:/var/log/trust
+      - approval-data:/var/lib/trust
 
   opa:
     image: openpolicyagent/opa:1.0.0
@@ -39,5 +43,6 @@ services:
 
 volumes:
   audit-data:
+  approval-data:
 
 
