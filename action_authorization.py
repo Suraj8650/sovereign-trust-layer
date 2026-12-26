@@ -27,8 +27,8 @@ try:
     TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
     ACTION_PERMISSIONS = json.loads(os.getenv("ACTION_PERMISSIONS", "[]"))
     APPROVER_API_KEYS = json.loads(os.getenv("APPROVER_API_KEYS", "{}"))
-except json.JSONDecodeError:
-    raise RuntimeError("Trust Layer configuration contains invalid JSON")
+except json.JSONDecodeError as exc:
+    raise RuntimeError("Trust Layer configuration contains invalid JSON") from exc
 
 if not isinstance(TENANT_API_KEYS, dict):
     raise RuntimeError("TENANT_API_KEYS must be a JSON object")
@@ -38,14 +38,15 @@ if not isinstance(APPROVER_API_KEYS, dict):
     raise RuntimeError("APPROVER_API_KEYS must be a JSON object")
 
 if not all(
-    isinstance(k, str) and k and isinstance(v, str) and v
-    for k, v in TENANT_API_KEYS.items()
+    isinstance(key, str) and key and isinstance(value, str) and value
+    for key, value in TENANT_API_KEYS.items()
 ):
     raise RuntimeError("Invalid TENANT_API_KEYS configuration")
 
 for key, identity in APPROVER_API_KEYS.items():
     if (
-        not isinstance(key, str) or not key
+        not isinstance(key, str)
+        or not key
         or not isinstance(identity, dict)
         or not isinstance(identity.get("tenant_id"), str)
         or not identity["tenant_id"]
@@ -137,6 +138,7 @@ def initialize_database():
                 tenant_id TEXT NOT NULL,
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
+                resource TEXT,
                 resource_hash TEXT NOT NULL,
                 jurisdiction TEXT NOT NULL,
                 risk_level TEXT NOT NULL,
@@ -147,6 +149,19 @@ def initialize_database():
                 expires_at TEXT NOT NULL
             )
         """)
+
+        # Additive migration: preserve existing authorization records.
+        columns = {
+            row["name"]
+            for row in db.execute(
+                "PRAGMA table_info(action_authorizations)"
+            ).fetchall()
+        }
+        if "resource" not in columns:
+            db.execute(
+                "ALTER TABLE action_authorizations ADD COLUMN resource TEXT"
+            )
+
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_authorizations_tenant
             ON action_authorizations (tenant_id, authorization_id)
@@ -267,13 +282,14 @@ def store_authorization(
         db.execute("""
             INSERT INTO action_authorizations (
                 authorization_id, tenant_id, agent_id, action,
-                resource_hash, jurisdiction, risk_level, decision,
+                resource, resource_hash, jurisdiction, risk_level, decision,
                 approval_id, policy_version, created_at, expires_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             authorization_id, tenant_id, request.agent_id,
-            request.action, resource_digest(request.resource),
+            request.action, request.resource,
+            resource_digest(request.resource),
             request.jurisdiction, request.risk_level, decision,
             approval_id, policy_version, created_at.isoformat(),
             expires_at
@@ -301,22 +317,34 @@ def approval_response(row):
 
 
 async def evaluate_current_policy(row):
+    resource = row["resource"]
+
+    # Old records created before the resource migration cannot be
+    # safely re-evaluated. Fail closed rather than guessing.
+    if not isinstance(resource, str) or not resource:
+        raise HTTPException(
+            status_code=403,
+            detail="Original resource unavailable. Execution blocked."
+        )
+
+    if resource_digest(resource) != row["resource_hash"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Stored resource integrity check failed."
+        )
+
     policy_input = {
         "input": {
             "tenant_id": row["tenant_id"],
             "agent_id": row["agent_id"],
             "action": row["action"],
-            "resource": "__stored_resource__",
+            "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
             "permissions": ACTION_PERMISSIONS,
         }
     }
 
-    # Policy matching uses the resource value. Recover it only through
-    # the authorization request at creation time; execution uses the
-    # stored hash check and current policy decision below.
-    # The policy adapter is deliberately fail-closed.
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.post(
@@ -331,12 +359,26 @@ async def evaluate_current_policy(row):
             detail="Policy engine unavailable. Execution blocked."
         )
 
-    if not isinstance(result, dict) or result.get("decision") not in {
-        "allow", "require_approval", "deny"
-    }:
+    if (
+        not isinstance(result, dict)
+        or result.get("decision") not in {
+            "allow", "require_approval", "deny"
+        }
+        or not isinstance(result.get("requires_approval"), bool)
+        or not isinstance(result.get("policy_version"), str)
+    ):
         raise HTTPException(
             status_code=503,
             detail="Invalid policy response. Execution blocked."
+        )
+
+    if (
+        (result["decision"] == "require_approval")
+        != result["requires_approval"]
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Inconsistent policy response. Execution blocked."
         )
 
     return result
@@ -378,10 +420,12 @@ async def authorize_action(
 
     if (
         not isinstance(result, dict)
-        or result.get("decision") not in {"allow", "require_approval", "deny"}
+        or result.get("decision") not in {
+            "allow", "require_approval", "deny"
+        }
         or not isinstance(result.get("requires_approval"), bool)
         or not isinstance(result.get("reasons"), list)
-        or not all(isinstance(x, str) for x in result["reasons"])
+        or not all(isinstance(item, str) for item in result["reasons"])
         or not isinstance(result.get("policy_version"), str)
     ):
         raise HTTPException(
@@ -393,8 +437,8 @@ async def authorize_action(
     reasons = result["reasons"]
 
     if (
-        (decision == "require_approval" and not result["requires_approval"])
-        or (decision != "require_approval" and result["requires_approval"])
+        (decision == "require_approval")
+        != result["requires_approval"]
     ):
         raise HTTPException(
             status_code=503,
@@ -468,7 +512,9 @@ async def get_approval(
                 WHERE approval_id = ? AND tenant_id = ?
             """, (approval_id, tenant_id)).fetchone()
     except sqlite3.Error:
-        raise HTTPException(status_code=503, detail="Approval storage unavailable.")
+        raise HTTPException(
+            status_code=503, detail="Approval storage unavailable."
+        )
 
     if row is None:
         raise HTTPException(status_code=404, detail="Approval not found.")
@@ -508,7 +554,9 @@ async def decide_approval(
                 """, (approval_id, tenant_id)).fetchone()
 
                 if existing is None:
-                    raise HTTPException(status_code=404, detail="Approval not found.")
+                    raise HTTPException(
+                        status_code=404, detail="Approval not found."
+                    )
                 raise HTTPException(
                     status_code=409,
                     detail="Approval has already been decided."
@@ -533,7 +581,9 @@ async def decide_approval(
     except HTTPException:
         raise
     except sqlite3.Error:
-        raise HTTPException(status_code=503, detail="Approval storage unavailable.")
+        raise HTTPException(
+            status_code=503, detail="Approval storage unavailable."
+        )
 
     return {
         **approval_response(row),
@@ -563,7 +613,9 @@ async def execute_authorized_action(
                 WHERE authorization_id = ? AND tenant_id = ?
             """, (authorization_id, tenant_id)).fetchone()
     except sqlite3.Error:
-        raise HTTPException(status_code=503, detail="Authorization storage unavailable.")
+        raise HTTPException(
+            status_code=503, detail="Authorization storage unavailable."
+        )
 
     if authorization is None:
         raise HTTPException(status_code=404, detail="Authorization not found.")
@@ -574,10 +626,19 @@ async def execute_authorized_action(
     if authorization["decision"] not in {"allow", "require_approval"}:
         raise HTTPException(status_code=403, detail="Invalid authorization state.")
 
-    expiry = datetime.fromisoformat(authorization["expires_at"])
+    try:
+        expiry = datetime.fromisoformat(authorization["expires_at"])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=403, detail="Invalid authorization expiry. Execution blocked."
+        )
+
     if datetime.now(timezone.utc) >= expiry:
         raise HTTPException(status_code=410, detail="Authorization expired.")
 
+    approval = None
     if authorization["approval_id"]:
         try:
             with get_database() as db:
@@ -586,12 +647,18 @@ async def execute_authorized_action(
                     WHERE approval_id = ? AND tenant_id = ?
                 """, (authorization["approval_id"], tenant_id)).fetchone()
         except sqlite3.Error:
-            raise HTTPException(status_code=503, detail="Approval storage unavailable.")
+            raise HTTPException(
+                status_code=503, detail="Approval storage unavailable."
+            )
 
         if approval is None:
-            raise HTTPException(status_code=403, detail="Required approval is missing.")
+            raise HTTPException(
+                status_code=403, detail="Required approval is missing."
+            )
         if approval["status"] == "pending":
-            raise HTTPException(status_code=409, detail="Human approval is still pending.")
+            raise HTTPException(
+                status_code=409, detail="Human approval is still pending."
+            )
         if approval["status"] != "approved":
             raise HTTPException(status_code=403, detail="Approval was rejected.")
 
@@ -600,16 +667,38 @@ async def execute_authorized_action(
             or approval["action"] != authorization["action"]
             or approval["resource_hash"] != authorization["resource_hash"]
             or approval["risk_level"] != authorization["risk_level"]
+            or approval["jurisdiction"] != authorization["jurisdiction"]
         ):
-            raise HTTPException(status_code=403, detail="Approval does not match this action.")
+            raise HTTPException(
+                status_code=403,
+                detail="Approval does not match this action."
+            )
     elif authorization["decision"] == "require_approval":
-        raise HTTPException(status_code=403, detail="Required approval is missing.")
+        raise HTTPException(
+            status_code=403, detail="Required approval is missing."
+        )
 
-    # Re-check the current policy before execution.
-    # The original resource is not stored in plaintext; this prototype
-    # therefore does not support policy re-evaluation against arbitrary
-    # resource values. Execution remains limited to the exact recorded
-    # authorization and approval state.
+    # Re-evaluate the exact stored resource against the current policy.
+    current_policy = await evaluate_current_policy(authorization)
+
+    if current_policy["decision"] == "deny":
+        raise HTTPException(
+            status_code=403,
+            detail="Current policy denies this action. Execution blocked."
+        )
+
+    if current_policy["decision"] == "require_approval":
+        if approval is None or approval["status"] != "approved":
+            raise HTTPException(
+                status_code=403,
+                detail="Current policy requires human approval."
+            )
+        if approval["policy_version"] != current_policy["policy_version"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Approval policy version is outdated. Execution blocked."
+            )
+
     if authorization["action"] != "send_email":
         raise HTTPException(
             status_code=422,
@@ -682,7 +771,9 @@ async def execute_authorized_action(
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="Duplicate execution blocked.")
     except sqlite3.Error:
-        raise HTTPException(status_code=503, detail="Execution storage unavailable.")
+        raise HTTPException(
+            status_code=503, detail="Execution storage unavailable."
+        )
 
     # Safe MVP executor: simulation only. No email is sent.
     result = {
@@ -727,4 +818,3 @@ async def execute_authorized_action(
         "result": result,
         "replayed": False,
     }
-
