@@ -13,13 +13,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from action_authorization import (
     router as action_authorization_router,
 )
+from agent_identity import (
+    router as agent_identity_router,
+)
 
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
-    version="0.4.0"
+    version="0.5.0"
 )
 
 app.include_router(action_authorization_router)
+app.include_router(agent_identity_router)
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
@@ -214,5 +218,3 @@ async def chat(
         "policy_reasons": reasons,
         "response": ai_result["response"]
     }
-
-
