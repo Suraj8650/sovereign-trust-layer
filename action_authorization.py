@@ -1,6 +1,4 @@
 
-
-
 import hashlib
 import json
 import os
@@ -16,6 +14,12 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_identity import verify_agent_credential
+from tenant_control_plane import (
+    authenticate_approver as authenticate_managed_approver,
+    authenticate_tenant as authenticate_managed_tenant,
+    get_action_permissions as get_managed_action_permissions,
+    get_db as get_control_plane_db,
+)
 
 router = APIRouter()
 
@@ -210,11 +214,15 @@ initialize_database()
 
 
 def authenticate_tenant(api_key):
-    if not api_key:
-        raise HTTPException(
-            status_code=401,
-            detail="API key required",
-        )
+    """
+    Authenticate database-managed tenant keys first. Legacy environment
+    credentials remain temporarily available for migration/CI compatibility.
+    """
+    try:
+        return authenticate_managed_tenant(api_key)
+    except HTTPException as managed_error:
+        if managed_error.status_code != 401 or not api_key:
+            raise
 
     for stored_key, tenant_id in TENANT_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
@@ -222,16 +230,53 @@ def authenticate_tenant(api_key):
 
     raise HTTPException(
         status_code=401,
-        detail="Invalid API key",
+        detail="Invalid or inactive tenant API key",
     )
 
 
-def authenticate_approver(api_key):
-    if not api_key:
+def get_permissions_for_tenant(tenant_id):
+    """
+    Managed tenants use only database permissions. Legacy permissions are
+    used only for tenants absent from the managed tenants table.
+    """
+    try:
+        with get_control_plane_db() as db:
+            managed_tenant = db.execute(
+                "SELECT tenant_id FROM tenants WHERE tenant_id = ?",
+                (tenant_id,),
+            ).fetchone()
+    except sqlite3.Error as exc:
         raise HTTPException(
-            status_code=401,
-            detail="Approver API key required",
-        )
+            status_code=503,
+            detail="Tenant control-plane storage unavailable. Action blocked.",
+        ) from exc
+
+    if managed_tenant is not None:
+        try:
+            return get_managed_action_permissions(tenant_id)
+        except sqlite3.Error as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Tenant permission storage unavailable. Action blocked.",
+            ) from exc
+
+    return [
+        permission for permission in ACTION_PERMISSIONS
+        if isinstance(permission, dict)
+        and permission.get("tenant_id") == tenant_id
+    ]
+
+
+def authenticate_approver(api_key):
+    """
+    Authenticate database-managed approver keys first. Legacy environment
+    credentials remain temporarily available for migration/CI compatibility.
+    """
+    try:
+        return authenticate_managed_approver(api_key)
+    except HTTPException as managed_error:
+        if managed_error.status_code != 401 or not api_key:
+            raise
 
     for stored_key, identity in APPROVER_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
@@ -239,7 +284,7 @@ def authenticate_approver(api_key):
 
     raise HTTPException(
         status_code=401,
-        detail="Invalid approver API key",
+        detail="Invalid or inactive approver API key",
     )
 
 
@@ -406,7 +451,7 @@ async def evaluate_current_policy(row):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": get_permissions_for_tenant(row["tenant_id"]),
         }
     }
 
@@ -479,7 +524,7 @@ async def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": get_permissions_for_tenant(tenant_id),
         }
     }
 
@@ -856,6 +901,7 @@ async def execute_authorized_action(
             detail="Required approval is missing.",
         )
 
+    # Re-evaluate current database permissions immediately before execution.
     current_policy = await evaluate_current_policy(authorization)
 
     if current_policy["decision"] == "deny":
