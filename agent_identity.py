@@ -1,305 +1,162 @@
-import hashlib
-import json
-import os
-import secrets
-import sqlite3
-import uuid
-from datetime import datetime, timezone
-from pathlib import Path
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+name: Agent Identity Security Tests
 
-router = APIRouter()
+on:
+  push:
+  workflow_dispatch:
 
-DB_PATH = os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db")
+jobs:
+  agent-identity:
+    runs-on: ubuntu-latest
 
-try:
-    TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
-except json.JSONDecodeError as exc:
-    raise RuntimeError("TENANT_API_KEYS must contain valid JSON") from exc
+    steps:
+      - name: Checkout identity development branch
+        uses: actions/checkout@v4
+        with:
+          ref: agent-identity-registry
 
-if not isinstance(TENANT_API_KEYS, dict) or not all(
-    isinstance(key, str) and key and isinstance(value, str) and value
-    for key, value in TENANT_API_KEYS.items()
-):
-    raise RuntimeError("TENANT_API_KEYS must map non-empty keys to tenant IDs")
+      - name: Verify branch and required files
+        run: |
+          echo "Branch:"
+          git branch --show-current
 
+          echo "Commit:"
+          git rev-parse HEAD
 
-class AgentRegistration(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+          echo "Files:"
+          ls -la
 
-    agent_id: str = Field(min_length=2, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
-    display_name: str = Field(min_length=1, max_length=120)
-    description: str | None = Field(default=None, max_length=500)
+          test -f Dockerfile
+          test -f main.py
+          test -f action_authorization.py
+          test -f agent_identity.py
 
+      - name: Validate Docker Compose
+        run: docker compose config
 
-def utc_now():
-    return datetime.now(timezone.utc).isoformat()
+      - name: Build gateway
+        run: docker compose build --no-cache gateway
 
+      - name: Start services
+        run: docker compose up -d
 
-def db_connect():
-    path = Path(DB_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    return conn
+      - name: Wait for gateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              echo
+              echo "Gateway health passed"
+              exit 0
+            fi
+            sleep 2
+          done
 
+          docker compose logs
+          exit 1
 
-def initialize_agent_tables():
-    with db_connect() as db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS agent_identities (
-                identity_id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                agent_id TEXT NOT NULL,
-                display_name TEXT NOT NULL,
-                description TEXT,
-                credential_hash TEXT NOT NULL,
-                status TEXT NOT NULL CHECK(status IN ('active', 'revoked')),
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                revoked_at TEXT,
-                UNIQUE(tenant_id, agent_id)
-            )
-        """)
-        db.execute("""
-            CREATE INDEX IF NOT EXISTS idx_agent_identities_tenant_status
-            ON agent_identities (tenant_id, status)
-        """)
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS agent_identity_events (
-                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                identity_id TEXT NOT NULL,
-                tenant_id TEXT NOT NULL,
-                agent_id TEXT NOT NULL,
-                event_type TEXT NOT NULL,
-                actor TEXT NOT NULL,
-                timestamp TEXT NOT NULL,
-                details_json TEXT NOT NULL
-            )
-        """)
-        db.execute("""
-            CREATE INDEX IF NOT EXISTS idx_agent_identity_events_tenant
-            ON agent_identity_events (tenant_id, event_id)
-        """)
+      - name: Register agent
+        run: |
+          CODE=$(curl -s -o /tmp/register.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"identity-test-agent","display_name":"Identity Test Agent","description":"CI security test agent"}')
 
+          cat /tmp/register.json
+          test "$CODE" = "201"
 
-initialize_agent_tables()
+          jq -e '.identity.status == "active"' /tmp/register.json
+          jq -e '.agent_credential | startswith("agt_")' /tmp/register.json
 
+          AGENT_SECRET=$(jq -r '.agent_credential' /tmp/register.json)
+          echo "::add-mask::$AGENT_SECRET"
+          echo "AGENT_SECRET=$AGENT_SECRET" >> "$GITHUB_ENV"
 
-def authenticate_tenant(api_key):
-    if not api_key:
-        raise HTTPException(status_code=401, detail="Tenant API key required")
-    for stored_key, tenant_id in TENANT_API_KEYS.items():
-        if secrets.compare_digest(api_key, stored_key):
-            return tenant_id
-    raise HTTPException(status_code=401, detail="Invalid tenant API key")
+      - name: Reject duplicate registration
+        run: |
+          CODE=$(curl -s -o /tmp/duplicate.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"identity-test-agent","display_name":"Duplicate"}')
 
+          test "$CODE" = "409"
 
-def credential_digest(secret_value):
-    return hashlib.sha256(secret_value.encode("utf-8")).hexdigest()
+      - name: List agents without credentials
+        run: |
+          CODE=$(curl -s -o /tmp/list.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents \
+            -H "X-API-Key: demo-key")
 
+          test "$CODE" = "200"
+          jq -e '.agents[] | select(.agent_id == "identity-test-agent" and .status == "active")' /tmp/list.json
+          ! grep -q 'agt_' /tmp/list.json
 
-def record_event(db, row, event_type, tenant_id, details=None):
-    db.execute("""
-        INSERT INTO agent_identity_events (
-            identity_id, tenant_id, agent_id, event_type,
-            actor, timestamp, details_json
-        )
-        VALUES (?, ?, ?, ?, 'tenant_admin', ?, ?)
-    """, (
-        row["identity_id"], tenant_id, row["agent_id"],
-        event_type, utc_now(), json.dumps(details or {})
-    ))
+      - name: Verify tenant isolation
+        run: |
+          CODE=$(curl -s -o /tmp/cross-tenant.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents \
+            -H "X-API-Key: other-key")
 
+          test "$CODE" = "200"
+          ! grep -q 'identity-test-agent' /tmp/cross-tenant.json
 
-def public_identity(row):
-    return {
-        "identity_id": row["identity_id"],
-        "tenant_id": row["tenant_id"],
-        "agent_id": row["agent_id"],
-        "display_name": row["display_name"],
-        "description": row["description"],
-        "status": row["status"],
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
-        "revoked_at": row["revoked_at"],
-    }
+      - name: Rotate credential
+        run: |
+          CODE=$(curl -s -o /tmp/rotate.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents/identity-test-agent/rotate \
+            -H "X-API-Key: demo-key")
 
+          test "$CODE" = "200"
 
-@router.post("/v1/agents", status_code=201)
-async def register_agent(
-    request: AgentRegistration,
-    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-):
-    tenant_id = authenticate_tenant(x_api_key)
-    identity_id = str(uuid.uuid4())
-    agent_secret = "agt_" + secrets.token_urlsafe(32)
-    now = utc_now()
+          NEW_SECRET=$(jq -r '.agent_credential' /tmp/rotate.json)
+          test "$NEW_SECRET" != "$AGENT_SECRET"
+          echo "::add-mask::$NEW_SECRET"
 
-    try:
-        with db_connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""
-                INSERT INTO agent_identities (
-                    identity_id, tenant_id, agent_id, display_name,
-                    description, credential_hash, status,
-                    created_at, updated_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
-            """, (
-                identity_id, tenant_id, request.agent_id,
-                request.display_name, request.description,
-                credential_digest(agent_secret), now, now
-            ))
-            row = db.execute("""
-                SELECT * FROM agent_identities
-                WHERE identity_id = ? AND tenant_id = ?
-            """, (identity_id, tenant_id)).fetchone()
-            record_event(db, row, "registered", tenant_id)
-    except sqlite3.IntegrityError:
-        raise HTTPException(
-            status_code=409,
-            detail="This agent_id is already registered for this tenant.",
-        )
-    except sqlite3.Error:
-        raise HTTPException(
-            status_code=503,
-            detail="Agent identity storage unavailable.",
-        )
+      - name: Revoke agent
+        run: |
+          CODE=$(curl -s -o /tmp/revoke.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents/identity-test-agent/revoke \
+            -H "X-API-Key: demo-key")
 
-    # The plaintext credential is returned only at creation time.
-    return {
-        "identity": public_identity(row),
-        "agent_credential": agent_secret,
-        "credential_warning": "Copy this credential now. It cannot be retrieved later.",
-    }
+          test "$CODE" = "200"
+          jq -e '.identity.status == "revoked" and .credential_revoked == true' /tmp/revoke.json
 
+      - name: Block rotation after revocation
+        run: |
+          CODE=$(curl -s -o /tmp/rotate-revoked.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents/identity-test-agent/rotate \
+            -H "X-API-Key: demo-key")
 
-@router.get("/v1/agents")
-async def list_agents(
-    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-):
-    tenant_id = authenticate_tenant(x_api_key)
-    try:
-        with db_connect() as db:
-            rows = db.execute("""
-                SELECT * FROM agent_identities
-                WHERE tenant_id = ?
-                ORDER BY created_at DESC
-            """, (tenant_id,)).fetchall()
-    except sqlite3.Error:
-        raise HTTPException(
-            status_code=503,
-            detail="Agent identity storage unavailable.",
-        )
+          test "$CODE" = "409"
 
-    return {
-        "tenant_id": tenant_id,
-        "agents": [public_identity(row) for row in rows],
-        "count": len(rows),
-    }
+      - name: Verify identity audit events
+        run: |
+          docker compose exec -T gateway python -c '
+          import sqlite3
 
+          db = sqlite3.connect("/var/lib/trust/approvals.db")
 
-@router.post("/v1/agents/{agent_id}/revoke")
-async def revoke_agent(
-    agent_id: str,
-    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-):
-    tenant_id = authenticate_tenant(x_api_key)
-    now = utc_now()
+          events = db.execute(
+              "SELECT event_type FROM agent_identity_events WHERE agent_id = ? ORDER BY event_id",
+              ("identity-test-agent",)
+          ).fetchall()
 
-    try:
-        with db_connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""
-                SELECT * FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (tenant_id, agent_id)).fetchone()
+          names = [row[0] for row in events]
 
-            if row is None:
-                raise HTTPException(status_code=404, detail="Agent not found.")
+          assert names == [
+              "registered",
+              "credential_rotated",
+              "revoked"
+          ], names
 
-            if row["status"] == "revoked":
-                raise HTTPException(status_code=409, detail="Agent is already revoked.")
+          print("Identity audit verification passed")
+          '
 
-            db.execute("""
-                UPDATE agent_identities
-                SET status = 'revoked', credential_hash = ?, updated_at = ?,
-                    revoked_at = ?
-                WHERE identity_id = ? AND tenant_id = ?
-            """, (
-                credential_digest(secrets.token_urlsafe(48)),
-                now, now, row["identity_id"], tenant_id
-            ))
-            updated = db.execute("""
-                SELECT * FROM agent_identities
-                WHERE identity_id = ? AND tenant_id = ?
-            """, (row["identity_id"], tenant_id)).fetchone()
-            record_event(db, updated, "revoked", tenant_id)
-    except HTTPException:
-        raise
-    except sqlite3.Error:
-        raise HTTPException(
-            status_code=503,
-            detail="Agent identity storage unavailable.",
-        )
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
 
-    return {
-        "identity": public_identity(updated),
-        "credential_revoked": True,
-    }
-
-
-@router.post("/v1/agents/{agent_id}/rotate")
-async def rotate_agent_credential(
-    agent_id: str,
-    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-):
-    tenant_id = authenticate_tenant(x_api_key)
-    new_secret = "agt_" + secrets.token_urlsafe(32)
-    now = utc_now()
-
-    try:
-        with db_connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""
-                SELECT * FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (tenant_id, agent_id)).fetchone()
-
-            if row is None:
-                raise HTTPException(status_code=404, detail="Agent not found.")
-            if row["status"] != "active":
-                raise HTTPException(
-                    status_code=409,
-                    detail="A revoked agent cannot rotate credentials. Register a new identity.",
-                )
-
-            db.execute("""
-                UPDATE agent_identities
-                SET credential_hash = ?, updated_at = ?
-                WHERE identity_id = ? AND tenant_id = ?
-            """, (
-                credential_digest(new_secret), now,
-                row["identity_id"], tenant_id
-            ))
-            updated = db.execute("""
-                SELECT * FROM agent_identities
-                WHERE identity_id = ? AND tenant_id = ?
-            """, (row["identity_id"], tenant_id)).fetchone()
-            record_event(db, updated, "credential_rotated", tenant_id)
-    except HTTPException:
-        raise
-    except sqlite3.Error:
-        raise HTTPException(
-            status_code=503,
-            detail="Agent identity storage unavailable.",
-        )
-
-    return {
-        "identity": public_identity(updated),
-        "agent_credential": new_secret,
-        "credential_warning": "The previous credential is now invalid. Copy this one now.",
-    }
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
