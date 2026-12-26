@@ -1,4 +1,5 @@
 
+
 name: Agent Identity Security Tests
 
 on:
@@ -10,10 +11,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout identity development branch
         uses: actions/checkout@v4
+        with:
+          ref: agent-identity-registry
 
-      - name: Verify checked-out branch and required files
+      - name: Verify branch and required files
         run: |
           echo "Branch:"
           git branch --show-current
@@ -21,11 +24,8 @@ jobs:
           echo "Commit:"
           git rev-parse HEAD
 
-          echo "Repository root:"
-          pwd
-
-          echo "Required files:"
-          ls -la Dockerfile main.py action_authorization.py agent_identity.py
+          echo "Files:"
+          ls -la
 
           test -f Dockerfile
           test -f main.py
@@ -35,10 +35,10 @@ jobs:
       - name: Validate Docker Compose
         run: docker compose config
 
-      - name: Build gateway image
+      - name: Build gateway
         run: docker compose build --no-cache gateway
 
-      - name: Build and start services
+      - name: Start services
         run: docker compose up -d
 
       - name: Wait for gateway
@@ -46,17 +46,16 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/health; then
               echo
-              echo "Gateway health check passed"
+              echo "Gateway health passed"
               exit 0
             fi
-
             sleep 2
           done
 
           docker compose logs
           exit 1
 
-      - name: Register an agent identity
+      - name: Register agent
         run: |
           CODE=$(curl -s -o /tmp/register.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/agents \
@@ -84,7 +83,7 @@ jobs:
 
           test "$CODE" = "409"
 
-      - name: List identities without exposing credentials
+      - name: List agents without credentials
         run: |
           CODE=$(curl -s -o /tmp/list.json -w "%{http_code}" \
             http://localhost:8000/v1/agents \
@@ -113,10 +112,9 @@ jobs:
 
           NEW_SECRET=$(jq -r '.agent_credential' /tmp/rotate.json)
           test "$NEW_SECRET" != "$AGENT_SECRET"
-
           echo "::add-mask::$NEW_SECRET"
 
-      - name: Revoke identity
+      - name: Revoke agent
         run: |
           CODE=$(curl -s -o /tmp/revoke.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/agents/identity-test-agent/revoke \
@@ -153,10 +151,10 @@ jobs:
               "revoked"
           ], names
 
-          print("Agent identity audit verification passed")
+          print("Identity audit verification passed")
           '
 
-      - name: Show logs if failed
+      - name: Show logs on failure
         if: failure()
         run: docker compose logs
 
