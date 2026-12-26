@@ -1,5 +1,6 @@
 
 
+
 import hashlib
 import json
 import os
@@ -120,6 +121,61 @@ def credential_hash(credential):
 
 def create_credential():
     return "agt_" + secrets.token_urlsafe(32)
+
+
+def verify_agent_credential(tenant_id, agent_id, credential):
+    """
+    Verify that an agent credential is valid, active,
+    and belongs to the authenticated tenant.
+    """
+
+    if not tenant_id or not agent_id or not credential:
+        raise HTTPException(
+            status_code=401,
+            detail="Agent credentials required",
+        )
+
+    try:
+        with get_db() as db:
+            row = db.execute("""
+                SELECT credential_hash, status
+                FROM agent_identities
+                WHERE tenant_id = ? AND agent_id = ?
+            """, (
+                tenant_id,
+                agent_id,
+            )).fetchone()
+
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Identity storage unavailable",
+        ) from exc
+
+    if row is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid agent credentials",
+        )
+
+    if row["status"] != "active":
+        raise HTTPException(
+            status_code=401,
+            detail="Agent identity is not active",
+        )
+
+    supplied_hash = credential_hash(credential)
+
+    if not secrets.compare_digest(
+        supplied_hash,
+        row["credential_hash"],
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid agent credentials",
+        )
+
+    return True
 
 
 def record_event(db, tenant_id, agent_id, event_type):
@@ -388,7 +444,6 @@ def revoke_agent(
                     detail="Agent identity already revoked",
                 )
 
-            # Replace the credential hash with an unusable value.
             db.execute("""
                 UPDATE agent_identities
                 SET status = 'revoked',
