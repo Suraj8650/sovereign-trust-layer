@@ -1,6 +1,4 @@
 
-
-
 import hashlib
 import json
 import os
@@ -11,6 +9,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+
+from tenant_control_plane import authenticate_tenant as authenticate_managed_tenant
 
 router = APIRouter()
 
@@ -97,11 +97,15 @@ initialize_db()
 
 
 def authenticate_tenant(api_key):
-    if not api_key:
-        raise HTTPException(
-            status_code=401,
-            detail="API key required",
-        )
+    """
+    Authenticate database-managed tenant credentials first.
+    Legacy environment keys remain temporarily supported for CI migration.
+    """
+    try:
+        return authenticate_managed_tenant(api_key)
+    except HTTPException as managed_error:
+        if managed_error.status_code != 401 or not api_key:
+            raise
 
     for stored_key, tenant_id in TENANT_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
@@ -109,7 +113,7 @@ def authenticate_tenant(api_key):
 
     raise HTTPException(
         status_code=401,
-        detail="Invalid API key",
+        detail="Invalid or inactive tenant API key",
     )
 
 
