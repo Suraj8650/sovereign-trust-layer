@@ -1,8 +1,4 @@
 
-
-
-
-
 import json
 import os
 import secrets
@@ -22,22 +18,28 @@ from agent_identity import (
 from tenant_control_plane import (
     router as tenant_control_plane_router,
 )
+from tenant_credential_admin import (
+    router as tenant_credential_admin_router,
+)
 
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
-    version="0.5.0"
+    version="0.6.0",
 )
 
 app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
+app.include_router(tenant_credential_admin_router)
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 
 try:
-    TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
+    TENANT_API_KEYS = json.loads(
+        os.getenv("TENANT_API_KEYS", "{}")
+    )
 except json.JSONDecodeError:
     raise RuntimeError("TENANT_API_KEYS must contain valid JSON")
 
@@ -56,7 +58,7 @@ if not isinstance(TENANT_API_KEYS, dict) or not all(
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
         str_strip_whitespace=True,
-        extra="forbid"
+        extra="forbid",
     )
 
     jurisdiction: str = Field(min_length=1, max_length=32)
@@ -80,7 +82,7 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
         "tenant_id": tenant_id,
         "jurisdiction": jurisdiction,
         "decision": decision,
-        "reason": reason
+        "reason": reason,
     }
 
     path = Path(AUDIT_FILE)
@@ -95,7 +97,7 @@ async def health():
     return {
         "status": "ok",
         "service": "trust-gateway",
-        "version": app.version
+        "version": app.version,
     }
 
 
@@ -104,8 +106,8 @@ async def chat(
     request: ChatRequest,
     x_api_key: str | None = Header(
         default=None,
-        alias="X-API-Key"
-    )
+        alias="X-API-Key",
+    ),
 ):
     tenant_id = authenticate_tenant(x_api_key)
 
@@ -113,7 +115,7 @@ async def chat(
         "input": {
             "tenant_id": tenant_id,
             "jurisdiction": request.jurisdiction,
-            "prompt": request.prompt
+            "prompt": request.prompt,
         }
     }
 
@@ -121,7 +123,7 @@ async def chat(
         async with httpx.AsyncClient(timeout=5.0) as client:
             policy_response = await client.post(
                 f"{OPA_URL}/v1/data/trust/decision",
-                json=policy_input
+                json=policy_input,
             )
             policy_response.raise_for_status()
             policy_body = policy_response.json()
@@ -132,11 +134,11 @@ async def chat(
             tenant_id,
             request.jurisdiction,
             "error",
-            "policy_engine_unavailable"
+            "policy_engine_unavailable",
         )
         raise HTTPException(
             status_code=503,
-            detail="Policy engine unavailable. Request blocked."
+            detail="Policy engine unavailable. Request blocked.",
         )
 
     if (
@@ -148,11 +150,11 @@ async def chat(
             tenant_id,
             request.jurisdiction,
             "error",
-            "invalid_policy_response"
+            "invalid_policy_response",
         )
         raise HTTPException(
             status_code=503,
-            detail="Invalid policy response. Request blocked."
+            detail="Invalid policy response. Request blocked.",
         )
 
     reasons = [
@@ -165,21 +167,21 @@ async def chat(
             tenant_id,
             request.jurisdiction,
             "denied",
-            ",".join(reasons) or "policy_denied"
+            ",".join(reasons) or "policy_denied",
         )
         raise HTTPException(
             status_code=403,
             detail={
                 "message": "Request blocked by Trust Layer",
-                "reasons": reasons
-            }
+                "reasons": reasons,
+            },
         )
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             ai_response = await client.post(
                 f"{AI_URL}/generate",
-                json={"prompt": request.prompt}
+                json={"prompt": request.prompt},
             )
             ai_response.raise_for_status()
             ai_result = ai_response.json()
@@ -189,11 +191,11 @@ async def chat(
             tenant_id,
             request.jurisdiction,
             "error",
-            "ai_service_unavailable"
+            "ai_service_unavailable",
         )
         raise HTTPException(
             status_code=502,
-            detail="AI service unavailable."
+            detail="AI service unavailable.",
         )
 
     if (
@@ -204,18 +206,18 @@ async def chat(
             tenant_id,
             request.jurisdiction,
             "error",
-            "invalid_ai_response"
+            "invalid_ai_response",
         )
         raise HTTPException(
             status_code=502,
-            detail="Invalid AI response."
+            detail="Invalid AI response.",
         )
 
     write_audit(
         tenant_id,
         request.jurisdiction,
         "allowed",
-        "policy_approved"
+        "policy_approved",
     )
 
     return {
@@ -223,5 +225,5 @@ async def chat(
         "tenant_id": tenant_id,
         "trust_decision": "approved",
         "policy_reasons": reasons,
-        "response": ai_result["response"]
+        "response": ai_result["response"],
     }
