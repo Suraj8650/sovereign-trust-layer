@@ -1,23 +1,22 @@
 
+
 FROM python:3.12-slim
+
+WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-WORKDIR /app
+COPY requirements.txt .
 
-# Install dependencies
-COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY main.py .
+COPY action_authorization.py .
+COPY agent_identity.py .
+COPY tenant_control_plane.py .
 
-# Copy all gateway application modules
-COPY main.py /app/main.py
-COPY action_authorization.py /app/action_authorization.py
-COPY agent_identity.py /app/agent_identity.py
-
-# Fail the build immediately if a required module is missing
-RUN python -c "import os; assert os.path.isfile('/app/main.py'); assert os.path.isfile('/app/action_authorization.py'); assert os.path.isfile('/app/agent_identity.py')"
+RUN python -c "import main; print('Gateway imports validated')"
 
 EXPOSE 8000
 
