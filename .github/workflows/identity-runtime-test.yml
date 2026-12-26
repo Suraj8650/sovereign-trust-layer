@@ -1,0 +1,251 @@
+
+name: Agent Runtime Credential Enforcement Tests
+
+on:
+  push:
+    branches:
+      - agent-identity-registry
+  workflow_dispatch:
+
+jobs:
+  runtime-security:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose config
+
+      - name: Start services
+        run: |
+          docker compose down -v --remove-orphans || true
+          docker compose up --build -d
+
+      - name: Run runtime credential security tests
+        run: |
+          set -euo pipefail
+
+          expect() {
+            expected="$1"
+            output="$2"
+            shift 2
+
+            actual=$(curl -sS -o "$output" -w "%{http_code}" "$@")
+
+            if [ "$actual" != "$expected" ]; then
+              echo "Expected HTTP $expected, received $actual"
+              cat "$output"
+              exit 1
+            fi
+          }
+
+          echo "Waiting for gateway..."
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:8000/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8000/health
+
+          echo "Waiting for OPA..."
+          docker compose exec -T gateway python -c '
+          import time
+          import httpx
+
+          for _ in range(40):
+              try:
+                  r = httpx.get("http://opa:8181/health", timeout=2)
+                  if r.status_code == 200:
+                      print("OPA ready")
+                      break
+              except httpx.HTTPError:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("OPA unavailable")
+          '
+
+          echo "Registering test agent..."
+          expect 201 /tmp/register.json \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","display_name":"Runtime Test Agent"}'
+
+          SECRET=$(jq -r '.agent_credential' /tmp/register.json)
+          test -n "$SECRET"
+          echo "::add-mask::$SECRET"
+
+          BODY='{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}'
+
+          echo "Testing missing credential..."
+          expect 401 /tmp/missing.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d "$BODY"
+
+          echo "Testing invalid credential..."
+          expect 401 /tmp/invalid.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: agt_invalid" \
+            -d "$BODY"
+
+          echo "Testing cross-tenant credential isolation..."
+          expect 401 /tmp/cross-tenant.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: other-key" \
+            -H "X-Agent-Credential: $SECRET" \
+            -d "$BODY"
+
+          echo "Testing valid authorization..."
+          expect 200 /tmp/authorization.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $SECRET" \
+            -d "$BODY"
+
+          jq -e '.decision == "allow"' /tmp/authorization.json
+
+          AUTH_ID=$(jq -r '.authorization_id' /tmp/authorization.json)
+
+          echo "Testing execution without credential..."
+          expect 401 /tmp/execute-missing.json \
+            -X POST "http://localhost:8000/v1/execute/$AUTH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "Idempotency-Key: runtime-1"
+
+          echo "Testing execution with invalid credential..."
+          expect 401 /tmp/execute-invalid.json \
+            -X POST "http://localhost:8000/v1/execute/$AUTH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: agt_invalid" \
+            -H "Idempotency-Key: runtime-1"
+
+          echo "Testing valid simulation execution..."
+          expect 200 /tmp/execution.json \
+            -X POST "http://localhost:8000/v1/execute/$AUTH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $SECRET" \
+            -H "Idempotency-Key: runtime-1"
+
+          jq -e '.execution_status == "succeeded" and .result.side_effect_performed == false' /tmp/execution.json
+
+          echo "Testing credential rotation..."
+          expect 200 /tmp/pre-rotation.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $SECRET" \
+            -d "$BODY"
+
+          ROTATION_ID=$(jq -r '.authorization_id' /tmp/pre-rotation.json)
+
+          expect 200 /tmp/rotate.json \
+            -X POST http://localhost:8000/v1/agents/agent-demo/rotate \
+            -H "X-API-Key: demo-key"
+
+          NEW_SECRET=$(jq -r '.agent_credential' /tmp/rotate.json)
+          test -n "$NEW_SECRET"
+          test "$NEW_SECRET" != "$SECRET"
+          echo "::add-mask::$NEW_SECRET"
+
+          echo "Old credential must fail..."
+          expect 401 /tmp/old-credential.json \
+            -X POST "http://localhost:8000/v1/execute/$ROTATION_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $SECRET" \
+            -H "Idempotency-Key: rotation-1"
+
+          echo "New credential must work..."
+          expect 200 /tmp/new-credential.json \
+            -X POST "http://localhost:8000/v1/execute/$ROTATION_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -H "Idempotency-Key: rotation-1"
+
+          echo "Testing human approval..."
+          HIGH_BODY='{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}'
+
+          expect 200 /tmp/high-risk.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -d "$HIGH_BODY"
+
+          jq -e '.decision == "require_approval" and .requires_approval == true' /tmp/high-risk.json
+
+          HIGH_ID=$(jq -r '.authorization_id' /tmp/high-risk.json)
+          APPROVAL_ID=$(jq -r '.approval_id' /tmp/high-risk.json)
+
+          echo "Execution must wait for approval..."
+          expect 409 /tmp/pending.json \
+            -X POST "http://localhost:8000/v1/execute/$HIGH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -H "Idempotency-Key: high-risk-1"
+
+          echo "Approving with authorized human approver..."
+          expect 200 /tmp/approved.json \
+            -X POST "http://localhost:8000/v1/approvals/$APPROVAL_ID/decision" \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: demo-approver-key" \
+            -d '{"decision":"approve"}'
+
+          jq -e '.status == "approved"' /tmp/approved.json
+
+          echo "Execution after approval..."
+          expect 200 /tmp/approved-execution.json \
+            -X POST "http://localhost:8000/v1/execute/$HIGH_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -H "Idempotency-Key: high-risk-1"
+
+          echo "Testing revocation..."
+          expect 200 /tmp/pre-revoke.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -d "$BODY"
+
+          REVOKE_ID=$(jq -r '.authorization_id' /tmp/pre-revoke.json)
+
+          expect 200 /tmp/revoke.json \
+            -X POST http://localhost:8000/v1/agents/agent-demo/revoke \
+            -H "X-API-Key: demo-key"
+
+          jq -e '.identity.status == "revoked"' /tmp/revoke.json
+
+          echo "Revoked agent cannot authorize..."
+          expect 401 /tmp/revoked-authorize.json \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -d "$BODY"
+
+          echo "Revoked agent cannot execute old authorization..."
+          expect 401 /tmp/revoked-execute.json \
+            -X POST "http://localhost:8000/v1/execute/$REVOKE_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Credential: $NEW_SECRET" \
+            -H "Idempotency-Key: revoked-1"
+
+          echo "ALL RUNTIME CREDENTIAL TESTS PASSED"
+
+      - name: Show logs if failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v --remove-orphans
