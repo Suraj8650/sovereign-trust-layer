@@ -1,6 +1,8 @@
 
 
 
+
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -15,8 +17,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 COPY action_authorization.py .
 COPY agent_identity.py .
+COPY tenant_control_plane.py .
 
-# Fail the build early if an imported module is missing
 RUN python -c "import main; print('Gateway imports validated')"
 
 EXPOSE 8000
