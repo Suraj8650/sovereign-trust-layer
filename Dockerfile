@@ -1,5 +1,6 @@
 
 
+
 FROM openpolicyagent/opa:1.0.0 AS opa
 
 FROM python:3.12-slim
@@ -37,4 +38,4 @@ RUN python -m py_compile \
 
 EXPOSE 8000
 
-CMD ["/app/start.sh"]
+CMD ["/bin/sh", "/app/start.sh"]
