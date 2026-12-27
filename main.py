@@ -1,6 +1,4 @@
 
-
-
 import json
 import os
 import secrets
@@ -20,6 +18,9 @@ from agent_identity import (
 from tenant_control_plane import (
     router as tenant_control_plane_router,
 )
+from tenant_credential_admin import (
+    router as tenant_credential_admin_router,
+)
 
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
@@ -29,6 +30,7 @@ app = FastAPI(
 app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
+app.include_router(tenant_credential_admin_router)
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
@@ -223,3 +225,4 @@ async def chat(
         "policy_reasons": reasons,
         "response": ai_result["response"]
     }
+
