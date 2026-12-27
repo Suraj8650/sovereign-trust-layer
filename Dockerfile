@@ -1,8 +1,4 @@
 
-
-
-
-
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -18,6 +14,7 @@ COPY main.py .
 COPY action_authorization.py .
 COPY agent_identity.py .
 COPY tenant_control_plane.py .
+COPY tenant_credential_admin.py .
 
 RUN python -c "import main; print('Gateway imports validated')"
 
