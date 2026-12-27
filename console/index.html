@@ -1,0 +1,385 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sovereign | Trust Console</title>
+<style>
+:root {
+  --bg:#090d18;--panel:#111827;--panel2:#172235;
+  --line:#26354b;--text:#edf4ff;--muted:#91a2ba;
+  --cyan:#55d9ee;--green:#39d99a;--red:#ff687c;
+  --amber:#f6bd60;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
+header{height:70px;border-bottom:1px solid var(--line);
+display:flex;align-items:center;justify-content:space-between;
+padding:0 5%;background:#0d1422}
+.brand{font-weight:800;letter-spacing:.5px}
+.brand span{color:var(--cyan)}
+.status{font-size:12px;color:var(--green)}
+main{max-width:1250px;margin:auto;padding:28px 20px}
+h1{font-size:27px;margin:0 0 8px}
+.subtitle{color:var(--muted);margin:0 0 25px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);
+border-radius:13px;padding:18px;margin-bottom:16px}
+.metric{font-size:27px;font-weight:800;margin-top:9px}
+.muted{color:var(--muted);font-size:12px}
+.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+h2{font-size:16px;margin:0 0 15px}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
+input,select,textarea{width:100%;background:#0b1321;color:var(--text);
+border:1px solid var(--line);border-radius:8px;padding:11px;
+font:inherit;font-size:13px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--cyan)}
+textarea{min-height:72px;resize:vertical}
+button{border:0;border-radius:8px;padding:11px 15px;
+background:var(--cyan);color:#06121b;font-weight:750;
+cursor:pointer;margin-top:13px}
+button.secondary{background:#26364d;color:var(--text)}
+button.danger{background:#542432;color:#ffdbe1}
+button:disabled{opacity:.5;cursor:not-allowed}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e19;
+border:1px solid var(--line);border-radius:9px;padding:12px;
+font-size:12px;color:#c7d8ed;max-height:300px;overflow:auto;margin-top:12px}
+.tag{display:inline-block;padding:5px 8px;border-radius:6px;
+background:#183b3d;color:var(--green);font-size:11px}
+.warning{color:var(--amber);font-size:12px;line-height:1.6}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}
+.full{grid-column:1/-1}
+.hidden{display:none}
+#notice{position:sticky;top:0;z-index:4;padding:10px 5%;
+background:#14243a;color:var(--cyan);font-size:13px;display:none}
+footer{color:var(--muted);font-size:11px;padding:20px 0}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}
+.layout{grid-template-columns:1fr}}
+@media(max-width:480px){main{padding:20px 12px}.grid{gap:8px}
+.panel{padding:13px}.metric{font-size:22px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">SOVEREIGN <span>TRUST</span></div>
+  <div class="status">● TRUST CONSOLE</div>
+</header>
+<div id="notice"></div>
+<main>
+  <h1>AI Trust Control Center</h1>
+  <p class="subtitle">Identity · Permissions · Authorization · Human Approval · Execution</p>
+
+  <section class="panel">
+    <h2>Gateway connection</h2>
+    <label>Gateway API URL</label>
+    <input id="base" value="https://sovereign-trust-layer.onrender.com">
+    <div class="layout">
+      <div>
+        <label>Tenant API key</label>
+        <input id="tenantKey" type="password" placeholder="tnt_...">
+      </div>
+      <div>
+        <label>Approver API key</label>
+        <input id="approverKey" type="password" placeholder="apr_...">
+      </div>
+    </div>
+    <div class="actions">
+      <button onclick="connect()">Connect & load data</button>
+      <button class="secondary" onclick="clearKeys()">Clear credentials</button>
+    </div>
+    <p class="muted">Credentials remain in this browser tab only. Never share screenshots containing keys.</p>
+    <div id="connection" class="muted">Not connected</div>
+  </section>
+
+  <section class="grid">
+    <div class="panel"><div class="muted">Registered agents</div><div class="metric" id="agentCount">—</div></div>
+    <div class="panel"><div class="muted">Permissions</div><div class="metric" id="permissionCount">—</div></div>
+    <div class="panel"><div class="muted">Last decision</div><div class="metric" id="lastDecision" style="font-size:18px">—</div></div>
+    <div class="panel"><div class="muted">Gateway</div><div class="metric" id="gatewayStatus" style="font-size:18px">Unknown</div></div>
+  </section>
+
+  <div class="layout">
+    <section class="panel">
+      <h2>Agent identity</h2>
+      <label>Agent ID</label>
+      <input id="agentId" placeholder="agent-support-01">
+      <label>Display name</label>
+      <input id="agentName" placeholder="Customer Support Agent">
+      <label>Description</label>
+      <input id="agentDescription" placeholder="Handles support workflows">
+      <button onclick="registerAgent()">Register agent</button>
+      <div id="agentResult" class="result">Registration response appears here.</div>
+    </section>
+
+    <section class="panel">
+      <h2>Grant action permission</h2>
+      <label>Agent ID</label>
+      <input id="permAgent" placeholder="agent-support-01">
+      <label>Action</label>
+      <input id="permAction" value="send_email">
+      <label>Resource</label>
+      <input id="permResource" placeholder="invoice-123">
+      <label>Allow high-risk without approval?</label>
+      <select id="highRisk"><option value="false">No — require approval</option><option value="true">Yes — explicitly allow</option></select>
+      <button onclick="createPermission()">Create permission</button>
+      <div id="permissionResult" class="result">Permission response appears here.</div>
+    </section>
+
+    <section class="panel">
+      <h2>Request authorization</h2>
+      <label>Agent ID</label>
+      <input id="authAgent" placeholder="agent-support-01">
+      <label>Action</label>
+      <input id="authAction" value="send_email">
+      <label>Resource</label>
+      <input id="authResource" placeholder="invoice-123">
+      <label>Jurisdiction</label>
+      <select id="jurisdiction"><option>IN-DPDP</option><option>EU-GDPR</option></select>
+      <label>Risk level</label>
+      <select id="risk"><option>low</option><option>medium</option><option selected>high</option><option>critical</option></select>
+      <label>Context (optional)</label>
+      <textarea id="context" placeholder="Explain why the agent wants this action"></textarea>
+      <button onclick="authorize()">Evaluate action</button>
+      <div id="authorizationResult" class="result">Authorization response appears here.</div>
+    </section>
+
+    <section class="panel">
+      <h2>Human approval</h2>
+      <label>Approval ID</label>
+      <input id="approvalId" placeholder="Paste approval_id from authorization">
+      <div class="actions">
+        <button class="secondary" onclick="getApproval()">Inspect approval</button>
+        <button onclick="decide('approve')">Approve</button>
+        <button class="danger" onclick="decide('reject')">Reject</button>
+      </div>
+      <div id="approvalResult" class="result">Approval details appear here.</div>
+      <p class="warning">Approval is a separate decision. Approving does not itself execute the action.</p>
+    </section>
+
+    <section class="panel full">
+      <h2>Execute authorized action</h2>
+      <label>Authorization ID</label>
+      <input id="authorizationId" placeholder="Paste authorization_id">
+      <label>Idempotency key — use a unique value for this action</label>
+      <input id="idempotency" placeholder="demo-action-001">
+      <button onclick="executeAction()">Execute authorized action</button>
+      <div id="executionResult" class="result">Execution response appears here.</div>
+      <p class="warning">Current gateway executor is simulation-only. It does not send emails or perform external business actions.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Agent registry</h2>
+      <button class="secondary" onclick="loadAgents()">Refresh agents</button>
+      <div id="agentsTable" class="result">Connect to load agents.</div>
+    </section>
+
+    <section class="panel">
+      <h2>Permission registry</h2>
+      <button class="secondary" onclick="loadPermissions()">Refresh permissions</button>
+      <div id="permissionsTable" class="result">Connect to load permissions.</div>
+    </section>
+
+    <section class="panel full">
+      <h2>Audit / activity output</h2>
+      <div id="activity" class="result">API actions and responses will appear here.</div>
+    </section>
+  </div>
+
+  <footer>
+    Sovereign AI Trust Gateway · Console prototype · Verify all decisions on the gateway.
+    This interface is not a security certification or compliance determination.
+  </footer>
+</main>
+
+<script>
+let lastAuthorization = null;
+let activityLog = [];
+
+const $ = id => document.getElementById(id);
+const value = id => $(id).value.trim();
+
+function baseUrl(){
+  return value("base").replace(/\/+$/,"");
+}
+function headers(extra={}){
+  const h={...extra};
+  if(value("tenantKey")) h["X-API-Key"]=value("tenantKey");
+  if(value("approverKey")) h["X-Approver-Key"]=value("approverKey");
+  return h;
+}
+function log(message,data){
+  activityLog.unshift({
+    time:new Date().toLocaleString(),
+    message,
+    data
+  });
+  activityLog=activityLog.slice(0,30);
+  $("activity").textContent=activityLog.map(x=>
+    `[${x.time}] ${x.message}\n${JSON.stringify(x.data,null,2)}`
+  ).join("\n\n");
+}
+function show(id,data){
+  $(id).textContent=typeof data==="string"?data:JSON.stringify(data,null,2);
+  log(id,data);
+}
+function notice(message){
+  $("notice").textContent=message;
+  $("notice").style.display="block";
+  setTimeout(()=>$("notice").style.display="none",4500);
+}
+async function api(path,options={}){
+  const response=await fetch(baseUrl()+path,{
+    ...options,
+    headers:{
+      "Content-Type":"application/json",
+      ...headers(),
+      ...(options.headers||{})
+    }
+  });
+  const raw=await response.text();
+  let data;
+  try{data=raw?JSON.parse(raw):{};}catch{data={raw};}
+  if(!response.ok){
+    throw new Error(`${response.status}: ${data.detail?JSON.stringify(data.detail):raw}`);
+  }
+  return data;
+}
+function body(idFields){
+  return Object.fromEntries(idFields.map(id=>[id,value(id)]));
+}
+function clearKeys(){
+  $("tenantKey").value="";
+  $("approverKey").value="";
+  $("connection").textContent="Credentials cleared from this tab.";
+  notice("Credentials cleared.");
+}
+async function connect(){
+  try{
+    const health=await api("/health",{headers:{}});
+    $("gatewayStatus").textContent=health.status||"Online";
+    $("connection").textContent=`Connected · ${health.service||"Gateway"} · ${health.version||""}`;
+    await Promise.all([loadAgents(),loadPermissions()]);
+    notice("Gateway connected.");
+  }catch(e){
+    $("gatewayStatus").textContent="Error";
+    $("connection").textContent=e.message;
+    notice("Connection failed: "+e.message);
+  }
+}
+async function registerAgent(){
+  try{
+    const data=await api("/v1/agents",{
+      method:"POST",
+      body:JSON.stringify({
+        agent_id:value("agentId"),
+        display_name:value("agentName"),
+        description:value("agentDescription")||null
+      })
+    });
+    show("agentResult",data);
+    notice("Agent registered. Copy its credential and store it securely.");
+    await loadAgents();
+  }catch(e){show("agentResult",e.message);}
+}
+async function loadAgents(){
+  try{
+    const data=await api("/v1/agents");
+    const agents=data.agents||[];
+    $("agentCount").textContent=agents.length;
+    $("agentsTable").textContent=agents.length?
+      agents.map(a=>`${a.display_name} | ${a.agent_id} | ${a.status}`).join("\n"):
+      "No agents registered.";
+  }catch(e){$("agentsTable").textContent=e.message;}
+}
+async function createPermission(){
+  try{
+    const data=await api("/v1/control/permissions",{
+      method:"POST",
+      body:JSON.stringify({
+        agent_id:value("permAgent"),
+        action:value("permAction"),
+        resource:value("permResource"),
+        allow_high_risk:value("highRisk")==="true"
+      })
+    });
+    show("permissionResult",data);
+    await loadPermissions();
+  }catch(e){show("permissionResult",e.message);}
+}
+async function loadPermissions(){
+  try{
+    const data=await api("/v1/control/permissions");
+    const items=data.permissions||[];
+    $("permissionCount").textContent=items.filter(p=>p.status==="active").length;
+    $("permissionsTable").textContent=items.length?
+      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
+      "No permissions found.";
+  }catch(e){$("permissionsTable").textContent=e.message;}
+}
+async function authorize(){
+  try{
+    const data=await api("/v1/authorize",{
+      method:"POST",
+      body:JSON.stringify({
+        agent_id:value("authAgent"),
+        action:value("authAction"),
+        resource:value("authResource"),
+        jurisdiction:value("jurisdiction"),
+        risk_level:value("risk"),
+        context:value("context")||null
+      })
+    });
+    lastAuthorization=data;
+    $("lastDecision").textContent=data.decision||"Unknown";
+    if(data.approval_id)$("approvalId").value=data.approval_id;
+    if(data.authorization_id)$("authorizationId").value=data.authorization_id;
+    show("authorizationResult",data);
+    notice("Authorization decision: "+data.decision);
+  }catch(e){
+    $("lastDecision").textContent="Error";
+    show("authorizationResult",e.message);
+  }
+}
+async function getApproval(){
+  try{
+    const id=value("approvalId");
+    if(!id)throw new Error("Enter an approval ID.");
+    const data=await api("/v1/approvals/"+encodeURIComponent(id));
+    show("approvalResult",data);
+  }catch(e){show("approvalResult",e.message);}
+}
+async function decide(decision){
+  try{
+    const id=value("approvalId");
+    if(!id)throw new Error("Enter an approval ID.");
+    if(!value("approverKey"))throw new Error("Approver API key is required.");
+    const data=await api("/v1/approvals/"+encodeURIComponent(id)+"/decision",{
+      method:"POST",
+      headers:{"X-Approver-Key":value("approverKey")},
+      body:JSON.stringify({decision})
+    });
+    show("approvalResult",data);
+    notice("Approval decision recorded: "+decision);
+  }catch(e){show("approvalResult",e.message);}
+}
+async function executeAction(){
+  try{
+    const id=value("authorizationId");
+    const key=value("idempotency");
+    if(!id||!key)throw new Error("Authorization ID and idempotency key are required.");
+    const data=await api("/v1/execute/"+encodeURIComponent(id),{
+      method:"POST",
+      headers:{"Idempotency-Key":key}
+    });
+    show("executionResult",data);
+    notice("Execution response received.");
+  }catch(e){show("executionResult",e.message);}
+}
+</script>
+</body>
+</html>
