@@ -1,4 +1,4 @@
-
+#!/
 #!/bin/sh
 set -eu
 
@@ -10,11 +10,9 @@ cleanup() {
     if [ -n "$GATEWAY_PID" ]; then
         kill "$GATEWAY_PID" 2>/dev/null || true
     fi
-
     if [ -n "$AI_PID" ]; then
         kill "$AI_PID" 2>/dev/null || true
     fi
-
     if [ -n "$OPA_PID" ]; then
         kill "$OPA_PID" 2>/dev/null || true
     fi
