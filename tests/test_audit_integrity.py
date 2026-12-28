@@ -86,6 +86,19 @@ class AuditIntegrityTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertEqual(result["reason"], "chain_length_mismatch")
 
+    def test_storage_failure_is_reported_and_append_fails(self):
+        original_path = audit_integrity.AUDIT_DB_PATH
+        try:
+            # SQLite cannot open a directory as a database file.
+            audit_integrity.AUDIT_DB_PATH = self.temp_dir.name
+            with self.assertRaises(sqlite3.OperationalError):
+                audit_integrity.record_audit_event("unit_test.must_fail")
+            result = audit_integrity.verify_audit_chain()
+            self.assertFalse(result["valid"])
+            self.assertEqual(result["reason"], "audit_storage_unavailable")
+        finally:
+            audit_integrity.AUDIT_DB_PATH = original_path
+
     def test_concurrent_appends_preserve_one_valid_chain(self):
         count = 24
         errors = []
