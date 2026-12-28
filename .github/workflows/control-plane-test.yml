@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install control-plane runtime dependencies
+        run: python -m pip install -r control_plane/requirements.txt
       - name: Validate service syntax
         run: python -m py_compile control_plane/app.py
       - name: Validate isolated deployment configuration
