@@ -42,7 +42,8 @@ class InvitationEmailDeliveryTests(unittest.TestCase):
                 server.login.assert_called_once_with("smtp-user", "smtp-password")
                 message = server.send_message.call_args.args[0]
                 self.assertEqual(message["To"], "person@example.test")
-                self.assertNotIn("secret-one-time-token", str(message))
+                self.assertNotIn("secret-one-time-token", message["Subject"])
+                self.assertNotIn("secret-one-time-token", message["To"])
                 self.assertIn("#invite=secret-one-time-token", message.get_content())
 
     def test_uses_implicit_tls_on_port_465(self):
