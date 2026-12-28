@@ -939,9 +939,22 @@ def get_gateway_status(organization_id: uuid.UUID, identity=Depends(verified_ide
 def create_organization_agent(organization_id: uuid.UUID, request: AgentCreate, identity=Depends(verified_identity)):
     with db_connection() as conn:
         require_membership(conn, organization_id, identity, {"owner", "admin"})
+        plan = active_plan(conn, organization_id)
         _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    existing_agents = gateway_request("GET", "/v1/agents", api_key=tenant_key).get("agents", [])
+    active_agents = sum(1 for item in existing_agents if item.get("status") == "active")
+    if active_agents >= PLAN_LIMITS[plan]["agents_registered"]:
+        raise HTTPException(status_code=429, detail={"message": "Active agent limit reached.", "plan": plan,
+                                                      "limit": PLAN_LIMITS[plan]["agents_registered"]})
     result = gateway_request("POST", "/v1/agents", api_key=tenant_key, payload=request.model_dump())
     with db_connection() as conn:
+        event_id = uuid.uuid4()
+        conn.execute(
+            """INSERT INTO cp_usage_events
+               (event_id, idempotency_key, organization_id, metric, quantity, source)
+               VALUES (%s, %s, %s, 'agents_registered', 1, 'customer_control_plane')""",
+            (event_id, str(event_id), organization_id),
+        )
         record_security_event(conn, organization_id, identity, "gateway.agent_registered")
     return result
 
@@ -1140,7 +1153,6 @@ def process_stripe_event(conn, event):
 @app.post("/v1/organizations/{organization_id}/billing/checkout")
 def create_billing_checkout(organization_id: uuid.UUID, request: CheckoutRequest, identity=Depends(verified_identity)):
     with db_connection() as conn:
-        require_membership(conn, organization_id, identity, {"owner"})
         require_membership(conn, organization_id, identity, {"owner"})
         price_id = stripe_plan_price(request.plan)
         idem = hashlib.sha256(
