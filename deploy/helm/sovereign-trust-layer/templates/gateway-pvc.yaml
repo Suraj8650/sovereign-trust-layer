@@ -1,0 +1,17 @@
+{{- if .Values.gateway.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "sovereign.fullname" . }}-gateway-data
+  labels:
+    {{- include "sovereign.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.gateway.persistence.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.gateway.persistence.size }}
+  {{- if .Values.gateway.persistence.storageClass }}
+  storageClassName: {{ .Values.gateway.persistence.storageClass | quote }}
+  {{- end }}
+{{- end }}
