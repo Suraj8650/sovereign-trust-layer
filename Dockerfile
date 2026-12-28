@@ -22,8 +22,8 @@ COPY --chown=10001:10001 license_verification.py .
 RUN groupadd --system --gid 10001 trust \
     && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin trust \
     && mkdir -p /var/lib/trust /var/log/trust \
-    && chown -R 10001:10001 /var/lib/trust /var/log/trust \
-    && python -c "import main; print('Gateway imports validated')"
+    && python -c "import main; print('Gateway imports validated')" \
+    && chown -R 10001:10001 /var/lib/trust /var/log/trust
 
 USER 10001:10001
 
