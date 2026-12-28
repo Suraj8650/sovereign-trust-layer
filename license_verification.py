@@ -10,6 +10,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from fastapi import APIRouter, Header, HTTPException
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -174,3 +176,17 @@ def enforce_agent_registration(db):
     if active_count >= result["max_agents"]:
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail="The licensed active-agent limit has been reached.")
+
+
+router = APIRouter()
+
+
+@router.get("/v1/license/status")
+def get_license_status(x_master_key: str | None = Header(default=None, alias="X-Master-Key")):
+    configured = os.getenv("MASTER_ADMIN_KEY", "")
+    if not configured or not x_master_key or not __import__("secrets").compare_digest(x_master_key, configured):
+        raise HTTPException(status_code=401, detail="Invalid control-plane credential.")
+    result = license_status()
+    if result["status"] == "invalid":
+        raise HTTPException(status_code=503, detail="Self-hosted license verification failed.")
+    return result
