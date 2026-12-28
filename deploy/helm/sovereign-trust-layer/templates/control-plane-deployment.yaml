@@ -1,3 +1,6 @@
+{{- if not .Values.controlPlane.existingSecret }}
+{{- fail "controlPlane.existingSecret must reference a pre-created Kubernetes Secret containing OIDC, SMTP, database and SaaS billing settings." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
