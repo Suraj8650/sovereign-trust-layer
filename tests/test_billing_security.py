@@ -35,6 +35,8 @@ class StripeWebhookSecurityTests(unittest.TestCase):
             validated_stripe_redirect("http://checkout.stripe.com/c/pay/cs_test_123", {"checkout.stripe.com"})
         with self.assertRaises(StripeIntegrationError):
             validated_stripe_redirect("https://attacker.example/collect", {"checkout.stripe.com"})
+        with self.assertRaises(StripeIntegrationError):
+            validated_stripe_redirect("https://checkout.stripe.com@attacker.example/collect", {"checkout.stripe.com"})
 
 
 if __name__ == "__main__":

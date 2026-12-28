@@ -14,6 +14,9 @@ services:
       ALLOW_LEGACY_ENV_CREDENTIALS: "true"
       MASTER_ADMIN_KEY: ci-master-key
       GATEWAY_PROVISIONING_KEY: ${GATEWAY_PROVISIONING_KEY:-}
+      USAGE_API_URL: ${USAGE_API_URL:-}
+      USAGE_INGESTION_KEY: ${USAGE_INGESTION_KEY:-}
+      USAGE_ALLOW_HTTP: ${USAGE_ALLOW_HTTP:-false}
       TENANT_API_KEYS: '{"demo-key":"demo-tenant","other-key":"other-tenant"}'
       APPROVER_API_KEYS: '{"demo-approver-key":{"tenant_id":"demo-tenant","approver_id":"demo-approver"},"other-approver-key":{"tenant_id":"other-tenant","approver_id":"other-approver"}}'
       ACTION_PERMISSIONS: '[{"tenant_id":"demo-tenant","agent_id":"agent-demo","action":"send_email","resource":"invoice-123","allow_high_risk":false}]'
@@ -23,6 +26,8 @@ services:
     volumes:
       - audit-data:/var/log/trust
       - approval-data:/var/lib/trust
+    networks:
+      - trust-internal
 
   opa:
     image: openpolicyagent/opa:1.0.0
@@ -33,6 +38,8 @@ services:
       - /policies
     volumes:
       - ./trust.rego:/policies/trust.rego:ro
+    networks:
+      - trust-internal
 
   mock-ai:
     build:
@@ -40,7 +47,14 @@ services:
       dockerfile: Dockerfile.mock-ai
     expose:
       - "9000"
+    networks:
+      - trust-internal
 
 volumes:
   audit-data:
   approval-data:
+
+networks:
+  trust-internal:
+    name: sovereign-trust-internal
+    driver: bridge

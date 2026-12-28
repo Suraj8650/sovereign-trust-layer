@@ -1075,6 +1075,7 @@ def stripe_organization_id(conn, obj):
 
 def process_stripe_event(conn, event):
     event_type = event["type"]
+    event_created = event["created"]
     obj = event["data"]["object"]
     if not isinstance(obj, dict):
         return
@@ -1082,6 +1083,12 @@ def process_stripe_event(conn, event):
                       "checkout.session.async_payment_failed"}:
         organization_id = stripe_organization_id(conn, obj)
         if organization_id is None:
+            return
+        current_event = conn.execute(
+            "SELECT last_event_created FROM cp_subscriptions WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if current_event and current_event["last_event_created"] is not None and event_created < current_event["last_event_created"]:
             return
         metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
         plan = metadata.get("plan", "starter")
@@ -1103,13 +1110,14 @@ def process_stripe_event(conn, event):
         if subscription_id:
             conn.execute(
                 """INSERT INTO cp_subscriptions
-                   (organization_id, stripe_customer_id, stripe_subscription_id, plan, status)
-                   VALUES (%s, %s, %s, %s, %s)
+                   (organization_id, stripe_customer_id, stripe_subscription_id, plan, status, last_event_created)
+                   VALUES (%s, %s, %s, %s, %s, %s)
                    ON CONFLICT (organization_id) DO UPDATE SET
                      stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, cp_subscriptions.stripe_customer_id),
                      stripe_subscription_id = EXCLUDED.stripe_subscription_id,
-                     plan = EXCLUDED.plan, status = EXCLUDED.status, updated_at = NOW()""",
-                (organization_id, customer_id, subscription_id, plan, subscription_status),
+                     plan = EXCLUDED.plan, status = EXCLUDED.status,
+                     last_event_created = EXCLUDED.last_event_created, updated_at = NOW()""",
+                (organization_id, customer_id, subscription_id, plan, subscription_status, event_created),
             )
         return
 
@@ -1117,6 +1125,12 @@ def process_stripe_event(conn, event):
                       "customer.subscription.deleted"}:
         organization_id = stripe_organization_id(conn, obj)
         if organization_id is None:
+            return
+        current_event = conn.execute(
+            "SELECT last_event_created FROM cp_subscriptions WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if current_event and current_event["last_event_created"] is not None and event_created < current_event["last_event_created"]:
             return
         subscription_status = obj.get("status", "incomplete")
         if event_type == "customer.subscription.deleted":
@@ -1148,17 +1162,18 @@ def process_stripe_event(conn, event):
         conn.execute(
             """INSERT INTO cp_subscriptions
                (organization_id, stripe_customer_id, stripe_subscription_id, plan, status,
-                current_period_end, cancel_at_period_end)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
+                current_period_end, cancel_at_period_end, last_event_created)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (organization_id) DO UPDATE SET
                  stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, cp_subscriptions.stripe_customer_id),
                  stripe_subscription_id = EXCLUDED.stripe_subscription_id,
                  plan = EXCLUDED.plan, status = EXCLUDED.status,
                  current_period_end = EXCLUDED.current_period_end,
                  cancel_at_period_end = EXCLUDED.cancel_at_period_end,
+                 last_event_created = EXCLUDED.last_event_created,
                  updated_at = NOW()""",
             (organization_id, customer_id, obj.get("id"), plan, subscription_status,
-             period_end_value, bool(obj.get("cancel_at_period_end", False))),
+             period_end_value, bool(obj.get("cancel_at_period_end", False)), event_created),
         )
         return
 
@@ -1168,9 +1183,11 @@ def process_stripe_event(conn, event):
             subscription_id = subscription_id.get("id")
         if subscription_id:
             conn.execute(
-                """UPDATE cp_subscriptions SET status = 'past_due', updated_at = NOW()
-                   WHERE stripe_subscription_id = %s""",
-                (subscription_id,),
+                """UPDATE cp_subscriptions SET status = 'past_due',
+                   last_event_created = %s, updated_at = NOW()
+                   WHERE stripe_subscription_id = %s
+                     AND (last_event_created IS NULL OR last_event_created <= %s)""",
+                (event_created, subscription_id, event_created),
             )
 
 
@@ -1191,9 +1208,11 @@ def create_billing_checkout(organization_id: uuid.UUID, request: CheckoutRequest
                 raise HTTPException(status_code=409, detail="Checkout request identifier was already used for a different plan.")
             return {"checkout_url": existing["checkout_url"], "session_id": existing["stripe_session_id"]}
         sub = conn.execute(
-            "SELECT stripe_customer_id FROM cp_subscriptions WHERE organization_id = %s",
+            "SELECT stripe_customer_id, stripe_subscription_id, status FROM cp_subscriptions WHERE organization_id = %s",
             (organization_id,),
         ).fetchone()
+        if sub and sub["stripe_subscription_id"] and sub["status"] != "canceled":
+            raise HTTPException(status_code=409, detail="An existing subscription must be managed through the billing portal.")
     payload = {
         "mode": "subscription",
         "line_items[0][price]": price_id,
@@ -1406,7 +1425,9 @@ async def stripe_webhook(request: Request):
         event = json.loads(payload)
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail="Invalid Stripe event payload.") from exc
-    if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not isinstance(event.get("type"), str):
+    if (not isinstance(event, dict) or not isinstance(event.get("id"), str)
+            or not isinstance(event.get("type"), str)
+            or not isinstance(event.get("created"), int)):
         raise HTTPException(status_code=400, detail="Invalid Stripe event structure.")
     data = event.get("data")
     if not isinstance(data, dict) or "object" not in data:

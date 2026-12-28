@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS cp_subscriptions (
       CHECK (status IN ('active', 'trialing', 'past_due', 'unpaid', 'incomplete', 'canceled', 'paused')),
     current_period_end TIMESTAMPTZ,
     cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE,
+    last_event_created BIGINT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

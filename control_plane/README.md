@@ -111,3 +111,18 @@ provides authenticated quota reservation and usage ingestion endpoints. The
 gateway execution pipeline still needs to call these endpoints for each
 billable action/API request before full metering enforcement can be claimed.
 Apply migration `005_billing_and_usage.sql` to existing databases.
+
+
+## Gateway usage enforcement network
+
+The root gateway compose stack creates the external
+`sovereign-trust-internal` network. Start it before the customer control-plane
+compose stack. The control-plane service joins this private service network;
+PostgreSQL remains on a separate `internal: true` network and is not reachable
+from gateway containers.
+
+For local Docker-only development, set `GATEWAY_URL=http://gateway:8000`,
+`GATEWAY_ALLOW_HTTP=true`, `USAGE_API_URL=http://customer-control-plane:8100`,
+and `USAGE_ALLOW_HTTP=true` in the appropriate service environments. These
+HTTP allowances are disabled by default and must remain false in production.
+Use HTTPS service endpoints in production.
