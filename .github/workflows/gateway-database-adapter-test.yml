@@ -1,0 +1,29 @@
+name: Gateway Database Adapter Tests
+
+on:
+  push:
+    branches:
+      - mission-016-postgresql-runtime-conversion
+  pull_request:
+    branches:
+      - mission-015-gateway-postgresql-foundation
+      - mission-016-postgresql-runtime-conversion
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install gateway dependencies
+        run: pip install -r requirements.txt
+      - name: Compile adapter
+        run: python -m py_compile gateway_database.py
+      - name: Run adapter tests
+        run: python -m unittest tests.test_gateway_database -v
