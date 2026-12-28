@@ -23,7 +23,9 @@ jobs:
           cache: "pip"
       - name: Install gateway dependencies
         run: pip install -r requirements.txt
-      - name: Compile adapter
-        run: python -m py_compile gateway_database.py
+      - name: Compile gateway database and API
+        run: python -m py_compile gateway_database.py main.py
+      - name: Run PostgreSQL readiness contract tests
+        run: python -m unittest discover -s tests -p 'test_postgres_readiness_contract.py' -v
       - name: Run adapter tests
         run: python -m unittest discover -s tests -p 'test_gateway_database.py' -v
