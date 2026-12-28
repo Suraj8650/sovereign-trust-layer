@@ -1,3 +1,12 @@
+{{- if ne (int .Values.gateway.replicaCount) 1 }}
+{{- fail "Gateway must remain a single replica while its approval and audit state uses local SQLite." }}
+{{- end }}
+{{- if not .Values.gateway.persistence.enabled }}
+{{- fail "Gateway persistent storage is mandatory; disabling it would lose authorization and audit state." }}
+{{- end }}
+{{- if not .Values.gateway.existingSecret }}
+{{- fail "gateway.existingSecret must reference a pre-created Kubernetes Secret." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
