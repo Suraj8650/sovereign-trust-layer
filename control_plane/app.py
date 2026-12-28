@@ -3,6 +3,7 @@
 Authentication is delegated to an external OIDC provider. This service never
 accepts gateway master keys or tenant workload API keys as browser identities.
 """
+import base64
 import hashlib
 import json
 import os
@@ -12,13 +13,15 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 import jwt
 from jwt.exceptions import PyJWKClientError
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from cryptography.fernet import Fernet, InvalidToken
@@ -34,6 +37,15 @@ GATEWAY_URL = os.getenv("GATEWAY_URL", "").rstrip("/")
 GATEWAY_PROVISIONING_KEY = os.getenv("GATEWAY_PROVISIONING_KEY", "")
 GATEWAY_CREDENTIAL_ENCRYPTION_KEY = os.getenv("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", "")
 GATEWAY_ALLOW_HTTP = os.getenv("GATEWAY_ALLOW_HTTP", "false").lower() == "true"
+OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "")
+OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
+OIDC_AUTHORIZATION_ENDPOINT = os.getenv("OIDC_AUTHORIZATION_ENDPOINT", "")
+OIDC_TOKEN_ENDPOINT = os.getenv("OIDC_TOKEN_ENDPOINT", "")
+OIDC_REDIRECT_URI = os.getenv("OIDC_REDIRECT_URI", "")
+SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true"
+SESSION_COOKIE_NAME = "st_session"
+CSRF_COOKIE_NAME = "st_csrf"
+SESSION_TTL_HOURS = 8
 ALLOWED_ALGORITHMS = ["RS256"]
 bearer = HTTPBearer(auto_error=False)
 app = FastAPI(title="Sovereign Trust Customer Control Plane", version=APP_VERSION)
@@ -82,41 +94,76 @@ def get_jwks_client():
     return PyJWKClient(JWKS_URL, cache_jwk_set=True, lifespan=300)
 
 
-def verified_identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+def verified_identity(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
     if not configuration_ready():
         raise HTTPException(status_code=503, detail="Customer identity service is not configured.")
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(status_code=401, detail="OIDC access token required.", headers={"WWW-Authenticate": "Bearer"})
-    jwks_client = get_jwks_client()
-    try:
-        signing_key = jwks_client.get_signing_key_from_jwt(credentials.credentials).key
-        claims = jwt.decode(
-            credentials.credentials,
-            signing_key,
-            algorithms=ALLOWED_ALGORITHMS,
-            issuer=ISSUER,
-            audience=AUDIENCE,
-            options={"require": ["exp", "iat", "sub", "iss", "aud"]},
-            leeway=30,
-        )
-        subject = claims.get("sub")
-        if not isinstance(subject, str) or not subject or len(subject) > 512:
-            raise jwt.InvalidTokenError("invalid subject")
-        token_issuer = claims.get("iss")
-        if token_issuer != ISSUER:
-            raise jwt.InvalidIssuerError("issuer mismatch")
-        return {
-            "issuer": token_issuer,
-            "subject": subject,
-            "email": claims.get("email") if isinstance(claims.get("email"), str) else None,
-            "display_name": claims.get("name") if isinstance(claims.get("name"), str) else None,
-            "email_verified": claims.get("email_verified") is True,
-        }
-    except PyJWKClientError as exc:
-        raise HTTPException(status_code=503, detail="Identity provider key service is unavailable.") from exc
-    except jwt.PyJWTError as exc:
-        # Never disclose token contents, key IDs, or provider internals to clients.
-        raise HTTPException(status_code=401, detail="Invalid or expired identity token.", headers={"WWW-Authenticate": "Bearer"}) from exc
+    if credentials is not None and credentials.scheme.lower() == "bearer":
+        jwks_client = get_jwks_client()
+        try:
+            signing_key = jwks_client.get_signing_key_from_jwt(credentials.credentials).key
+            claims = jwt.decode(
+                credentials.credentials,
+                signing_key,
+                algorithms=ALLOWED_ALGORITHMS,
+                issuer=ISSUER,
+                audience=AUDIENCE,
+                options={"require": ["exp", "iat", "sub", "iss", "aud"]},
+                leeway=30,
+            )
+            subject = claims.get("sub")
+            if not isinstance(subject, str) or not subject or len(subject) > 512:
+                raise jwt.InvalidTokenError("invalid subject")
+            return {
+                "issuer": claims["iss"],
+                "subject": subject,
+                "email": claims.get("email") if isinstance(claims.get("email"), str) else None,
+                "display_name": claims.get("name") if isinstance(claims.get("name"), str) else None,
+                "email_verified": claims.get("email_verified") is True,
+                "session_hash": None,
+            }
+        except PyJWKClientError as exc:
+            raise HTTPException(status_code=503, detail="Identity provider key service is unavailable.") from exc
+        except jwt.PyJWTError as exc:
+            raise HTTPException(status_code=401, detail="Invalid or expired identity token.", headers={"WWW-Authenticate": "Bearer"}) from exc
+
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Sign-in required.", headers={"WWW-Authenticate": "Bearer"})
+    session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+    with db_connection() as conn:
+        row = conn.execute(
+            """SELECT s.issuer, s.subject, s.csrf_hash, u.email, u.display_name
+               FROM cp_sessions s JOIN cp_users u
+                 ON u.issuer = s.issuer AND u.subject = s.subject
+               WHERE s.session_hash = %s AND s.revoked_at IS NULL
+                 AND s.expires_at > NOW()""",
+            (session_hash,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME, "")
+        csrf_header = request.headers.get("X-CSRF-Token", "")
+        if (
+            not csrf_cookie or not csrf_header
+            or not secrets.compare_digest(csrf_cookie, csrf_header)
+            or not secrets.compare_digest(
+                hashlib.sha256(csrf_cookie.encode("utf-8")).hexdigest(),
+                row["csrf_hash"],
+            )
+        ):
+            raise HTTPException(status_code=403, detail="CSRF validation failed.")
+    return {
+        "issuer": row["issuer"],
+        "subject": row["subject"],
+        "email": row["email"],
+        "display_name": row["display_name"],
+        "email_verified": False,
+        "session_hash": session_hash,
+    }
 
 
 @contextmanager
