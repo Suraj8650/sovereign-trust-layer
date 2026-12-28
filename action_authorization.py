@@ -24,6 +24,9 @@ AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 APPROVAL_DB_PATH = os.getenv(
     "APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"
 )
+USAGE_API_URL = os.getenv("USAGE_API_URL", "").rstrip("/")
+USAGE_INGESTION_KEY = os.getenv("USAGE_INGESTION_KEY", "")
+USAGE_ALLOW_HTTP = os.getenv("USAGE_ALLOW_HTTP", "false").lower() == "true"
 AUTHORIZATION_TTL_MINUTES = 15
 
 try:
@@ -198,6 +201,93 @@ def initialize_database():
 
 
 initialize_database()
+
+
+async def meter_action_execution(tenant_id, authorization_id, idempotency_key):
+    with get_database() as db:
+        link = db.execute(
+            "SELECT organization_id FROM control_plane_org_links WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchone()
+    # Legacy/demo tenants not provisioned by the customer control plane have no
+    # organization mapping and remain outside SaaS usage metering.
+    if link is None:
+        return {"status": "unmetered_legacy_tenant"}
+    if not USAGE_API_URL or not USAGE_INGESTION_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Usage quota service unavailable. Execution blocked.",
+        )
+    parsed = httpx.URL(USAGE_API_URL)
+    if parsed.scheme != "https" and not (
+        USAGE_ALLOW_HTTP and parsed.scheme == "http"
+        and parsed.host in {"localhost", "127.0.0.1"}
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Usage quota service must use HTTPS. Execution blocked.",
+        )
+    reservation_id = str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"sovereign-usage:{tenant_id}:{authorization_id}:{idempotency_key}",
+    ))
+    headers = {"X-Usage-Key": USAGE_INGESTION_KEY}
+    timeout = httpx.Timeout(5.0, connect=3.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        try:
+            reserve = await client.post(
+                USAGE_API_URL + "/v1/internal/usage/authorize",
+                headers=headers,
+                json={
+                    "organization_id": link["organization_id"],
+                    "reservation_id": reservation_id,
+                    "metric": "agent_actions",
+                    "quantity": 1,
+                },
+            )
+            reserve.raise_for_status()
+            reserve_body = reserve.json()
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(
+                status_code=503,
+                detail="Usage quota service unavailable. Execution blocked.",
+            )
+        if not isinstance(reserve_body, dict) or reserve_body.get("allowed") is not True:
+            raise HTTPException(
+                status_code=429,
+                detail="Organization action quota reached. Execution blocked.",
+            )
+        try:
+            recorded = await client.post(
+                USAGE_API_URL + "/v1/internal/usage/events",
+                headers=headers,
+                json={
+                    "event_id": reservation_id,
+                    "reservation_id": reservation_id,
+                    "organization_id": link["organization_id"],
+                    "metric": "agent_actions",
+                    "quantity": 1,
+                    "source": "trust_gateway",
+                },
+            )
+            recorded.raise_for_status()
+            result = recorded.json()
+            if not isinstance(result, dict) or result.get("status") not in {"recorded", "duplicate"}:
+                raise ValueError("invalid usage ingestion response")
+        except (httpx.HTTPError, ValueError):
+            try:
+                await client.post(
+                    USAGE_API_URL + "/v1/internal/usage/release",
+                    headers=headers,
+                    json={"reservation_id": reservation_id},
+                )
+            except httpx.HTTPError:
+                pass
+            raise HTTPException(
+                status_code=503,
+                detail="Usage could not be recorded. Execution blocked.",
+            )
+    return {"status": "recorded", "reservation_id": reservation_id}
 
 
 def resource_digest(resource):
