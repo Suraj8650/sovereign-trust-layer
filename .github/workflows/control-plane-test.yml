@@ -4,12 +4,15 @@ on:
   pull_request:
     paths:
       - "control_plane/**"
+      - "tenant_control_plane.py"
+      - "agent_identity.py"
       - "tests/test_control_plane_contract.py"
       - ".github/workflows/control-plane-test.yml"
   push:
     branches:
       - mission-007-customer-control-plane
       - mission-008-customer-invitations-and-security
+      - mission-009-gateway-provisioning-integration
 
 jobs:
   control-plane-contract:
