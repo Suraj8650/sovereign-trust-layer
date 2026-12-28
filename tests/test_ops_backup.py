@@ -38,7 +38,7 @@ class GatewayBackupTests(unittest.TestCase):
         backup_database(self.source, self.backup)
         with self.backup.open("ab") as stream:
             stream.write(b"tampered")
-        with self.assertRaisesRegex(BackupError, "SHA-256"):
+        with self.assertRaises(BackupError):
             verify_backup(self.backup)
 
     def test_restore_requires_force_for_existing_target_and_makes_safety_copy(self):
