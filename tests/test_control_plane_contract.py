@@ -85,6 +85,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("email_verified BOOLEAN", session_sql)
         billing_sql = (ROOT / "control_plane" / "migrations" / "005_billing_and_usage.sql").read_text(encoding="utf-8")
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_subscriptions", billing_sql)
+        self.assertIn("last_event_created BIGINT", billing_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_billing_events", billing_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_usage_events", billing_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_usage_reservations", billing_sql)
