@@ -1,0 +1,24 @@
+name: Customer Control Plane Checks
+
+on:
+  pull_request:
+    paths:
+      - "control_plane/**"
+      - "tests/test_control_plane_contract.py"
+      - ".github/workflows/control-plane-test.yml"
+  push:
+    branches:
+      - mission-007-customer-control-plane
+
+jobs:
+  control-plane-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate service syntax
+        run: python -m py_compile control_plane/app.py
+      - name: Run control-plane contract tests
+        run: python -m unittest discover -s tests -p "test_control_plane_contract.py" -v
