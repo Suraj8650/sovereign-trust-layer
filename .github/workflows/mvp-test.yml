@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -31,6 +34,17 @@ jobs:
           done
           docker compose logs
           exit 1
+
+      - name: Verify console root redirect
+        run: |
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/)
+          test "$CODE" = "307"
+
+      - name: Verify customer Trust Console is served
+        run: |
+          curl -fsS http://localhost:8000/console/ -o /tmp/console.html
+          grep -q "AI Trust Control Center" /tmp/console.html
+          grep -q "Request authorization" /tmp/console.html
 
       # EXISTING CHAT TESTS
 
