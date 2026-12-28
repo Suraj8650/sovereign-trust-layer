@@ -82,3 +82,14 @@ redirects; never use that setting in production.
 Migration `004_browser_sessions.sql` adds one-time OAuth state, session
 records, CSRF hashes and verified-email persistence. Existing installations
 must apply it through the controlled migration process.
+
+
+## Invitation email delivery
+
+Strict mode requires `INVITATION_DELIVERY_MODE=smtp` and a configured
+authenticated SMTP account. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
+`SMTP_PASSWORD`, `SMTP_FROM`, and `INVITATION_ACCEPT_URL`. Port 465 uses
+implicit TLS; other ports use STARTTLS with certificate verification. The
+invitation link uses the URL fragment so the one-time token is not sent in the
+initial HTTP request or ordinary referrer headers. Manual token display is
+development-only and unavailable in strict mode.
