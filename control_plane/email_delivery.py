@@ -32,7 +32,7 @@ def smtp_configuration_ready():
         and parsed.hostname in {"localhost", "127.0.0.1"}
     )
     return bool(
-        host and 1 <= port <= 65535 and sender and "\n" not in sender
+        host and 1 <= port <= 65535 and sender and "\n" not in sender and "\r" not in sender
         and (secure_url or local_url) and username and password
     )
 
