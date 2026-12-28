@@ -126,6 +126,13 @@ class ExternalAnchorTests(unittest.TestCase):
                 "anchor-001", client=client, public_key=self.public_key
             )
 
+    def test_checkpoint_cannot_repeat_same_ledger_sequence(self):
+        first = audit_anchoring.build_checkpoint()
+        receipt = self.make_receipt(first)
+        audit_anchoring._save_receipt(receipt)
+        with self.assertRaises(audit_anchoring.AnchorVerificationError):
+            audit_anchoring.build_checkpoint()
+
     def test_checkpoint_refuses_corrupted_local_chain(self):
         db = audit_integrity.connect_audit_db()
         try:
