@@ -385,6 +385,25 @@ def record_security_event(conn, organization_id, identity, event_type, outcome="
     )
 
 
+def require_support_scope(conn, organization_id, identity, required_scope):
+    grant = conn.execute(
+        """SELECT grant_id, scopes FROM cp_support_grants
+           WHERE organization_id = %s AND support_issuer = %s AND support_subject = %s
+             AND status = 'active' AND expires_at > NOW()
+           ORDER BY expires_at DESC LIMIT 1""",
+        (organization_id, identity["issuer"], identity["subject"]),
+    ).fetchone()
+    if grant is None:
+        raise HTTPException(status_code=403, detail="No active customer-approved support grant.")
+    scopes = grant["scopes"]
+    if isinstance(scopes, str):
+        scopes = json.loads(scopes)
+    if required_scope not in scopes:
+        raise HTTPException(status_code=403, detail="This support grant does not include the requested read scope.")
+    record_security_event(conn, organization_id, identity, "support.read." + required_scope)
+    return grant["grant_id"]
+
+
 def require_membership(conn, org_id, identity, allowed_roles):
     row = conn.execute(
         """SELECT m.role, o.status
