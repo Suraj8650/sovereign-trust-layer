@@ -1,0 +1,11 @@
+apiVersion: v2
+name: sovereign-trust-layer
+description: Sovereign Trust Layer gateway and customer control plane
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - ai-security
+  - authorization
+  - audit
+  - policy

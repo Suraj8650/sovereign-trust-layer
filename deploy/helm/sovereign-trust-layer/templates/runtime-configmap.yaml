@@ -1,0 +1,25 @@
+{{- if or (not .Values.ingress.enabled) (not .Values.ingress.tls.enabled) }}
+{{- fail "This deployment requires HTTPS ingress because gateway and control-plane service calls use the TLS ingress hosts." }}
+{{- end }}
+{{- if or (not .Values.ingress.apiHost) (not .Values.ingress.consoleHost) (not .Values.ingress.tls.secretName) }}
+{{- fail "Set ingress.apiHost, ingress.consoleHost and ingress.tls.secretName." }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sovereign.fullname" . }}-runtime
+  labels:
+    {{- include "sovereign.labels" . | nindent 4 }}
+data:
+  DEPLOYMENT_MODE: {{ .Values.deploymentMode | quote }}
+  OPA_URL: {{ printf "http://%s-opa:%v/v1/data/trust/decision" (include "sovereign.fullname" .) .Values.opa.service.port | quote }}
+  APPROVAL_DB_PATH: {{ .Values.gateway.env.approvalDbPath | quote }}
+  AUDIT_DB_PATH: {{ .Values.gateway.env.auditDbPath | quote }}
+  ALLOW_LEGACY_ENV_CREDENTIALS: {{ .Values.gateway.env.allowLegacyEnvCredentials | quote }}
+  USAGE_ALLOW_HTTP: {{ .Values.gateway.env.usageAllowHttp | quote }}
+  USAGE_API_URL: {{ printf "https://%s" .Values.ingress.consoleHost | quote }}
+  CONTROL_PLANE_STRICT_STARTUP: {{ .Values.controlPlane.env.strictStartup | quote }}
+  SESSION_COOKIE_SECURE: "true"
+  INVITATION_DELIVERY_MODE: {{ .Values.controlPlane.env.invitationDeliveryMode | quote }}
+  GATEWAY_ALLOW_HTTP: {{ .Values.controlPlane.env.gatewayAllowHttp | quote }}
+  GATEWAY_URL: {{ printf "https://%s" .Values.ingress.apiHost | quote }}

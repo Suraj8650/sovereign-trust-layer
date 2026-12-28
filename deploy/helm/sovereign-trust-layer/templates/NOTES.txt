@@ -1,0 +1,11 @@
+The gateway and customer control plane are exposed through the configured TLS ingress hosts:
+- API: {{ .Values.ingress.apiHost }}
+- Console: {{ .Values.ingress.consoleHost }}
+
+Before using this release:
+1. Confirm both ingress hostnames resolve from inside the cluster.
+2. Confirm the TLS secret exists and covers both hostnames.
+3. Confirm the referenced gateway and control-plane Secrets exist.
+4. Confirm the gateway PVC is encrypted, backed up and restorable.
+5. Keep the gateway at exactly one replica while it uses local SQLite.
+6. Enable service-mesh mTLS for backend service traffic in production.

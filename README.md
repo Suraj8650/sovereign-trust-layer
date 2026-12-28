@@ -153,3 +153,8 @@ Mission 014 adds Ed25519-signed offline licenses, deployment binding, feature ga
 ## Customer-controlled support access
 
 Mission 015 adds time-limited, customer-approved, read-only support grants with verified-email acceptance, scoped data access, revocation and audit events. See [Mission 015 support access](docs/MISSION_015_CUSTOMER_CONTROLLED_SUPPORT_ACCESS.md).
+
+
+## Kubernetes deployment package
+
+Mission 016 adds a Helm chart for the gateway, OPA and customer control plane, with persistent gateway state, non-root containers, TLS ingress and network policies. See [Mission 016 deployment package](docs/MISSION_016_KUBERNETES_DEPLOYMENT_PACKAGE.md).
