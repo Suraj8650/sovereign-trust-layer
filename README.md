@@ -113,3 +113,8 @@ The gateway can submit verified audit-chain checkpoints to an independently oper
 - Rate limiting, TLS termination, external secret management, high availability, production database operations, and independent security review remain required.
 - Caller-supplied jurisdiction is not independently verified.
 - No production customer data should be processed until the documented release gates are met.
+
+
+## Customer control plane foundation
+
+Mission 007 adds a separate OIDC/PostgreSQL customer-account service under `control_plane/`. It currently provides authenticated organization and membership APIs; it is not yet a public signup portal or a production SaaS deployment. See [Mission 007 implementation and remaining release gates](docs/MISSION_007_CUSTOMER_CONTROL_PLANE.md).
