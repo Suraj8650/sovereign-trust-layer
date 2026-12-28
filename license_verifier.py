@@ -142,3 +142,24 @@ def license_status():
         return {"required": False, "status": "not_applicable"}
     claims = load_runtime_license(mode)
     return {"required": True, **claims}
+
+
+def validate_license_startup():
+    claims = load_runtime_license()
+    if claims and claims["status"] == "expired":
+        raise LicenseValidationError("Self-hosted license and offline grace period have expired.")
+    return claims
+
+
+def enforce_license_limit(limit_name, used, feature, allow_grace=False):
+    claims = require_license_feature(feature, allow_grace=allow_grace)
+    if claims is None:
+        return None
+    limit = claims["limits"].get(limit_name)
+    if limit is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="This license does not define the required capacity limit.")
+    if used >= limit:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=429, detail="Self-hosted license capacity limit reached.")
+    return limit
