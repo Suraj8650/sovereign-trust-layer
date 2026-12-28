@@ -726,14 +726,26 @@ def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate
         ).fetchone()
         if organization is None or organization["status"] != "active":
             raise HTTPException(status_code=404, detail="Active organization not found.")
-        conn.execute(
-            """INSERT INTO cp_support_grants
+        existing_grant = conn.execute(
+            """SELECT grant_id FROM cp_support_grants
+               WHERE organization_id = %s AND email = %s
+                 AND status IN ('pending', 'active') AND expires_at > NOW()
+               LIMIT 1""",
+            (organization_id, email),
+        ).fetchone()
+        if existing_grant:
+            raise HTTPException(status_code=409, detail="An unexpired support grant already exists for this email.")
+        try:
+            conn.execute(
+                """INSERT INTO cp_support_grants
                (grant_id, organization_id, email, token_hash, scopes,
                 invited_by_issuer, invited_by_subject, status, expires_at)
                VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, 'pending', %s)""",
-            (grant_id, organization_id, email, token_hash, json.dumps(scopes),
-             identity["issuer"], identity["subject"], expires_at),
-        )
+                (grant_id, organization_id, email, token_hash, json.dumps(scopes),
+                 identity["issuer"], identity["subject"], expires_at),
+            )
+        except psycopg.errors.UniqueViolation as exc:
+            raise HTTPException(status_code=409, detail="A pending support grant already exists for this email.") from exc
         record_security_event(conn, organization_id, identity, "support.grant_created")
         organization_name = organization["name"]
     if mode == "smtp":
