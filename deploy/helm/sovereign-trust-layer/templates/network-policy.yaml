@@ -49,11 +49,11 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    {{- range .Values.networkPolicy.externalEgressCIDRs }}
+    {{ range .Values.networkPolicy.externalEgressCIDRs }}
     - to:
         - ipBlock:
             cidr: {{ . | quote }}
-    {{- end }}
+    {{ end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
