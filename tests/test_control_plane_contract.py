@@ -1,0 +1,50 @@
+import ast
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+APP = ROOT / "control_plane" / "app.py"
+MIGRATION = ROOT / "control_plane" / "migrations" / "001_initial.sql"
+
+
+class CustomerControlPlaneContractTests(unittest.TestCase):
+    def test_service_is_separate_and_uses_oidc(self):
+        source = APP.read_text(encoding="utf-8")
+        ast.parse(source)
+        self.assertIn("PyJWKClient", source)
+        self.assertIn('algorithms=ALLOWED_ALGORITHMS', source)
+        self.assertIn('issuer=ISSUER', source)
+        self.assertIn('audience=AUDIENCE', source)
+        self.assertIn('"RS256"', source)
+        self.assertNotIn("MASTER_ADMIN_KEY", source)
+        self.assertNotIn("TENANT_API_KEYS", source)
+
+    def test_organization_rbac_routes_exist(self):
+        source = APP.read_text(encoding="utf-8")
+        for route in (
+            '"/v1/me"',
+            '"/v1/organizations"',
+            '"/v1/organizations/{organization_id}/members"',
+            '"/v1/organizations/{organization_id}/security-events"',
+        ):
+            self.assertIn(route, source)
+        self.assertIn('{"owner", "admin"}', source)
+        self.assertIn('{"owner", "admin", "member", "viewer"}', source)
+
+    def test_postgres_schema_enforces_org_membership_boundaries(self):
+        sql = MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_organizations", sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_memberships", sql)
+        self.assertIn("PRIMARY KEY (organization_id, issuer, subject)", sql)
+        self.assertIn("CHECK (role IN ('owner', 'admin', 'member', 'viewer'))", sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_security_events", sql)
+
+    def test_secrets_and_gateway_keys_are_not_created_by_control_plane(self):
+        source = APP.read_text(encoding="utf-8")
+        self.assertNotIn("localStorage", source)
+        self.assertNotIn("X-Master-Key", source)
+        self.assertNotIn("tenant_api_key", source)
+
+
+if __name__ == "__main__":
+    unittest.main()
