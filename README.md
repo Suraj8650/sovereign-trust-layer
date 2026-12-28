@@ -1,20 +1,30 @@
-# Sovereign AI Trust Layer — Trust Gateway MVP
+# Sovereign AI Trust Layer — Trust Gateway Prototype
 
-A local prototype demonstrating policy checks **before** a request reaches an AI service.
+Sovereign Trust Layer is being developed as an authorization and audit infrastructure layer for AI agents and autonomous systems. It is not a chatbot.
 
-## Identity and authentication
+## Product delivery model
 
-The gateway now uses one shared authentication service for chat, agent registry,
-action authorization, execution, and human approval endpoints. Database-managed
-tenant and approver credentials are the primary identity source. Action
-authorization and execution additionally require a registered agent credential
-in the `X-Agent-Key` header.
+The product is designed for **both hosted SaaS and customer-operated self-hosted deployments**. Both editions will share the same versioned trust core, APIs, policy semantics, and security tests.
 
-See [Identity and Authentication](docs/IDENTITY_AUTHENTICATION.md) for the
-request flow, credential lifecycle, endpoint headers, and local-only compatibility
-mode.
+- **Hosted SaaS:** customers will subscribe to a managed control plane and provisioned trust data plane.
+- **Self-hosted:** customers will deploy the same trust gateway in their own cloud, cluster, or data centre.
 
-## Flow
+See [Product Deployment Architecture](docs/PRODUCT_DEPLOYMENT_ARCHITECTURE.md) for the architecture, phased delivery plan, security invariants, and release gates. See [SaaS and Self-Hosted Security Boundaries](docs/SAAS_SECURITY_BOUNDARIES.md) for tenant isolation, web account security, licensing, and telemetry requirements.
+
+**Important status:** these documents define the target architecture. Commercial SaaS signup, billing, automated provisioning, production multi-tenant storage, and self-hosted licensing are not implemented yet. The existing browser console is an API operations prototype, not a public customer portal.
+
+## Current trust gateway prototype
+
+A local prototype demonstrates policy checks **before** a request reaches an AI service.
+
+### Identity and authentication
+
+The gateway uses a shared authentication service for chat, agent registry, action authorization, execution, and human approval endpoints. Database-managed tenant and approver credentials are the primary identity source. Action authorization and execution additionally require a registered agent credential in the `X-Agent-Key` header.
+
+See [Identity and Authentication](docs/IDENTITY_AUTHENTICATION.md) for the request flow, credential lifecycle, endpoint headers, and local-only compatibility mode.
+
+### Flow
+
 1. Client sends a request to the FastAPI gateway.
 2. Gateway asks Open Policy Agent (OPA) for a decision.
 3. OPA allows or denies the request.
@@ -24,9 +34,11 @@ mode.
 **Prototype only:** This is not a certified security product and does not establish GDPR, India's DPDP Act, or other legal compliance. Jurisdiction labels are demo inputs, not legal determinations. Do not submit real personal data, credentials, or confidential information.
 
 ## Requirements
+
 Docker Desktop (or Docker Engine + Compose). No paid AI API key is needed.
 
-## Start
+## Start local demo
+
 From the repository root:
 
 ```bash
@@ -36,6 +48,7 @@ docker compose up --build
 Gateway: `http://localhost:8000`
 
 ## Test health
+
 ```bash
 curl http://localhost:8000/health
 ```
@@ -50,6 +63,7 @@ curl -i -X POST http://localhost:8000/v1/chat \
   -H "X-API-Key: demo-key" \
   -d '{"jurisdiction":"IN-DPDP","prompt":"Summarize this public product description."}'
 ```
+
 Expected: HTTP 200 and a mock response.
 
 ## Test a denied request
@@ -60,9 +74,11 @@ curl -i -X POST http://localhost:8000/v1/chat \
   -H "X-API-Key: demo-key" \
   -d '{"jurisdiction":"IN-DPDP","prompt":"My password is example123."}'
 ```
+
 Expected: HTTP 403. It must not reach the mock AI service.
 
 Unsupported jurisdiction is also denied:
+
 ```bash
 curl -i -X POST http://localhost:8000/v1/chat \
   -H "Content-Type: application/json" \
@@ -70,10 +86,8 @@ curl -i -X POST http://localhost:8000/v1/chat \
   -d '{"jurisdiction":"UNKNOWN","prompt":"Hello."}'
 ```
 
-## Audit log
-Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, tenant, jurisdiction, decision and reason—not prompt text.
-
 ## API
+
 - `GET /health`
 - `POST /v1/chat` with `X-API-Key`, `jurisdiction`, and `prompt`.
 - `POST /v1/authorize` with `X-API-Key` and `X-Agent-Key`.
@@ -81,17 +95,17 @@ Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, 
 - `POST /v1/approvals/{approval_id}/decision` with `X-Approver-Key`.
 - Demo jurisdiction labels: `IN-DPDP`, `EU-GDPR`.
 
-## External trust anchoring
+## Audit integrity and external trust anchoring
 
-The gateway can submit verified audit-chain checkpoints to an independently operated HTTPS anchor service and verify Ed25519-signed receipts using a separately provisioned public key. The external provider is not included or configured by default. See [External Trust Anchoring](docs/EXTERNAL_TRUST_ANCHORING.md) for the API contract, key separation, configuration, and limitations.
+Security-relevant events are recorded in an append-only, hash-chained SQLite audit ledger. Verify the chain with `GET /v1/audit/verify` using the control-plane master key. See [Audit Integrity and Resilience](docs/AUDIT_INTEGRITY.md).
 
-## Audit integrity
-
-Security-relevant events are recorded in an append-only, hash-chained SQLite audit ledger. Verify the chain with `GET /v1/audit/verify` using the control-plane master key. See [Audit Integrity and Resilience](docs/AUDIT_INTEGRITY.md) for the coverage, verification behavior, and important limitations. The local hash chain detects edits and truncation while its stored head remains intact; it is not externally anchored and is not production-grade immutable storage.
+The gateway can submit verified audit-chain checkpoints to an independently operated HTTPS anchor service and verify Ed25519-signed receipts using a separately provisioned public key. The external provider is not included or configured by default. See [External Trust Anchoring](docs/EXTERNAL_TRUST_ANCHORING.md).
 
 ## Known limitations
+
 - Keyword-based sensitive-data detection is deliberately basic, not a complete PII detector.
 - Local Compose enables legacy demo keys for compatibility. Production deployments must leave `ALLOW_LEGACY_ENV_CREDENTIALS` unset or set it to `false`, configure a strong `MASTER_ADMIN_KEY` through a secret manager, and use database-managed credentials.
-- The current SQLite storage, demo policy configuration, and simulated action executor are not production infrastructure. Rate limiting, TLS termination, external secret management, tamper-evident audit storage, high availability, and an independent security review remain required.
+- Current SQLite storage, demo policy configuration, and simulated action executor are not production infrastructure.
+- Rate limiting, TLS termination, external secret management, high availability, production database operations, and independent security review remain required.
 - Caller-supplied jurisdiction is not independently verified.
-- Expand integration coverage, formalize policy versioning, add signed audit records, and complete an independent security review and deployment hardening before any real-data pilot.
+- No production customer data should be processed until the documented release gates are met.
