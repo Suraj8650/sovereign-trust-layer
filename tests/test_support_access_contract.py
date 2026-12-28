@@ -27,6 +27,8 @@ class CustomerSupportAccessContractTests(unittest.TestCase):
         self.assertIn("support.grant_created", source)
         self.assertIn("support.grant_accepted", source)
         self.assertIn("support.grant_revoked", source)
+        self.assertIn("active_grants >= 5", source)
+        self.assertIn("recent_reads >= 60", source)
 
     def test_support_reads_return_only_metadata_and_never_mutate_customer_state(self):
         source = (ROOT / "control_plane" / "app.py").read_text(encoding="utf-8")
