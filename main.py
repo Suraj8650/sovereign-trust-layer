@@ -2,6 +2,7 @@
 import json
 import os
 import secrets
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -62,13 +63,17 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
     }
 
     # The SQLite hash chain is authoritative; JSONL remains a convenience export.
-    record_audit_event("chat.decision", tenant_id, "gateway", record)
-
-    path = Path(AUDIT_FILE)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\n")
+    try:
+        record_audit_event("chat.decision", tenant_id, "gateway", record)
+        path = Path(AUDIT_FILE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(record) + "\n")
+    except (sqlite3.Error, OSError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Audit storage unavailable. Request blocked.",
+        ) from exc
 
 
 @app.get("/v1/audit/verify")
@@ -170,6 +175,14 @@ async def chat(
             }
         )
 
+    # Persist the allow decision before forwarding any prompt to the AI service.
+    write_audit(
+        tenant_id,
+        request.jurisdiction,
+        "allowed",
+        "policy_approved"
+    )
+
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             ai_response = await client.post(
@@ -205,13 +218,6 @@ async def chat(
             status_code=502,
             detail="Invalid AI response."
         )
-
-    write_audit(
-        tenant_id,
-        request.jurisdiction,
-        "allowed",
-        "policy_approved"
-    )
 
     return {
         "status": "allowed",
