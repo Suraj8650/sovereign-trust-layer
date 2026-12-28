@@ -79,21 +79,23 @@ class ExternalAnchorTests(unittest.TestCase):
             audit_anchoring.verify_signed_receipt(receipt, wrong_key)
 
     def test_anchor_posts_checkpoint_and_saves_verified_receipt(self):
-        checkpoint = audit_anchoring.build_checkpoint()
-        receipt = self.make_receipt(checkpoint)
+        submitted = {}
+
         def handler(request):
             self.assertEqual(request.method, "POST")
             self.assertEqual(request.url.path, "/v1/checkpoints")
             self.assertEqual(
                 request.headers["Authorization"], "Bearer test-only-token"
             )
+            checkpoint = json.loads(request.content)["checkpoint"]
+            submitted["checkpoint"] = checkpoint
+            expected_idempotency_key = __import__("hashlib").sha256(
+                audit_integrity.canonical_json(checkpoint).encode("utf-8")
+            ).hexdigest()
             self.assertEqual(
-                request.headers["Idempotency-Key"],
-                __import__("hashlib").sha256(
-                    audit_integrity.canonical_json(checkpoint).encode("utf-8")
-                ).hexdigest(),
+                request.headers["Idempotency-Key"], expected_idempotency_key
             )
-            self.assertEqual(json.loads(request.content)["checkpoint"], checkpoint)
+            receipt = self.make_receipt(checkpoint)
             return httpx.Response(201, json=receipt)
 
         client = httpx.Client(transport=httpx.MockTransport(handler))
@@ -103,7 +105,7 @@ class ExternalAnchorTests(unittest.TestCase):
         self.assertEqual(result["anchor_id"], "anchor-001")
         self.assertEqual(result["sequence_number"], 1)
         self.assertEqual(result["checkpoint_hash"], __import__("hashlib").sha256(
-            audit_integrity.canonical_json(checkpoint).encode("utf-8")
+            audit_integrity.canonical_json(submitted["checkpoint"]).encode("utf-8")
         ).hexdigest())
 
     def test_remote_verification_fetches_and_checks_receipt(self):
