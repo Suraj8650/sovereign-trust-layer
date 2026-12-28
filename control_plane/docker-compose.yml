@@ -59,6 +59,20 @@ services:
       USAGE_INGESTION_KEY: ${USAGE_INGESTION_KEY:-}
     ports:
       - "127.0.0.1:8100:8100"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/ready', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     depends_on:
       control-plane-db:
         condition: service_healthy
