@@ -1,0 +1,36 @@
+services:
+  control-plane-db:
+    image: postgres:16.6
+    environment:
+      POSTGRES_DB: sovereign_control
+      POSTGRES_USER: sovereign_cp
+      POSTGRES_PASSWORD: ${CP_DB_PASSWORD:?Set CP_DB_PASSWORD in the deployment environment}
+    volumes:
+      - control-plane-db-data:/var/lib/postgresql/data
+      - ./migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sovereign_cp -d sovereign_control"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  customer-control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:?Set OIDC_JWKS_URL}
+      CONTROL_PLANE_DATABASE_URL: postgresql://sovereign_cp:${CP_DB_PASSWORD}@control-plane-db:5432/sovereign_control
+      CONTROL_PLANE_STRICT_STARTUP: "true"
+    ports:
+      - "127.0.0.1:8100:8100"
+    depends_on:
+      control-plane-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  control-plane-db-data:
