@@ -150,3 +150,10 @@ Mission 013 adds offline Ed25519 license verification, deployment binding, an ex
 Mission 014 adds non-root gateway/control-plane containers, read-only runtime filesystems, reduced Linux capabilities, readiness healthchecks, a hardened self-hosted gateway Compose example, and verified backup/restore utilities for the current gateway SQLite database and the PostgreSQL customer control plane. See [Production Deployment and Operations](docs/MISSION_014_PRODUCTION_OPERATIONS.md).
 
 **Important database boundary:** the customer control plane uses PostgreSQL, but the Trust Gateway still uses SQLite. Treat the gateway as single-instance; no multi-replica SQLite deployment is supported. The backup tools and hardened container defaults are an operations foundation, not proof of production readiness. Gateway PostgreSQL migration, real infrastructure configuration, encrypted off-host backups, restore drills, external providers, monitoring, independent security review and a real deployment remain release gates.
+
+
+## Gateway PostgreSQL migration foundation
+
+Mission 015 adds a PostgreSQL schema and a verified one-time migration utility for gateway SQLite data, including tenant credentials (hashes), agents, approvals, authorizations, executions, audit events and external anchor receipts. It verifies source integrity and the audit chain, refuses populated targets, imports in one transaction, restores identity sequences, and verifies row-count and audit-chain parity. PostgreSQL 16 integration coverage is included in CI. See [Gateway PostgreSQL Migration](docs/MISSION_015_GATEWAY_POSTGRESQL.md).
+
+**Runtime status:** the gateway still uses SQLite in this phase. The migration utility does not switch API traffic to PostgreSQL. PostgreSQL runtime transactions, concurrency tests, and multi-replica/HA validation remain mandatory before any gateway database cutover.
