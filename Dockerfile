@@ -14,6 +14,7 @@ COPY action_authorization.py .
 COPY agent_identity.py .
 COPY tenant_control_plane.py .
 COPY tenant_credential_admin.py .
+COPY console ./console
 
 RUN python -c "import main; print('Gateway imports validated')"
 
