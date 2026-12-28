@@ -2,6 +2,9 @@
 
 name: Agent Identity Security Tests
 
+env:
+  GATEWAY_PROVISIONING_KEY: ci-provisioning-service-key
+
 on:
   push:
   workflow_dispatch:
@@ -52,6 +55,43 @@ jobs:
 
           docker compose logs
           exit 1
+
+      - name: Verify isolated customer provisioning service credential and rotation
+        run: |
+          CODE=$(curl -s -o /tmp/provision-first.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/internal/provisioning/tenants \
+            -H "Content-Type: application/json" \
+            -H "X-Provisioning-Key: $GATEWAY_PROVISIONING_KEY" \
+            -d '{"organization_id":"11111111-1111-4111-8111-111111111111","tenant_id":"provisioning-ci-tenant","display_name":"Provisioning CI","approver_id":"ci-approver"}')
+          test "$CODE" = "201"
+          FIRST_KEY=$(jq -r '.credentials.tenant_api_key' /tmp/provision-first.json)
+          test -n "$FIRST_KEY"
+          echo "::add-mask::$FIRST_KEY"
+
+          CODE=$(curl -s -o /tmp/provision-second.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/internal/provisioning/tenants \
+            -H "Content-Type: application/json" \
+            -H "X-Provisioning-Key: $GATEWAY_PROVISIONING_KEY" \
+            -d '{"organization_id":"11111111-1111-4111-8111-111111111111","tenant_id":"provisioning-ci-tenant","display_name":"Provisioning CI","approver_id":"ci-approver"}')
+          test "$CODE" = "201"
+          SECOND_KEY=$(jq -r '.credentials.tenant_api_key' /tmp/provision-second.json)
+          test -n "$SECOND_KEY"
+          test "$FIRST_KEY" != "$SECOND_KEY"
+          echo "::add-mask::$SECOND_KEY"
+
+          CODE=$(curl -s -o /tmp/provision-old-key.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents -H "X-API-Key: $FIRST_KEY")
+          test "$CODE" = "401"
+          CODE=$(curl -s -o /tmp/provision-new-key.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents -H "X-API-Key: $SECOND_KEY")
+          test "$CODE" = "200"
+
+          CODE=$(curl -s -o /tmp/provision-bad-auth.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/internal/provisioning/tenants \
+            -H "Content-Type: application/json" \
+            -H "X-Provisioning-Key: wrong-service-key" \
+            -d '{"organization_id":"22222222-2222-4222-8222-222222222222","tenant_id":"provisioning-denied","display_name":"Denied","approver_id":"ci-approver"}')
+          test "$CODE" = "401"
 
       - name: Verify database-managed tenant and approver credentials
         run: |
