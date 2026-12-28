@@ -84,6 +84,8 @@ async function selectOrganization(org) {
   $("organization-meta").textContent = org.slug + " · " + org.role;
   $("provision-button").disabled = !["owner", "admin"].includes(org.role);
   $("gateway-rotate-button").disabled = org.role !== "owner";
+  $("billing-portal-button").disabled = org.role !== "owner";
+  $("billing-form").querySelector("button[type=submit]").disabled = org.role !== "owner";
   await loadOrganizations();
   await refreshOrganization();
 }
@@ -102,7 +104,7 @@ async function refreshOrganization() {
   ]);
   $("billing-status").textContent = billing.effective_plan + " plan · " + billing.status +
     (billing.current_period_end ? " · renews/ends " + new Date(billing.current_period_end).toLocaleDateString() : "");
-  $("billing-portal-button").disabled = !billing.stripe_customer_id && billing.effective_plan === "free";
+  $("billing-portal-button").disabled = selectedOrganization.role !== "owner" || !billing.has_billing_customer;
   $("usage-list").replaceChildren();
   Object.entries(usage.usage || {}).forEach(([metric, item]) => row($("usage-list"), metric.replaceAll("_", " "), item.used + " / " + item.limit + " · " + item.remaining + " remaining"));
   $("agent-list").replaceChildren();
