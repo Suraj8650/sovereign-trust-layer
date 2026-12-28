@@ -20,3 +20,6 @@ Migration 003 adds the organization-to-gateway tenant link and encrypted gateway
 
 
 Migration 004 adds OAuth state/PKCE storage and revocable browser sessions, and persists the identity provider's verified-email claim. Apply it to existing databases with the controlled migration job.
+
+
+Migration 005 adds subscription and Stripe webhook idempotency records, checkout request keys, usage events and expiring quota reservations. Apply it to existing PostgreSQL databases through the controlled migration process.
