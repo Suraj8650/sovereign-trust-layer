@@ -701,6 +701,30 @@ async def execute_authorized_action(
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
 
+            # Revalidate agent identity while holding the same SQLite write
+            # reservation used to create the execution record. Agent rotation
+            # or revocation uses BEGIN IMMEDIATE on this database too, so the
+            # two state transitions are serialized.
+            agent = db.execute("""
+                SELECT credential_hash, status
+                FROM agent_identities
+                WHERE tenant_id = ? AND agent_id = ?
+            """, (tenant_id, authorization["agent_id"])).fetchone()
+
+            if (
+                agent is None
+                or agent["status"] != "active"
+                or not x_agent_key
+                or not secrets.compare_digest(
+                    hashlib.sha256(x_agent_key.encode("utf-8")).hexdigest(),
+                    agent["credential_hash"] if agent is not None else ""
+                )
+            ):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Agent credential is no longer valid. Execution blocked."
+                )
+
             existing = db.execute("""
                 SELECT * FROM action_executions
                 WHERE authorization_id = ?
