@@ -575,6 +575,14 @@ async def security_headers(request: Request, call_next):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
+@app.get("/v1/license/status")
+def get_license_status(identity=Depends(verified_identity)):
+    try:
+        return license_status()
+    except LicenseValidationError as exc:
+        raise HTTPException(status_code=503, detail="License status is unavailable.") from exc
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "customer-control-plane", "version": APP_VERSION}
@@ -1467,5 +1475,10 @@ def validate_configuration():
             raise RuntimeError("Strict mode requires fully configured TLS SMTP invitation delivery.")
         if DEPLOYMENT_MODE not in {"saas", "self_hosted"}:
             raise RuntimeError("DEPLOYMENT_MODE must be saas or self_hosted.")
+        if DEPLOYMENT_MODE == "self_hosted":
+            try:
+                validate_license_startup()
+            except LicenseValidationError as exc:
+                raise RuntimeError("Self-hosted license validation failed.") from exc
         if DEPLOYMENT_MODE == "saas" and not stripe_configuration_ready():
             raise RuntimeError("SaaS mode requires Stripe keys, webhook secret, all plan price IDs, HTTPS return URLs and usage ingestion key.")
