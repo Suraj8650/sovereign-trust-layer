@@ -10,25 +10,13 @@ from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from tenant_control_plane import authenticate_tenant as authenticate_managed_tenant
-
+from identity_auth import authenticate_tenant
 router = APIRouter()
 
 DB_PATH = os.getenv(
     "APPROVAL_DB_PATH",
     "/var/lib/trust/approvals.db",
 )
-
-try:
-    TENANT_API_KEYS = json.loads(
-        os.getenv("TENANT_API_KEYS", "{}")
-    )
-except json.JSONDecodeError as exc:
-    raise RuntimeError("TENANT_API_KEYS must be valid JSON") from exc
-
-if not isinstance(TENANT_API_KEYS, dict):
-    raise RuntimeError("TENANT_API_KEYS must be a JSON object")
-
 
 class AgentRegistration(BaseModel):
     model_config = ConfigDict(
@@ -94,27 +82,6 @@ def initialize_db():
 
 
 initialize_db()
-
-
-def authenticate_tenant(api_key):
-    """
-    Authenticate database-managed tenant credentials first.
-    Legacy environment keys remain temporarily supported for CI migration.
-    """
-    try:
-        return authenticate_managed_tenant(api_key)
-    except HTTPException as managed_error:
-        if managed_error.status_code != 401 or not api_key:
-            raise
-
-    for stored_key, tenant_id in TENANT_API_KEYS.items():
-        if secrets.compare_digest(api_key, stored_key):
-            return tenant_id
-
-    raise HTTPException(
-        status_code=401,
-        detail="Invalid or inactive tenant API key",
-    )
 
 
 def credential_hash(credential):

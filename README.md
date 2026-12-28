@@ -2,6 +2,18 @@
 
 A local prototype demonstrating policy checks **before** a request reaches an AI service.
 
+## Identity and authentication
+
+The gateway now uses one shared authentication service for chat, agent registry,
+action authorization, execution, and human approval endpoints. Database-managed
+tenant and approver credentials are the primary identity source. Action
+authorization and execution additionally require a registered agent credential
+in the `X-Agent-Key` header.
+
+See [Identity and Authentication](docs/IDENTITY_AUTHENTICATION.md) for the
+request flow, credential lifecycle, endpoint headers, and local-only compatibility
+mode.
+
 ## Flow
 1. Client sends a request to the FastAPI gateway.
 2. Gateway asks Open Policy Agent (OPA) for a decision.
@@ -29,18 +41,24 @@ curl http://localhost:8000/health
 ```
 
 ## Test an allowed request
+
+For the local demo, use the configured demo tenant key:
+
 ```bash
 curl -i -X POST http://localhost:8000/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id":"demo-tenant","jurisdiction":"IN-DPDP","prompt":"Summarize this public product description."}'
+  -H "X-API-Key: demo-key" \
+  -d '{"jurisdiction":"IN-DPDP","prompt":"Summarize this public product description."}'
 ```
 Expected: HTTP 200 and a mock response.
 
 ## Test a denied request
+
 ```bash
 curl -i -X POST http://localhost:8000/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id":"demo-tenant","jurisdiction":"IN-DPDP","prompt":"My password is example123."}'
+  -H "X-API-Key: demo-key" \
+  -d '{"jurisdiction":"IN-DPDP","prompt":"My password is example123."}'
 ```
 Expected: HTTP 403. It must not reach the mock AI service.
 
@@ -48,7 +66,8 @@ Unsupported jurisdiction is also denied:
 ```bash
 curl -i -X POST http://localhost:8000/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id":"demo-tenant","jurisdiction":"UNKNOWN","prompt":"Hello."}'
+  -H "X-API-Key: demo-key" \
+  -d '{"jurisdiction":"UNKNOWN","prompt":"Hello."}'
 ```
 
 ## Audit log
@@ -56,11 +75,15 @@ Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, 
 
 ## API
 - `GET /health`
-- `POST /v1/chat` with `tenant_id`, `jurisdiction`, and `prompt`.
+- `POST /v1/chat` with `X-API-Key`, `jurisdiction`, and `prompt`.
+- `POST /v1/authorize` with `X-API-Key` and `X-Agent-Key`.
+- `POST /v1/execute/{authorization_id}` with `X-API-Key`, `X-Agent-Key`, and `Idempotency-Key`.
+- `POST /v1/approvals/{approval_id}/decision` with `X-Approver-Key`.
 - Demo jurisdiction labels: `IN-DPDP`, `EU-GDPR`.
 
 ## Known limitations
 - Keyword-based sensitive-data detection is deliberately basic, not a complete PII detector.
-- No authentication, production tenant isolation, rate limiting, TLS termination, key management, or production-grade audit storage.
+- Local Compose enables legacy demo keys for compatibility. Production deployments must leave `ALLOW_LEGACY_ENV_CREDENTIALS` unset or set it to `false`, configure a strong `MASTER_ADMIN_KEY` through a secret manager, and use database-managed credentials.
+- The current SQLite storage, demo policy configuration, and simulated action executor are not production infrastructure. Rate limiting, TLS termination, external secret management, tamper-evident audit storage, high availability, and an independent security review remain required.
 - Caller-supplied jurisdiction is not independently verified.
-- Add integration tests, policy versioning, signed audit records, security review and deployment hardening before any real-data pilot.
+- Expand integration coverage, formalize policy versioning, add signed audit records, and complete an independent security review and deployment hardening before any real-data pilot.

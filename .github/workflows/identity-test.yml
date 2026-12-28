@@ -11,10 +11,8 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout identity development branch
+      - name: Checkout the exact commit that triggered this workflow
         uses: actions/checkout@v4
-        with:
-          ref: agent-identity-registry
 
       - name: Verify branch and required files
         run: |
@@ -55,6 +53,80 @@ jobs:
           docker compose logs
           exit 1
 
+      - name: Verify database-managed tenant and approver credentials
+        run: |
+          CODE=$(curl -s -o /tmp/tenant-create.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/control/tenants \
+            -H "Content-Type: application/json" \
+            -H "X-Master-Key: ci-master-key" \
+            -d '{"tenant_id":"managed-ci-tenant","display_name":"Managed CI Tenant","approver_id":"managed-ci-approver"}')
+          test "$CODE" = "201"
+          TENANT_KEY=$(jq -r '.credentials.tenant_api_key' /tmp/tenant-create.json)
+          APPROVER_KEY=$(jq -r '.credentials.approver_api_key' /tmp/tenant-create.json)
+          echo "::add-mask::$TENANT_KEY"
+          echo "::add-mask::$APPROVER_KEY"
+          echo "MANAGED_TENANT_KEY=$TENANT_KEY" >> "$GITHUB_ENV"
+          echo "MANAGED_APPROVER_KEY=$APPROVER_KEY" >> "$GITHUB_ENV"
+
+          CODE=$(curl -s -o /tmp/managed-agents.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents \
+            -H "X-API-Key: $TENANT_KEY")
+          test "$CODE" = "200"
+
+          CODE=$(curl -s -o /tmp/managed-tenant-invalid.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents \
+            -H "X-API-Key: invalid-managed-tenant-key")
+          test "$CODE" = "401"
+
+          CODE=$(curl -s -o /tmp/managed-approver.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/approvals/not-a-real-approval/decision \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: $APPROVER_KEY" \
+            -d '{"decision":"approve"}')
+          test "$CODE" = "404"
+
+          CODE=$(curl -s -o /tmp/managed-approver-invalid.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/approvals/not-a-real-approval/decision \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: invalid-managed-approver-key" \
+            -d '{"decision":"approve"}')
+          test "$CODE" = "401"
+
+          CODE=$(curl -s -o /tmp/credential-rotation.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/control/tenants/managed-ci-tenant/rotate-credentials \
+            -H "X-Master-Key: ci-master-key")
+          test "$CODE" = "200"
+          NEW_TENANT_KEY=$(jq -r '.credentials.tenant_api_key' /tmp/credential-rotation.json)
+          NEW_APPROVER_KEY=$(jq -r '.credentials.approver_api_key' /tmp/credential-rotation.json)
+          echo "::add-mask::$NEW_TENANT_KEY"
+          echo "::add-mask::$NEW_APPROVER_KEY"
+          echo "MANAGED_TENANT_KEY=$NEW_TENANT_KEY" >> "$GITHUB_ENV"
+          echo "MANAGED_APPROVER_KEY=$NEW_APPROVER_KEY" >> "$GITHUB_ENV"
+
+          CODE=$(curl -s -o /tmp/old-tenant-key.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents \
+            -H "X-API-Key: $TENANT_KEY")
+          test "$CODE" = "401"
+
+          CODE=$(curl -s -o /tmp/new-tenant-key.json -w "%{http_code}" \
+            http://localhost:8000/v1/agents \
+            -H "X-API-Key: $NEW_TENANT_KEY")
+          test "$CODE" = "200"
+
+          CODE=$(curl -s -o /tmp/old-approver-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/approvals/not-a-real-approval/decision \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: $APPROVER_KEY" \
+            -d '{"decision":"approve"}')
+          test "$CODE" = "401"
+
+          CODE=$(curl -s -o /tmp/new-approver-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/approvals/not-a-real-approval/decision \
+            -H "Content-Type: application/json" \
+            -H "X-Approver-Key: $NEW_APPROVER_KEY" \
+            -d '{"decision":"approve"}')
+          test "$CODE" = "404"
+
       - name: Register agent
         run: |
           CODE=$(curl -s -o /tmp/register.json -w "%{http_code}" \
@@ -72,6 +144,45 @@ jobs:
           AGENT_SECRET=$(jq -r '.agent_credential' /tmp/register.json)
           echo "::add-mask::$AGENT_SECRET"
           echo "AGENT_SECRET=$AGENT_SECRET" >> "$GITHUB_ENV"
+
+      - name: Authorization rejects missing agent proof
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-no-agent-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "401"
+
+      - name: Authorization rejects a wrong agent credential
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-wrong-agent-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: wrong-agent-key" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "401"
+
+      - name: Authorization accepts the registered agent credential
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-with-agent-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "200"
+
+      - name: Reject cross-tenant use of another tenant's agent identity
+        run: |
+          CODE=$(curl -s -o /tmp/cross-tenant-agent-authorization.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: $MANAGED_TENANT_KEY" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "401"
 
       - name: Reject duplicate registration
         run: |
@@ -113,6 +224,19 @@ jobs:
           NEW_SECRET=$(jq -r '.agent_credential' /tmp/rotate.json)
           test "$NEW_SECRET" != "$AGENT_SECRET"
           echo "::add-mask::$NEW_SECRET"
+          echo "AGENT_SECRET=$NEW_SECRET" >> "$GITHUB_ENV"
+
+      - name: Create authorization record before revocation
+        run: |
+          CODE=$(curl -s -o /tmp/pre-revoke-authorization.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "200"
+          AUTHORIZATION_ID=$(jq -r '.authorization_id' /tmp/pre-revoke-authorization.json)
+          echo "AUTHORIZATION_ID=$AUTHORIZATION_ID" >> "$GITHUB_ENV"
 
       - name: Revoke agent
         run: |
@@ -122,6 +246,25 @@ jobs:
 
           test "$CODE" = "200"
           jq -e '.identity.status == "revoked" and .credential_revoked == true' /tmp/revoke.json
+
+      - name: Revoked agent credential cannot authorize actions
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-revoked-agent.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "401"
+
+      - name: Revoked agent cannot execute an earlier authorization
+        run: |
+          CODE=$(curl -s -o /tmp/execute-revoked-agent.json -w "%{http_code}" \
+            -X POST "http://localhost:8000/v1/execute/$AUTHORIZATION_ID" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -H "Idempotency-Key: revoked-agent-execution")
+          test "$CODE" = "401"
 
       - name: Block rotation after revocation
         run: |

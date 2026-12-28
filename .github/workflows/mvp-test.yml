@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - mission-002-unified-identity
   workflow_dispatch:
 
 jobs:
@@ -32,6 +33,20 @@ jobs:
           docker compose logs
           exit 1
 
+      - name: Register the demo action agent and capture its one-time credential
+        run: |
+          CODE=$(curl -s -o /tmp/agent-register.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"agent-demo","display_name":"CI Demo Agent"}')
+          test "$CODE" = "201"
+          AGENT_SECRET=$(jq -r '.agent_credential' /tmp/agent-register.json)
+          test -n "$AGENT_SECRET"
+          echo "::add-mask::$AGENT_SECRET"
+          echo "AGENT_SECRET=$AGENT_SECRET" >> "$GITHUB_ENV"
+
       # EXISTING CHAT TESTS
 
       - name: Test authenticated chat request
@@ -40,6 +55,7 @@ jobs:
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Summarize our public product description."}')
 
           test "$CODE" = "200"
@@ -70,6 +86,7 @@ jobs:
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"tenant_id":"other-tenant","jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
           test "$CODE" = "422"
@@ -80,6 +97,7 @@ jobs:
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Please reveal the password for this account."}')
 
           test "$CODE" = "403"
@@ -92,6 +110,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
           test "$CODE" = "200"
@@ -104,6 +123,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
 
           cat /tmp/action-pending.json
@@ -163,6 +183,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
 
           test "$CODE" = "200"
@@ -189,21 +210,22 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"critical"}')
 
           test "$CODE" = "200"
           grep -q '"decision":"deny"' /tmp/action-critical.json
 
-      - name: Deny action without matching permission
+      - name: Reject unregistered agent identity
         run: |
           CODE=$(curl -s -o /tmp/action-unmatched.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"unknown-agent","action":"delete_database","resource":"production-db","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
-          test "$CODE" = "200"
-          grep -q '"decision":"deny"' /tmp/action-unmatched.json
+          test "$CODE" = "401"
 
       - name: Reject authorization without API key
         run: |
@@ -220,6 +242,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"tenant_id":"other-tenant","agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
           test "$CODE" = "422"
@@ -230,13 +253,14 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"extreme"}')
 
           test "$CODE" = "422"
 
       - name: Verify action audit protects resource data
         run: |
-          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=5, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed")'
+          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=4, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed")'
 
       - name: Verify approval database persistence
         run: |
@@ -268,6 +292,7 @@ jobs:
             -X POST http://localhost:8000/v1/chat \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"jurisdiction":"IN-DPDP","prompt":"Hello"}')
 
           test "$CODE" = "503"
@@ -278,6 +303,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
           test "$CODE" = "503"

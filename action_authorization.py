@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter()
 
+from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
+
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 APPROVAL_DB_PATH = os.getenv(
@@ -196,24 +198,6 @@ def initialize_database():
 initialize_database()
 
 
-def authenticate_tenant(api_key):
-    if not api_key:
-        raise HTTPException(status_code=401, detail="API key required")
-    for stored_key, tenant_id in TENANT_API_KEYS.items():
-        if secrets.compare_digest(api_key, stored_key):
-            return tenant_id
-    raise HTTPException(status_code=401, detail="Invalid API key")
-
-
-def authenticate_approver(api_key):
-    if not api_key:
-        raise HTTPException(status_code=401, detail="Approver API key required")
-    for stored_key, identity in APPROVER_API_KEYS.items():
-        if secrets.compare_digest(api_key, stored_key):
-            return identity["tenant_id"], identity["approver_id"]
-    raise HTTPException(status_code=401, detail="Invalid approver API key")
-
-
 def resource_digest(resource):
     return hashlib.sha256(resource.encode("utf-8")).hexdigest()
 
@@ -387,9 +371,11 @@ async def evaluate_current_policy(row):
 @router.post("/v1/authorize")
 async def authorize_action(
     request: ActionRequest,
-    x_api_key: str | None = Header(default=None, alias="X-API-Key")
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
 ):
     tenant_id = authenticate_tenant(x_api_key)
+    verify_agent(tenant_id, request.agent_id, x_agent_key)
     request.validate_risk()
 
     policy_input = {
@@ -596,6 +582,7 @@ async def decide_approval(
 async def execute_authorized_action(
     authorization_id: str,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")
 ):
     tenant_id = authenticate_tenant(x_api_key)
@@ -619,6 +606,8 @@ async def execute_authorized_action(
 
     if authorization is None:
         raise HTTPException(status_code=404, detail="Authorization not found.")
+
+    verify_agent(tenant_id, authorization["agent_id"], x_agent_key)
 
     if authorization["decision"] == "deny":
         raise HTTPException(status_code=403, detail="Denied actions cannot execute.")
@@ -711,6 +700,30 @@ async def execute_authorized_action(
     try:
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
+
+            # Revalidate agent identity while holding the same SQLite write
+            # reservation used to create the execution record. Agent rotation
+            # or revocation uses BEGIN IMMEDIATE on this database too, so the
+            # two state transitions are serialized.
+            agent = db.execute("""
+                SELECT credential_hash, status
+                FROM agent_identities
+                WHERE tenant_id = ? AND agent_id = ?
+            """, (tenant_id, authorization["agent_id"])).fetchone()
+
+            if (
+                agent is None
+                or agent["status"] != "active"
+                or not x_agent_key
+                or not secrets.compare_digest(
+                    hashlib.sha256(x_agent_key.encode("utf-8")).hexdigest(),
+                    agent["credential_hash"] if agent is not None else ""
+                )
+            ):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Agent credential is no longer valid. Execution blocked."
+                )
 
             existing = db.execute("""
                 SELECT * FROM action_executions

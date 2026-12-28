@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - mission-002-unified-identity
   workflow_dispatch:
 
 jobs:
@@ -32,12 +33,27 @@ jobs:
           docker compose logs
           exit 1
 
+      - name: Register the demo action agent and capture its one-time credential
+        run: |
+          CODE=$(curl -s -o /tmp/agent-register.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"agent-demo","display_name":"CI Demo Agent"}')
+          test "$CODE" = "201"
+          AGENT_SECRET=$(jq -r '.agent_credential' /tmp/agent-register.json)
+          test -n "$AGENT_SECRET"
+          echo "::add-mask::$AGENT_SECRET"
+          echo "AGENT_SECRET=$AGENT_SECRET" >> "$GITHUB_ENV"
+
       - name: Create pending high-risk approval
         run: |
           CODE=$(curl -s -o /tmp/pending.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
 
           cat /tmp/pending.json
