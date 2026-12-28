@@ -118,8 +118,19 @@ async function refreshOrganization() {
   (events.events || []).forEach((event) => row($("event-list"), event.event_type, new Date(event.created_at).toLocaleString() + " · " + event.outcome));
 }
 async function boot() {
+  const invitationFromLink = new URLSearchParams(location.hash.slice(1)).get("invite");
+  if (invitationFromLink) {
+    sessionStorage.setItem("st_pending_invitation", invitationFromLink);
+    history.replaceState(null, "", location.pathname);
+  }
   try {
     const session = await api("/auth/session");
+    const pendingInvitation = sessionStorage.getItem("st_pending_invitation");
+    if (pendingInvitation) {
+      await api("/v1/invitations/accept", {method:"POST", body:JSON.stringify({token:pendingInvitation})});
+      sessionStorage.removeItem("st_pending_invitation");
+      status("Your organization invitation was accepted.");
+    }
     $("signed-out").classList.add("hidden");
     $("console").classList.remove("hidden");
     $("login-link").classList.add("hidden");
