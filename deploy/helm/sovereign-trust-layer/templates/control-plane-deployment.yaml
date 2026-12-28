@@ -42,7 +42,7 @@ spec:
                 name: {{ .Values.controlPlane.existingSecret }}
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
