@@ -18,6 +18,7 @@ router = APIRouter()
 
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
+from license_verifier import require_license_feature
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
