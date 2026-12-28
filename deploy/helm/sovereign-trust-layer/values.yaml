@@ -123,3 +123,10 @@ podDisruptionBudget:
   controlPlane:
     enabled: true
     minAvailable: 1
+
+monitoring:
+  serviceMonitor:
+    enabled: false
+    namespace: monitoring
+    interval: 30s
+    labels: {}
