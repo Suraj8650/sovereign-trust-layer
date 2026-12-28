@@ -228,8 +228,12 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
 @app.post("/v1/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, identity=Depends(verified_identity)):
     email = request.email.strip().lower()
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
         raise HTTPException(status_code=422, detail="A valid invitation email address is required.")
+    invitation_id = uuid.uuid4()
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    token = secrets.token_urlsafe(40)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     with db_connection() as conn:
         inviter_role = require_membership(conn, organization_id, identity, {"owner", "admin"})
         if request.role == "admin" and inviter_role != "owner":
@@ -242,10 +246,6 @@ def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, ide
         ).fetchone()["total"]
         if recent >= 20:
             raise HTTPException(status_code=429, detail="Invitation rate limit reached.")
-        token = secrets.token_urlsafe(40)
-        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    invitation_id = uuid.uuid4()
-    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
         conn.execute(
             """INSERT INTO cp_invitations
                (invitation_id, organization_id, email, role, token_hash,
