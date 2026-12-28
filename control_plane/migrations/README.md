@@ -8,3 +8,9 @@ The control-plane database is separate from the gateway's current SQLite
 prototype. Do not point both services at the same database file or reuse the
 gateway master key for customer identity.
 
+
+
+Migration 002 adds expiring one-time organization invitations. Existing
+installations must apply it using the deployment's controlled migration job;
+PostgreSQL's `docker-entrypoint-initdb.d` directory is only processed when the
+database volume is first initialized.

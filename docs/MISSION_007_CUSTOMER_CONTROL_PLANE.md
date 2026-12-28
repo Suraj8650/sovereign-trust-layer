@@ -68,3 +68,25 @@ Optional:
 
 Never commit real provider credentials, signing keys, database passwords, or
 customer tokens. Use the provider's development realm only for local testing.
+
+
+## Mission 008 — verified organization invitations
+
+The customer control plane now uses invitation-based membership instead of
+allowing an administrator to insert an arbitrary OIDC subject directly.
+
+- Owners and admins can create expiring (7-day) invitations for email addresses.
+- Only the organization owner can invite an administrator.
+- Invitation tokens are high-entropy, stored as SHA-256 digests, and accepted once.
+- Acceptance requires a verified email claim from the configured OIDC provider
+  and an exact case-insensitive email match.
+- The invitation row is locked during acceptance to serialize concurrent use.
+- Owners/admins can list and revoke pending invitations.
+- Invitation creation, acceptance and revocation create organization security events.
+
+The invitation token is returned once by the API. A production deployment must
+deliver it through a verified email provider, avoid logging it, and rate-limit
+invitation creation and acceptance. This repository does not yet configure an
+email delivery provider. Existing PostgreSQL installations must apply
+`control_plane/migrations/002_invitations.sql` through a controlled migration
+job; the Docker entrypoint migration mounts only initialize a fresh database.
