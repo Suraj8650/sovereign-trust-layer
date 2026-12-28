@@ -907,6 +907,43 @@ async def execute_authorized_action(
             status_code=503, detail="Execution storage unavailable."
         )
 
+    try:
+        usage_metering = await meter_action_execution(
+            tenant_id, authorization_id, idempotency_key
+        )
+    except HTTPException as exc:
+        blocked_at = utc_now()
+        blocked_result = {
+            "mode": "blocked",
+            "reason": "usage_quota_or_metering_unavailable",
+            "status_code": exc.status_code,
+            "side_effect_performed": False,
+        }
+        try:
+            with get_database() as db:
+                db.execute("""
+                    UPDATE action_executions
+                    SET status = 'failed', result_json = ?, completed_at = ?
+                    WHERE execution_id = ? AND tenant_id = ? AND status = 'started'
+                """, (json.dumps(blocked_result), blocked_at, execution_id, tenant_id))
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_blocked_usage', ?, ?)
+                """, (execution_id, authorization_id, tenant_id, blocked_at, json.dumps(blocked_result)))
+                append_audit_event(
+                    db, "action.execution_blocked_usage", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id, "authorization_id": authorization_id,
+                     "status_code": exc.status_code, "side_effect_performed": False},
+                    blocked_at,
+                )
+        except sqlite3.Error as db_exc:
+            raise HTTPException(status_code=503, detail="Could not record usage-blocked execution.") from db_exc
+        raise
+
     # Safe MVP executor: simulation only. No email is sent.
     result = {
         "mode": "simulation",
@@ -914,6 +951,7 @@ async def execute_authorized_action(
         "accepted": True,
         "side_effect_performed": False,
         "message": "Simulation completed. No email was sent.",
+        "usage_metering_status": usage_metering["status"],
     }
     completed_at = utc_now()
 
@@ -942,7 +980,8 @@ async def execute_authorized_action(
                 authorization["agent_id"],
                 {"execution_id": execution_id,
                  "authorization_id": authorization_id,
-                 "mode": "simulation", "side_effect_performed": False},
+                 "mode": "simulation", "side_effect_performed": False,
+                 "usage_metering_status": usage_metering["status"]},
                 completed_at,
             )
     except sqlite3.Error:
