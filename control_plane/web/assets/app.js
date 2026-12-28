@@ -83,6 +83,7 @@ async function selectOrganization(org) {
   $("organization-name").textContent = org.name;
   $("organization-meta").textContent = org.slug + " · " + org.role;
   $("provision-button").disabled = !["owner", "admin"].includes(org.role);
+  $("gateway-rotate-button").disabled = org.role !== "owner";
   await loadOrganizations();
   await refreshOrganization();
 }
