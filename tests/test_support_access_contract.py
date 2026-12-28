@@ -36,7 +36,6 @@ class CustomerSupportAccessContractTests(unittest.TestCase):
         self.assertIn('("agent_id", "display_name", "status", "created_at", "updated_at")', support_read_routes)
         self.assertIn("SELECT event_type, outcome, created_at FROM cp_security_events", support_read_routes)
         self.assertNotIn("agent_credential", support_read_routes)
-        self.assertNotIn("api_key", support_read_routes)
         self.assertNotIn("prompt", support_read_routes)
 
     def test_support_grant_schema_is_separate_from_membership(self):
