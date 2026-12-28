@@ -141,6 +141,52 @@ def verify_external_audit_checkpoint(
         ) from exc
 
 
+@app.get("/ready")
+async def readiness():
+    """Dependency readiness: storage integrity and policy engine reachability."""
+    components = {"database": "unknown", "audit_chain": "unknown", "policy_engine": "unknown"}
+    ready = True
+
+    database_path = os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db")
+    try:
+        with sqlite3.connect(database_path, timeout=3) as db:
+            result = db.execute("PRAGMA quick_check").fetchone()
+            components["database"] = "ready" if result and result[0] == "ok" else "unhealthy"
+            if components["database"] != "ready":
+                ready = False
+            db.row_factory = sqlite3.Row
+            audit_result = verify_audit_chain(db)
+            components["audit_chain"] = "ready" if audit_result.get("valid") else "unhealthy"
+            if not audit_result.get("valid"):
+                ready = False
+    except (sqlite3.Error, OSError):
+        components["database"] = "unavailable"
+        components["audit_chain"] = "unavailable"
+        ready = False
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0)) as client:
+            response = await client.get(f"{OPA_URL}/health")
+            response.raise_for_status()
+        components["policy_engine"] = "ready"
+    except httpx.HTTPError:
+        components["policy_engine"] = "unavailable"
+        ready = False
+
+    if os.getenv("LICENSE_ENFORCEMENT", "false").lower() == "true":
+        from license_verification import license_status
+        license_result = license_status()
+        components["license"] = (
+            "ready" if license_result.get("status") in {"active", "grace"} else "unhealthy"
+        )
+        if components["license"] != "ready":
+            ready = False
+
+    if not ready:
+        raise HTTPException(status_code=503, detail={"status": "not_ready", "components": components})
+    return {"status": "ready", "components": components}
+
+
 @app.get("/health")
 async def health():
     return {
