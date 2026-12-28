@@ -49,6 +49,7 @@ SESSION_TTL_HOURS = 8
 ALLOWED_ALGORITHMS = ["RS256"]
 bearer = HTTPBearer(auto_error=False)
 app = FastAPI(title="Sovereign Trust Customer Control Plane", version=APP_VERSION)
+app.mount("/assets", StaticFiles(directory=Path(__file__).parent / "web" / "assets"), name="assets")
 
 
 class OrganizationCreate(BaseModel):
