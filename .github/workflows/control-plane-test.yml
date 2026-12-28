@@ -20,5 +20,12 @@ jobs:
           python-version: "3.12"
       - name: Validate service syntax
         run: python -m py_compile control_plane/app.py
+      - name: Validate isolated deployment configuration
+        env:
+          CP_DB_PASSWORD: local-ci-placeholder
+          OIDC_ISSUER: https://identity.example.invalid/
+          OIDC_AUDIENCE: sovereign-control-plane
+          OIDC_JWKS_URL: https://identity.example.invalid/.well-known/jwks.json
+        run: docker compose -f control_plane/docker-compose.yml config --quiet
       - name: Run control-plane contract tests
         run: python -m unittest discover -s tests -p "test_control_plane_contract.py" -v
