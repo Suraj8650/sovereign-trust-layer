@@ -42,3 +42,19 @@ CREATE TABLE IF NOT EXISTS cp_usage_events (
 
 CREATE INDEX IF NOT EXISTS cp_usage_org_metric_time_idx
   ON cp_usage_events(organization_id, metric, occurred_at DESC);
+
+CREATE TABLE IF NOT EXISTS cp_usage_reservations (
+    reservation_id UUID PRIMARY KEY,
+    organization_id UUID NOT NULL REFERENCES cp_organizations(organization_id),
+    metric TEXT NOT NULL CHECK (metric IN ('agent_actions', 'api_requests', 'agents_registered')),
+    quantity BIGINT NOT NULL CHECK (quantity > 0),
+    status TEXT NOT NULL DEFAULT 'reserved'
+      CHECK (status IN ('reserved', 'consumed', 'released', 'expired')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS cp_usage_reservations_org_metric_idx
+  ON cp_usage_reservations(organization_id, metric, expires_at)
+  WHERE status = 'reserved';
