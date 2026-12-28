@@ -36,6 +36,8 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("organization.invitation_accepted", source)
         self.assertIn("organization.invitation_revoked", source)
         self.assertIn('identity.get("email_verified")', source)
+        self.assertIn("NOW() - INTERVAL '1 hour'", source)
+        self.assertIn("recent >= 20", source)
         self.assertIn('hashlib.sha256(request.token.encode("utf-8")).hexdigest()', source)
         self.assertNotIn("def add_member(", source)
         self.assertIn('{"owner", "admin", "member", "viewer"}', source)
@@ -51,6 +53,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_invitations", invitation_sql)
         self.assertIn("token_hash TEXT NOT NULL UNIQUE", invitation_sql)
         self.assertIn("expires_at TIMESTAMPTZ NOT NULL", invitation_sql)
+        self.assertIn("cp_invitations_pending_email_unique", invitation_sql)
 
     def test_secrets_and_gateway_keys_are_not_created_by_control_plane(self):
         source = APP.read_text(encoding="utf-8")
