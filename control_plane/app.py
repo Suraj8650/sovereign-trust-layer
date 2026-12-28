@@ -109,6 +109,15 @@ def ensure_user(conn, identity):
     )
 
 
+def record_security_event(conn, organization_id, identity, event_type):
+    conn.execute(
+        """INSERT INTO cp_security_events
+           (event_id, organization_id, actor_issuer, actor_subject, event_type, outcome)
+           VALUES (%s, %s, %s, %s, %s, 'success')""",
+        (uuid.uuid4(), organization_id, identity["issuer"], identity["subject"], event_type),
+    )
+
+
 def require_membership(conn, org_id, identity, allowed_roles):
     row = conn.execute(
         """SELECT m.role, o.status
@@ -174,6 +183,7 @@ def create_organization(request: OrganizationCreate, identity=Depends(verified_i
                    VALUES (%s, %s, %s, 'owner')""",
                 (org_id, identity["issuer"], identity["subject"]),
             )
+            record_security_event(conn, org_id, identity, "organization.created")
         except psycopg.errors.UniqueViolation as exc:
             raise HTTPException(status_code=409, detail="Organization slug already exists.") from exc
     return {"organization_id": str(org_id), "name": request.name, "slug": request.slug, "role": "owner", "status": "active"}
@@ -206,6 +216,8 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
 
 @app.post("/v1/organizations/{organization_id}/members", status_code=status.HTTP_201_CREATED)
 def add_member(organization_id: uuid.UUID, request: MemberInvite, identity=Depends(verified_identity)):
+    if request.issuer != ISSUER:
+        raise HTTPException(status_code=422, detail="Member issuer must match the configured OIDC issuer.")
     with db_connection() as conn:
         require_membership(conn, organization_id, identity, {"owner", "admin"})
         ensure_user(conn, {"issuer": request.issuer, "subject": request.subject, "email": request.email, "display_name": request.display_name})
@@ -216,6 +228,7 @@ def add_member(organization_id: uuid.UUID, request: MemberInvite, identity=Depen
                DO UPDATE SET role = EXCLUDED.role, status = 'active'""",
             (organization_id, request.issuer, request.subject, request.role),
         )
+        record_security_event(conn, organization_id, identity, "organization.member_added")
     return {"organization_id": str(organization_id), "subject": request.subject, "role": request.role, "status": "active"}
 
 
@@ -241,6 +254,7 @@ def remove_member(organization_id: uuid.UUID, member_issuer: str, member_subject
                WHERE organization_id = %s AND issuer = %s AND subject = %s""",
             (organization_id, member_issuer, member_subject),
         )
+        record_security_event(conn, organization_id, identity, "organization.member_removed")
     return {"status": "removed"}
 
 
