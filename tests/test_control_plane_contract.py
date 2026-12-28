@@ -76,6 +76,16 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("csrf_hash TEXT NOT NULL", session_sql)
         self.assertIn("email_verified BOOLEAN", session_sql)
 
+    def test_customer_console_is_same_origin_and_has_no_browser_token_storage(self):
+        html = (ROOT / "control_plane" / "web" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "control_plane" / "web" / "assets" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('src="/assets/app.js"', html)
+        self.assertIn('href="/assets/styles.css"', html)
+        self.assertNotIn("localStorage", script)
+        self.assertNotIn("sessionStorage", script)
+        self.assertIn('credentials: "same-origin"', script)
+        self.assertIn('X-CSRF-Token', script)
+
     def test_gateway_secrets_are_service_only_and_encrypted_at_rest(self):
         source = APP.read_text(encoding="utf-8")
         self.assertNotIn("localStorage", source)
