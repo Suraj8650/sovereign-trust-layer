@@ -6,6 +6,7 @@ must remain in the operator's separate issuance environment.
 import base64
 import json
 import os
+import secrets
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,7 +81,7 @@ def verify_license_file(license_path, public_key_path, now=None, deployment_id=N
     }
     if not required.issubset(claims):
         raise LicenseError("Signed license is missing required claims.")
-    if claims["schema_version"] != LICENSE_SCHEMA_VERSION or claims["product"] != PRODUCT_ID:
+    if isinstance(claims["schema_version"], bool) or claims["schema_version"] != LICENSE_SCHEMA_VERSION or claims["product"] != PRODUCT_ID:
         raise LicenseError("License product or schema version is unsupported.")
     for field in ("license_id", "customer"):
         if not isinstance(claims[field], str) or not claims[field] or len(claims[field]) > 256:
@@ -89,7 +90,7 @@ def verify_license_file(license_path, public_key_path, now=None, deployment_id=N
         value = claims[field]
         if isinstance(value, bool) or not isinstance(value, int):
             raise LicenseError("License numeric claims are invalid.")
-    if claims["issued_at"] > claims["not_before"] or claims["not_before"] >= claims["expires_at"]:
+    if any(claims[field] < 0 or claims[field] > 4102444800 for field in ("issued_at", "not_before", "expires_at")):\n        raise LicenseError("License validity timestamps are outside the supported range.")\n    if claims["issued_at"] > claims["not_before"] or claims["not_before"] >= claims["expires_at"]:
         raise LicenseError("License validity timestamps are inconsistent.")
     if claims["max_agents"] < 1 or claims["max_agents"] > 1000000:
         raise LicenseError("License agent limit is invalid.")
@@ -184,7 +185,7 @@ router = APIRouter()
 @router.get("/v1/license/status")
 def get_license_status(x_master_key: str | None = Header(default=None, alias="X-Master-Key")):
     configured = os.getenv("MASTER_ADMIN_KEY", "")
-    if not configured or not x_master_key or not __import__("secrets").compare_digest(x_master_key, configured):
+    if not configured or not x_master_key or not secrets.compare_digest(x_master_key, configured):
         raise HTTPException(status_code=401, detail="Invalid control-plane credential.")
     result = license_status()
     if result["status"] == "invalid":
