@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - mission-016-postgresql-runtime-conversion
+      - mission-018-postgresql-audit-ledger
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
+      - mission-018-postgresql-audit-ledger
   workflow_dispatch:
 
 permissions:
@@ -46,10 +48,10 @@ jobs:
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py
+        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py
       - name: Test real PostgreSQL connection, transaction lock and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
         run: python -m unittest discover -s tests -p "test_postgres_audit_integrity.py" -v
       - name: Test fail-closed PostgreSQL runtime guard
-        run: python -m pytest tests/test_postgres_runtime_guard.py -q
+        run: python -m unittest discover -s tests -p "test_postgres_runtime_guard.py" -v
