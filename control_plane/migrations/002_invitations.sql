@@ -20,3 +20,6 @@ CREATE INDEX IF NOT EXISTS cp_invitations_org_status_idx
 
 CREATE INDEX IF NOT EXISTS cp_invitations_expiry_idx
   ON cp_invitations(expires_at) WHERE status = 'pending';
+
+CREATE UNIQUE INDEX IF NOT EXISTS cp_invitations_pending_email_unique
+  ON cp_invitations(organization_id, email) WHERE status = 'pending';
