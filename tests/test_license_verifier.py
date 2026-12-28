@@ -78,7 +78,7 @@ class LicenseVerifierTests(unittest.TestCase):
 
     def test_rejects_expired_beyond_grace_and_unbounded_grace(self):
         now = 1800000000
-        expired = self.token(now=now, exp_delta=-3600, grace_delta=-1)
+        expired = self.token(now=now, exp_delta=-3600, grace_delta=0)
         too_long = self.token(now=now, exp_delta=3600, grace_delta=31*86400)
         with patch.dict(os.environ, {"LICENSE_PUBLIC_KEY_ID":"test-kid","LICENSE_DEPLOYMENT_ID":"deployment-001"}, clear=False):
             self.assertEqual(verify_license_token(expired, self.public_pem, now=now)["status"], "expired")
