@@ -46,6 +46,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/v1/organizations/{organization_id}/usage"',
             '"/v1/internal/usage/events"',
             '"/v1/internal/usage/authorize"',
+            '"/v1/internal/usage/release"',
             '"/webhooks/stripe"',
         ):
             self.assertIn(route, source)
@@ -86,6 +87,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_subscriptions", billing_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_billing_events", billing_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_usage_events", billing_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_usage_reservations", billing_sql)
 
     def test_customer_console_is_same_origin_and_has_no_browser_token_storage(self):
         html = (ROOT / "control_plane" / "web" / "index.html").read_text(encoding="utf-8")
@@ -122,6 +124,8 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("Idempotency-Key", (ROOT / "control_plane" / "billing.py").read_text(encoding="utf-8"))
         self.assertIn("PLAN_LIMITS", source)
         self.assertIn("USAGE_INGESTION_KEY", source)
+        self.assertIn("pg_advisory_xact_lock(hashtextextended(%s, 0))", source)
+        self.assertIn("A quota reservation is required for this usage metric.", source)
         self.assertNotIn("payment_method_types", source)
         self.assertIn("pg_advisory_xact_lock", source)
         self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
