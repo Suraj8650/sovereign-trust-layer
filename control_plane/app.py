@@ -230,14 +230,22 @@ def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, ide
     email = request.email.strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=422, detail="A valid invitation email address is required.")
-    token = secrets.token_urlsafe(40)
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    invitation_id = uuid.uuid4()
-    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
     with db_connection() as conn:
         inviter_role = require_membership(conn, organization_id, identity, {"owner", "admin"})
         if request.role == "admin" and inviter_role != "owner":
             raise HTTPException(status_code=403, detail="Only the organization owner can invite an administrator.")
+        recent = conn.execute(
+            """SELECT COUNT(*) AS total FROM cp_invitations
+               WHERE organization_id = %s AND invited_by_issuer = %s
+                 AND invited_by_subject = %s AND created_at > NOW() - INTERVAL '1 hour'""",
+            (organization_id, identity["issuer"], identity["subject"]),
+        ).fetchone()["total"]
+        if recent >= 20:
+            raise HTTPException(status_code=429, detail="Invitation rate limit reached.")
+        token = secrets.token_urlsafe(40)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    invitation_id = uuid.uuid4()
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
         conn.execute(
             """INSERT INTO cp_invitations
                (invitation_id, organization_id, email, role, token_hash,
@@ -290,6 +298,13 @@ def accept_invitation(request: InvitationAccept, identity=Depends(verified_ident
             raise HTTPException(status_code=410, detail="Invitation has expired.")
         if identity["email"].strip().lower() != invitation["email"]:
             raise HTTPException(status_code=403, detail="This invitation belongs to a different verified email address.")
+        existing_membership = conn.execute(
+            """SELECT role, status FROM cp_memberships
+               WHERE organization_id = %s AND issuer = %s AND subject = %s""",
+            (invitation["organization_id"], identity["issuer"], identity["subject"]),
+        ).fetchone()
+        if existing_membership and existing_membership["status"] == "active":
+            raise HTTPException(status_code=409, detail="This identity is already an active organization member.")
         ensure_user(conn, identity)
         conn.execute(
             """INSERT INTO cp_memberships (organization_id, issuer, subject, role, status)
