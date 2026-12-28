@@ -10,6 +10,7 @@ on:
       - "docs/MISSION_013_GATEWAY_USAGE_ENFORCEMENT.md"
       - "tests/test_billing_security.py"
       - "tests/test_usage_metering_contract.py"
+      - "tests/test_gateway_usage_metering.py"
       - "action_authorization.py"
       - "docker-compose.yml"
       - "tests/test_email_delivery.py"
@@ -62,3 +63,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_billing_security.py" -v
       - name: Run gateway usage metering contract tests
         run: python -m unittest discover -s tests -p "test_usage_metering_contract.py" -v
+      - name: Run gateway usage metering behavior tests
+        run: python -m unittest discover -s tests -p "test_gateway_usage_metering.py" -v
