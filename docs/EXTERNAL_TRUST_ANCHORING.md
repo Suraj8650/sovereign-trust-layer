@@ -51,14 +51,15 @@ does not deploy or operate a real external anchor provider.
 The independently operated service must implement:
 
 1. `POST /v1/checkpoints` accepting JSON `{"checkpoint": {...}}`.
-2. An immutable, uniquely addressable record for each accepted checkpoint.
-3. A response with `checkpoint`, `anchor_id`, `anchored_at`, `key_id`,
+2. Enforce the supplied `Idempotency-Key` so retries for the same checkpoint return the same receipt.
+3. An immutable, uniquely addressable record for each accepted checkpoint.
+4. A response with `checkpoint`, `anchor_id`, `anchored_at`, `key_id`,
    and base64-encoded `signature`.
-4. An Ed25519 signature over UTF-8 canonical JSON (sorted keys, compact
+5. An Ed25519 signature over UTF-8 canonical JSON (sorted keys, compact
    separators, non-ASCII preserved) of exactly these fields:
    `checkpoint`, `anchor_id`, `anchored_at`, and `key_id`.
-5. `GET /v1/checkpoints/{anchor_id}` returning that same signed receipt.
-6. Strong authentication, TLS, immutable retention, access logging, and
+6. `GET /v1/checkpoints/{anchor_id}` returning that same signed receipt.
+7. Strong authentication, TLS, immutable retention, access logging, and
    independently administered backups.
 
 The private signing key must remain inside the external anchor trust domain
