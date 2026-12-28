@@ -26,6 +26,7 @@ from tenant_credential_admin import (
 
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
+from license_verifier import LicenseValidationError, license_status, require_license_feature, validate_license_startup
 from audit_anchoring import (
     AnchorConfigurationError,
     AnchorVerificationError,
@@ -82,6 +83,25 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
         ) from exc
 
 
+@app.on_event("startup")
+def validate_self_hosted_license():
+    try:
+        validate_license_startup()
+    except LicenseValidationError as exc:
+        raise RuntimeError("Self-hosted license validation failed.") from exc
+
+
+@app.get("/v1/license/status")
+def get_license_status(
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    authenticate_master(x_master_key)
+    try:
+        return license_status()
+    except LicenseValidationError as exc:
+        raise HTTPException(status_code=503, detail="License status is unavailable.") from exc
+
+
 @app.get("/v1/audit/verify")
 def verify_audit_endpoint(
     x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
@@ -106,6 +126,7 @@ def create_external_audit_checkpoint(
     x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
 ):
     authenticate_master(x_master_key)
+    require_license_feature("external_audit_anchor", allow_grace=True)
     try:
         result = anchor_current_checkpoint()
         return {"status": "anchored", **result}
@@ -157,6 +178,7 @@ async def chat(
     )
 ):
     tenant_id = authenticate_tenant(x_api_key)
+    require_license_feature("gateway", allow_grace=True)
 
     policy_input = {
         "input": {
