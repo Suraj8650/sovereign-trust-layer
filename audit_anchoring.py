@@ -175,12 +175,16 @@ def anchor_current_checkpoint(client=None, public_key=None):
     if owns_client:
         client = httpx.Client(timeout=15.0, follow_redirects=False)
     try:
+        checkpoint_idempotency_key = hashlib.sha256(
+            canonical_json(checkpoint).encode("utf-8")
+        ).hexdigest()
         response = client.post(
             ANCHOR_URL + "/v1/checkpoints",
             json={"checkpoint": checkpoint},
             headers={
                 "Authorization": "Bearer " + ANCHOR_TOKEN,
                 "Content-Type": "application/json",
+                "Idempotency-Key": checkpoint_idempotency_key,
             },
         )
         response.raise_for_status()
