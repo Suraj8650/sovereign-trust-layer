@@ -47,6 +47,8 @@ jobs:
         run: docker compose -f control_plane/docker-compose.yml config --quiet
       - name: Validate billing module syntax
         run: python -m py_compile control_plane/billing.py
+      - name: Build customer control-plane image
+        run: docker build -f control_plane/Dockerfile -t sovereign-control-plane-ci control_plane
       - name: Validate email delivery module syntax
         run: python -m py_compile control_plane/email_delivery.py
       - name: Validate customer console JavaScript
