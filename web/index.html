@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#080b14">
+<meta name="description" content="Sovereign Trust Layer — authorization, identity, policy enforcement and verifiable audit infrastructure for AI agents and autonomous systems.">
+<title>Sovereign Trust Layer — Trust infrastructure for autonomous systems</title>
+<style>
+:root{color-scheme:dark;--bg:#080b14;--panel:#101626;--panel2:#131d30;--line:#26334a;--text:#eef4ff;--muted:#a4b1c8;--cyan:#6de4ed;--blue:#739cff;--green:#80e0b1;--max:1160px}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 75% -10%,#172c50 0,transparent 38%),var(--bg);color:var(--text);font:16px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}.wrap{width:min(var(--max),calc(100% - 40px));margin:auto}.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff12}.brand{display:flex;gap:12px;align-items:center;font-weight:750;letter-spacing:.02em}.mark{width:34px;height:34px;border:1px solid #6de4ed88;border-radius:11px;display:grid;place-items:center;color:var(--cyan);font-size:19px;background:#6de4ed10}.navlinks{display:flex;gap:28px;color:var(--muted);font-size:14px}.navlinks a:hover,.textlink:hover{color:var(--cyan)}.navcta,.button{display:inline-flex;align-items:center;justify-content:center;border-radius:10px;padding:11px 17px;font-size:14px;font-weight:700;border:1px solid var(--line);transition:.2s}.navcta,.primary{background:linear-gradient(120deg,#7ce7eb,#8caeff);color:#07111d;border:0}.button:hover,.navcta:hover{transform:translateY(-2px);filter:brightness(1.08)}.hero{padding:104px 0 84px;display:grid;grid-template-columns:1.08fr .92fr;gap:60px;align-items:center}.eyebrow{color:var(--cyan);font-size:12px;letter-spacing:.17em;text-transform:uppercase;font-weight:800}.hero h1{font-size:clamp(42px,6vw,70px);line-height:1.04;letter-spacing:-.055em;margin:20px 0}.hero h1 span{color:var(--cyan)}.lead{font-size:18px;line-height:1.7;color:var(--muted);max-width:650px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}.secondary{background:#ffffff08}.micro{color:#8292ac;font-size:12px;margin-top:20px}.visual{border:1px solid #30405a;background:linear-gradient(145deg,#111c31,#0c1220);border-radius:22px;padding:22px;box-shadow:0 30px 90px #0008;position:relative;overflow:hidden}.visual:before{content:"";position:absolute;width:300px;height:300px;background:#54dce61a;filter:blur(55px);right:-120px;top:-120px}.visualhead{display:flex;justify-content:space-between;color:#aebbd0;font-size:12px;position:relative}.live{color:var(--green)}.flow{display:grid;gap:10px;margin:28px 0;position:relative}.node{border:1px solid #34445e;background:#111c2e;border-radius:12px;padding:13px 15px;display:flex;align-items:center;justify-content:space-between;font-size:13px}.node strong{font-size:13px}.node small{color:var(--muted)}.node.active{border-color:#5bdde588;background:#14303a}.arrow{text-align:center;color:var(--cyan);line-height:12px}.decision{display:flex;gap:10px}.decision div{flex:1;border-radius:10px;padding:12px;border:1px solid #34506a;font-size:12px}.allow{color:var(--green);background:#80e0b10b}.deny{color:#ff9b9b;background:#ff77770b}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:20px}.metric{background:#ffffff06;border:1px solid #ffffff12;padding:12px;border-radius:10px}.metric b{display:block;font-size:18px}.metric span{font-size:11px;color:var(--muted)}section{padding:78px 0;border-top:1px solid #ffffff10}.sectionhead{max-width:720px;margin-bottom:36px}.sectionhead h2{font-size:clamp(30px,4vw,44px);line-height:1.12;letter-spacing:-.04em;margin:12px 0}.sectionhead p{color:var(--muted);margin:0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{background:linear-gradient(160deg,#131d30,#0d1422);border:1px solid var(--line);border-radius:16px;padding:24px}.icon{width:38px;height:38px;border:1px solid #6de4ed55;border-radius:11px;color:var(--cyan);display:grid;place-items:center;margin-bottom:18px;font-weight:800}.card h3{font-size:18px;margin:0 0 8px}.card p{color:var(--muted);font-size:14px;margin:0}.split{display:grid;grid-template-columns:1fr 1fr;gap:18px}.deploy{padding:30px;min-height:260px}.deploy .tag{font-size:11px;color:var(--cyan);text-transform:uppercase;letter-spacing:.13em;font-weight:800}.deploy h3{font-size:25px;margin:12px 0}.deploy ul{padding-left:18px;color:var(--muted);font-size:14px}.deploy li{margin:7px 0}.code{background:#070c16;border:1px solid #283750;border-radius:14px;overflow:hidden}.codebar{padding:12px 16px;border-bottom:1px solid #26334a;color:#9aabc5;font-size:12px}.code pre{padding:18px;margin:0;overflow:auto;color:#b9e8ed;font-size:13px;line-height:1.8}.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.step{border-top:2px solid #4b9ba8;padding:17px 12px 0}.step b{color:var(--cyan);font-size:12px}.step h3{font-size:16px;margin:8px 0}.step p{font-size:13px;color:var(--muted);margin:0}.cta{background:linear-gradient(120deg,#10243a,#121b30);border:1px solid #3a526e;border-radius:22px;padding:40px;display:flex;align-items:center;justify-content:space-between;gap:30px}.cta h2{font-size:32px;line-height:1.15;margin:8px 0}.cta p{color:var(--muted);max-width:600px;margin:0}.note{color:#8fa0ba;font-size:12px;margin-top:22px}.footer{padding:35px 0;color:#8292ac;font-size:12px;border-top:1px solid #ffffff12}.footerrow{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}.textlink{color:var(--cyan);text-decoration:underline;text-underline-offset:4px}
+@media(max-width:850px){.hero{grid-template-columns:1fr;padding:70px 0}.visual{max-width:650px}.grid{grid-template-columns:repeat(2,1fr)}.steps{grid-template-columns:repeat(2,1fr)}.navlinks{gap:14px}.navlinks a:nth-child(2),.navlinks a:nth-child(3){display:none}}
+@media(max-width:560px){.wrap{width:min(100% - 28px,var(--max))}.nav{height:66px}.navlinks{display:none}.hero{padding:58px 0;gap:34px}.hero h1{font-size:44px}.lead{font-size:16px}.grid,.split,.steps{grid-template-columns:1fr}.card{padding:20px}.deploy{min-height:0}.cta{padding:26px;align-items:flex-start;flex-direction:column}.cta h2{font-size:27px}section{padding:58px 0}.metrics{gap:7px}.metric{padding:9px}.metric b{font-size:15px}}
+</style>
+</head>
+<body>
+<header class="wrap nav">
+<a class="brand" href="#" aria-label="Sovereign Trust Layer home"><span class="mark">S</span><span>SOVEREIGN <span style="color:var(--cyan)">TRUST</span></span></a>
+<nav class="navlinks" aria-label="Main navigation"><a href="#platform">Platform</a><a href="#deploy">Deployments</a><a href="#developers">Developers</a><a href="#security">Security</a></nav>
+<a class="navcta" href="https://github.com/Suraj8650/sovereign-trust-layer">Explore project ↗</a>
+</header>
+<main>
+<div class="wrap hero">
+<div>
+<div class="eyebrow">Trust infrastructure for autonomous systems</div>
+<h1>Let AI act.<br><span>Only when it's</span><br>authorized.</h1>
+<p class="lead">A control and verification layer between intelligent agents and consequential actions. Establish identity, enforce policy, require human approval, and preserve verifiable audit evidence.</p>
+<div class="actions"><a class="button primary" href="#developers">Explore the platform ↘</a><a class="button secondary" href="#deploy">SaaS + self-hosted</a></div>
+<div class="micro">Built for AI agents · Enterprise software · Autonomous systems · Robotics</div>
+</div>
+<div class="visual" aria-label="Illustration of an authorization flow">
+<div class="visualhead"><span>AUTHORIZATION PIPELINE</span><span class="live">● POLICY ENFORCED</span></div>
+<div class="flow">
+<div class="node"><div><strong>01 · Agent request</strong><br><small>Identity + requested action</small></div><span>→</span></div>
+<div class="arrow">↓</div>
+<div class="node active"><div><strong>02 · Sovereign Trust Gateway</strong><br><small>Authenticate · Evaluate · Scope</small></div><span>◆</span></div>
+<div class="arrow">↓</div>
+<div class="node"><div><strong>03 · Policy decision</strong><br><small>Rules · Context · Risk · Approval</small></div><span>✓</span></div>
+<div class="decision"><div class="allow"><b>ALLOW</b><br>Authorized action</div><div class="deny"><b>DENY / HOLD</b><br>Blocked or approval required</div></div>
+</div>
+<div class="metrics"><div class="metric"><b>Identity</b><span>Workload verification</span></div><div class="metric"><b>Policy</b><span>Before action</span></div><div class="metric"><b>Evidence</b><span>Audit trail</span></div></div>
+</div>
+</div>
+<section id="platform"><div class="wrap">
+<div class="sectionhead"><div class="eyebrow">The trust layer</div><h2>One enforcement point.<br>Multiple intelligent systems.</h2><p>Connect AI agents and software services through a consistent authorization boundary instead of trusting each agent to police itself.</p></div>
+<div class="grid">
+<article class="card"><div class="icon">ID</div><h3>Identity & credentials</h3><p>Authenticate tenants, agents, and approvers. Support credential rotation and revocation with scoped identity.</p></article>
+<article class="card"><div class="icon">↳</div><h3>Policy enforcement</h3><p>Evaluate actions before execution. Deny by default when required identity or policy dependencies are unavailable.</p></article>
+<article class="card"><div class="icon">✓</div><h3>Human approval</h3><p>Hold sensitive operations for explicit approval and re-check authorization before execution.</p></article>
+<article class="card"><div class="icon">◎</div><h3>Audit integrity</h3><p>Record security decisions in a hash-chained ledger and verify its integrity.</p></article>
+<article class="card"><div class="icon">⌁</div><h3>External trust anchors</h3><p>Designed to verify signed checkpoint receipts from an independently operated anchor service.</p></article>
+<article class="card"><div class="icon">⇄</div><h3>Model-neutral integration</h3><p>Place the trust boundary around the action path, independent of which model or agent framework proposes the action.</p></article>
+</div>
+</div></section>
+<section id="deploy"><div class="wrap">
+<div class="sectionhead"><div class="eyebrow">Two deployment choices</div><h2>Rent the service.<br>Or run it on your infrastructure.</h2><p>Both editions are planned around the same versioned trust core and API contracts. Choose the operating model that fits your data and governance requirements.</p></div>
+<div class="split">
+<article class="card deploy"><div class="tag">Managed service · Planned</div><h3>Hosted SaaS</h3><p style="color:var(--muted);font-size:14px">A managed experience for teams that want to integrate quickly without operating the trust gateway themselves.</p><ul><li>Organization and team workspace</li><li>Managed gateway provisioning</li><li>Usage and subscription management</li><li>Region-aware hosting options</li></ul><span class="note">SaaS signup, billing, and provisioning are not live yet.</span></article>
+<article class="card deploy"><div class="tag">Customer-operated · Planned</div><h3>Self-hosted</h3><p style="color:var(--muted);font-size:14px">Run the trust gateway inside your own cloud, cluster, or data centre.</p><ul><li>Customer-controlled infrastructure</li><li>Customer-managed data and secrets</li><li>Private network deployment</li><li>Customer-selected audit anchoring</li></ul><span class="note">Production self-hosted distribution and licensing are not live yet.</span></article>
+</div>
+</div></section>
+<section id="developers"><div class="wrap">
+<div class="sectionhead"><div class="eyebrow">Developer-first</div><h2>Put authorization in the action path.</h2><p>The current repository contains a FastAPI gateway prototype with OPA policy evaluation, tenant and agent identity checks, approval and execution controls, and audit integrity components.</p></div>
+<div class="split">
+<div class="code"><div class="codebar">Conceptual integration flow · illustrative</div><pre><code>agent → trust gateway
+          ├─ authenticate workload
+          ├─ evaluate policy
+          ├─ request approval
+          ├─ authorize execution
+          └─ record audit evidence
+
+only an authorized action
+continues to the protected tool</code></pre></div>
+<div class="card"><h3>Start with the source</h3><p>Review the prototype, run it locally, inspect the API contract, and follow the implementation status in the repository.</p><div class="actions"><a class="button primary" href="https://github.com/Suraj8650/sovereign-trust-layer">GitHub repository ↗</a><a class="button secondary" href="https://github.com/Suraj8650/sovereign-trust-layer/tree/mission-005-dual-deployment-product/docs">Architecture docs ↗</a></div></div>
+</div>
+</div></section>
+<section id="security"><div class="wrap">
+<div class="sectionhead"><div class="eyebrow">Security principles</div><h2>Trust must be enforced, not advertised.</h2><p>Security claims need evidence. The platform is being built around explicit boundaries and testable controls.</p></div>
+<div class="steps">
+<div class="step"><b>01 / IDENTITY</b><h3>Verify every actor</h3><p>Tenant, agent, and approver credentials are separate trust identities.</p></div>
+<div class="step"><b>02 / AUTHORIZATION</b><h3>Decide before action</h3><p>Policy and approval checks happen before protected execution.</p></div>
+<div class="step"><b>03 / EVIDENCE</b><h3>Preserve decisions</h3><p>Audit integrity and signed external checkpoints are explicit design goals.</p></div>
+<div class="step"><b>04 / OPERATIONS</b><h3>Prove deployment safety</h3><p>Isolation, recovery, key custody, and independent review remain release gates.</p></div>
+</div>
+<p class="note">Status transparency: this is an early product website for a prototype-stage project. It is not a certification, compliance attestation, or claim of production readiness. Do not submit confidential or personal data to the current demo.</p>
+</div></section>
+<section><div class="wrap"><div class="cta"><div><div class="eyebrow">Build with us</div><h2>Bring your agent.<br>Keep control of its actions.</h2><p>Explore the implementation, open a technical issue, or propose an early design-partner conversation through the project repository.</p></div><a class="button primary" href="https://github.com/Suraj8650/sovereign-trust-layer/issues/new">Start a conversation ↗</a></div></div></section>
+</main>
+<footer class="footer"><div class="wrap footerrow"><span>© <span id="year">2026</span> Sovereign Trust Layer. Built for accountable autonomy.</span><span><a class="textlink" href="https://github.com/Suraj8650/sovereign-trust-layer">Source code</a> · Hosted SaaS and self-hosted editions are planned.</span></div></footer>
+<script>document.getElementById("year").textContent=new Date().getFullYear();</script>
+</body>
+</html>
