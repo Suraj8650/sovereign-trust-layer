@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from action_authorization import (
@@ -49,8 +50,29 @@ OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 
-# Initialize the authoritative hash-chained ledger before serving requests.
-initialize_audit_store()
+# Initialize the legacy SQLite ledger only when SQLite is the selected runtime.
+# PostgreSQL mode remains closed to traffic until every gateway workflow and its
+# authoritative audit writes have been migrated together.
+if not postgres_enabled():
+    initialize_audit_store()
+
+
+@app.middleware("http")
+async def block_incomplete_postgres_runtime(request: Request, call_next):
+    """Do not serve API traffic against a partially migrated mixed database."""
+    if postgres_enabled() and request.url.path not in {"/health", "/ready"}:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "error": "postgres_runtime_migration_incomplete",
+                "message": (
+                    "PostgreSQL is configured, but the complete gateway runtime "
+                    "and audit transaction path have not passed cutover verification."
+                ),
+            },
+        )
+    return await call_next(request)
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
