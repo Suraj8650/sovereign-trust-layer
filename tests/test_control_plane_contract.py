@@ -30,6 +30,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/v1/organizations/{organization_id}/security-events"',
             '"/v1/organizations/{organization_id}/provision"',
             '"/v1/organizations/{organization_id}/gateway"',
+            '"/v1/organizations/{organization_id}/gateway/rotate-credentials"',
             '"/v1/organizations/{organization_id}/agents"',
             '"/v1/organizations/{organization_id}/agents/{agent_id}/rotate"',
             '"/v1/organizations/{organization_id}/agents/{agent_id}/revoke"',
@@ -79,6 +80,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", source)
         self.assertIn("Fernet(", source)
         self.assertIn("pg_advisory_xact_lock", source)
+        self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
         self.assertIn('"/v1/internal/provisioning/tenants"', source)
 
 
