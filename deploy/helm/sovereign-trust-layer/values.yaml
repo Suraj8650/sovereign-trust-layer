@@ -130,3 +130,4 @@ monitoring:
     namespace: monitoring
     interval: 30s
     labels: {}
+    tokenSecretName: sovereign-trust-metrics
