@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - mission-003-audit-integrity
+      - mission-004-external-trust-anchoring
   workflow_dispatch:
 
 jobs:
