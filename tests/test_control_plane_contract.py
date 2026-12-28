@@ -48,6 +48,7 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/v1/internal/usage/authorize"',
             '"/v1/internal/usage/release"',
             '"/webhooks/stripe"',
+            '"/v1/license/status"',
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
@@ -125,6 +126,11 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("Idempotency-Key", (ROOT / "control_plane" / "billing.py").read_text(encoding="utf-8"))
         self.assertIn("PLAN_LIMITS", source)
         self.assertIn("USAGE_INGESTION_KEY", source)
+        self.assertIn('require_license_feature("customer_control_plane"', source)
+        self.assertIn("validate_license_startup()", source)
+        license_source = (ROOT / "license_verifier.py").read_text(encoding="utf-8")
+        self.assertIn("Ed25519PublicKey", license_source)
+        self.assertNotIn("Ed25519PrivateKey", license_source)
         self.assertIn("pg_advisory_xact_lock(hashtextextended(%s, 0))", source)
         self.assertIn("A quota reservation is required for this usage metric.", source)
         self.assertNotIn("payment_method_types", source)
