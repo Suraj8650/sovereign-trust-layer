@@ -133,11 +133,12 @@ async function refreshOrganization() {
   $("event-list").replaceChildren();
   (events.events || []).forEach((event) => row($("event-list"), event.event_type, new Date(event.created_at).toLocaleString() + " · " + event.outcome));
 }
-async function loadSupportConsole() {
-  const data = await api("/v1/support/grants");
+async function loadSupportConsole(data = null) {
+  data = data || await api("/v1/support/grants");
   if (!data.support_grants || !data.support_grants.length) return false;
   $("workspace-grid").classList.add("hidden");
   $("support-console").classList.remove("hidden");
+  $("support-workspace-button").classList.add("hidden");
   $("support-access-list").replaceChildren();
   data.support_grants.forEach((grant) => {
     const item = document.createElement("div");
@@ -170,6 +171,11 @@ async function loadSupportConsole() {
     $("support-access-list").append(item);
   });
   return true;
+}
+function showOrganizationWorkspace() {
+  $("support-console").classList.add("hidden");
+  $("workspace-grid").classList.remove("hidden");
+  $("support-workspace-button").classList.add("hidden");
 }
 async function boot() {
   const linkParams = new URLSearchParams(location.hash.slice(1));
@@ -209,7 +215,11 @@ async function boot() {
     $("logout-button").classList.remove("hidden");
     $("identity-label").textContent = session.identity.display_name || session.identity.email || "Signed in";
     await loadOrganizations();
-    if (!organizations.length) await loadSupportConsole();
+    const supportGrants = await api("/v1/support/grants");
+    if (supportGrants.support_grants && supportGrants.support_grants.length) {
+      if (organizations.length) $("support-workspace-button").classList.remove("hidden");
+      else await loadSupportConsole(supportGrants);
+    }
   } catch (error) {
     $("signed-out").classList.remove("hidden");
     $("console").classList.add("hidden");
@@ -313,6 +323,8 @@ $("refresh-button").addEventListener("click", async () => {
   try { await loadOrganizations(); await refreshOrganization(); status("Workspace refreshed."); }
   catch (error) { status(error.message, true); }
 });
+$("support-workspace-button").addEventListener("click", async () => { await loadSupportConsole(); });
+$("support-back-button").addEventListener("click", showOrganizationWorkspace);
 $("logout-button").addEventListener("click", async () => {
   try { await api("/auth/logout", {method:"POST"}); location.assign("/"); }
   catch (error) { status(error.message, true); }
