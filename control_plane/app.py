@@ -699,6 +699,178 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
     return {"members": rows}
 
 
+@app.post("/v1/organizations/{organization_id}/support-grants", status_code=status.HTTP_201_CREATED)
+def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate, identity=Depends(verified_identity)):
+    require_license_feature("team_management", allow_grace=False)
+    email = request.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=422, detail="A valid support email address is required.")
+    allowed_scopes = {"read_health", "read_agent_metadata", "read_security_events"}
+    scopes = list(dict.fromkeys(request.scopes))
+    if not scopes or any(scope not in allowed_scopes for scope in scopes):
+        raise HTTPException(status_code=422, detail="Support scopes must be selected from the approved read-only scope list.")
+    mode = invitation_delivery_mode()
+    if mode not in {"smtp", "manual"}:
+        raise HTTPException(status_code=503, detail="Support invitation delivery mode is invalid.")
+    grant_id = uuid.uuid4()
+    token = secrets.token_urlsafe(40)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=request.expires_in_minutes)
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner"})
+        organization = conn.execute(
+            "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if organization is None or organization["status"] != "active":
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        conn.execute(
+            """INSERT INTO cp_support_grants
+               (grant_id, organization_id, email, token_hash, scopes,
+                invited_by_issuer, invited_by_subject, status, expires_at)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, 'pending', %s)""",
+            (grant_id, organization_id, email, token_hash, json.dumps(scopes),
+             identity["issuer"], identity["subject"], expires_at),
+        )
+        record_security_event(conn, organization_id, identity, "support.grant_created")
+        organization_name = organization["name"]
+    if mode == "smtp":
+        try:
+            send_support_invitation_email(email, organization_name, scopes, expires_at.isoformat(), token)
+        except EmailDeliveryError as exc:
+            with db_connection() as conn:
+                conn.execute(
+                    "UPDATE cp_support_grants SET status = 'revoked', revoked_at = NOW() WHERE grant_id = %s AND status = 'pending'",
+                    (grant_id,),
+                )
+                record_security_event(conn, organization_id, identity, "support.grant_delivery_failed", "failure")
+            raise HTTPException(status_code=502, detail="Support invitation email failed; the grant was revoked.") from exc
+        return {"grant_id": str(grant_id), "email": email, "scopes": scopes,
+                "status": "pending", "delivery": "email", "expires_at": expires_at.isoformat()}
+    if os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true":
+        raise HTTPException(status_code=503, detail="Manual support invitations are disabled in strict mode.")
+    return {"grant_id": str(grant_id), "email": email, "scopes": scopes,
+            "status": "pending", "delivery": "manual", "expires_at": expires_at.isoformat(),
+            "support_token": token}
+
+
+@app.get("/v1/organizations/{organization_id}/support-grants")
+def list_support_grants(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        rows = conn.execute(
+            """SELECT grant_id, email, scopes, status, expires_at, accepted_at, revoked_at, created_at
+               FROM cp_support_grants WHERE organization_id = %s
+               ORDER BY created_at DESC LIMIT 100""",
+            (organization_id,),
+        ).fetchall()
+    return {"support_grants": rows}
+
+
+@app.delete("/v1/organizations/{organization_id}/support-grants/{grant_id}")
+def revoke_support_grant(organization_id: uuid.UUID, grant_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner"})
+        cursor = conn.execute(
+            """UPDATE cp_support_grants SET status = 'revoked', revoked_at = NOW()
+               WHERE grant_id = %s AND organization_id = %s AND status IN ('pending', 'active')""",
+            (grant_id, organization_id),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Active support grant not found.")
+        record_security_event(conn, organization_id, identity, "support.grant_revoked")
+    return {"grant_id": str(grant_id), "status": "revoked"}
+
+
+@app.post("/v1/support-grants/accept")
+def accept_support_grant(request: SupportGrantAccept, identity=Depends(verified_identity)):
+    if not identity.get("email_verified") or not identity.get("email"):
+        raise HTTPException(status_code=403, detail="A verified email address from the identity provider is required.")
+    token_hash = hashlib.sha256(request.token.encode("utf-8")).hexdigest()
+    with db_connection() as conn:
+        grant = conn.execute(
+            """SELECT grant_id, organization_id, email, scopes, status, expires_at
+               FROM cp_support_grants WHERE token_hash = %s FOR UPDATE""",
+            (token_hash,),
+        ).fetchone()
+        if grant is None:
+            raise HTTPException(status_code=404, detail="Support grant not found.")
+        if grant["status"] != "pending":
+            raise HTTPException(status_code=409, detail="Support grant is no longer pending.")
+        if grant["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=410, detail="Support grant has expired.")
+        if identity["email"].strip().lower() != grant["email"]:
+            raise HTTPException(status_code=403, detail="This support grant belongs to a different verified email address.")
+        conn.execute(
+            """UPDATE cp_support_grants SET status = 'active', accepted_at = NOW(),
+               support_issuer = %s, support_subject = %s WHERE grant_id = %s AND status = 'pending'""",
+            (identity["issuer"], identity["subject"], grant["grant_id"]),
+        )
+        record_security_event(conn, grant["organization_id"], identity, "support.grant_accepted")
+    scopes = grant["scopes"] if isinstance(grant["scopes"], list) else json.loads(grant["scopes"])
+    return {"grant_id": str(grant["grant_id"]), "organization_id": str(grant["organization_id"]),
+            "scopes": scopes, "status": "active", "expires_at": grant["expires_at"].isoformat()}
+
+
+@app.get("/v1/support/grants")
+def list_my_support_grants(identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        rows = conn.execute(
+            """SELECT g.grant_id, g.organization_id, o.name AS organization_name,
+                      g.scopes, g.expires_at
+               FROM cp_support_grants g
+               JOIN cp_organizations o ON o.organization_id = g.organization_id
+               WHERE g.support_issuer = %s AND g.support_subject = %s
+                 AND g.status = 'active' AND g.expires_at > NOW()
+               ORDER BY g.expires_at ASC""",
+            (identity["issuer"], identity["subject"]),
+        ).fetchall()
+    return {"support_grants": rows}
+
+
+@app.get("/v1/organizations/{organization_id}/support/summary")
+def support_read_summary(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_support_scope(conn, organization_id, identity, "read_health")
+        organization = conn.execute(
+            "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        gateway = conn.execute(
+            "SELECT status FROM cp_gateway_tenants WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+    return {"organization_name": organization["name"], "organization_status": organization["status"],
+            "gateway_status": gateway["status"] if gateway else "not_provisioned"}
+
+
+@app.get("/v1/organizations/{organization_id}/support/agents")
+def support_read_agents(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_support_scope(conn, organization_id, identity, "read_agent_metadata")
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("GET", "/v1/agents", api_key=tenant_key)
+    agents = [
+        {key: agent.get(key) for key in ("agent_id", "display_name", "status", "created_at", "updated_at")}
+        for agent in result.get("agents", [])
+    ]
+    return {"agents": agents}
+
+
+@app.get("/v1/organizations/{organization_id}/support/security-events")
+def support_read_security_events(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_support_scope(conn, organization_id, identity, "read_security_events")
+        rows = conn.execute(
+            """SELECT event_type, outcome, created_at FROM cp_security_events
+               WHERE organization_id = %s ORDER BY created_at DESC LIMIT 100""",
+            (organization_id,),
+        ).fetchall()
+    return {"events": rows}
+
+
 @app.post("/v1/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, identity=Depends(verified_identity)):
     require_license_feature("team_management", allow_grace=False)
