@@ -172,10 +172,16 @@ async function loadSupportConsole(data = null) {
   });
   return true;
 }
-function showOrganizationWorkspace() {
+async function showOrganizationWorkspace() {
   $("support-console").classList.add("hidden");
   $("workspace-grid").classList.remove("hidden");
   $("support-workspace-button").classList.add("hidden");
+  try {
+    const grants = await api("/v1/support/grants");
+    if (grants.support_grants && grants.support_grants.length) {
+      $("support-workspace-button").classList.remove("hidden");
+    }
+  } catch (error) { status(error.message, true); }
 }
 async function boot() {
   const linkParams = new URLSearchParams(location.hash.slice(1));
