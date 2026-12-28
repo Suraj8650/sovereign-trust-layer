@@ -86,6 +86,7 @@ async function selectOrganization(org) {
   $("gateway-rotate-button").disabled = org.role !== "owner";
   $("billing-portal-button").disabled = org.role !== "owner";
   $("billing-form").querySelector("button[type=submit]").disabled = org.role !== "owner";
+  $("support-grant-form").querySelector("button[type=submit]").disabled = org.role !== "owner";
   await loadOrganizations();
   await refreshOrganization();
 }
@@ -93,14 +94,15 @@ async function refreshOrganization() {
   if (!selectedOrganization) return;
   const gateway = await api(currentPath("/gateway"));
   $("gateway-status").textContent = gateway.status === "provisioned" ? "Trust Gateway connected · Tenant " + gateway.tenant_id : "Gateway not provisioned yet.";
-  const [agents, permissions, members, invitations, events, billing, usage] = await Promise.all([
+  const [agents, permissions, members, invitations, events, billing, usage, supportGrants] = await Promise.all([
     gateway.status === "provisioned" ? api(currentPath("/agents")) : Promise.resolve({agents: []}),
     gateway.status === "provisioned" ? api(currentPath("/permissions")) : Promise.resolve({permissions: []}),
     api(currentPath("/members")),
     ["owner", "admin"].includes(selectedOrganization.role) ? api(currentPath("/invitations")) : Promise.resolve({invitations: []}),
     ["owner", "admin"].includes(selectedOrganization.role) ? api(currentPath("/security-events")) : Promise.resolve({events: []}),
     api(currentPath("/billing")),
-    api(currentPath("/usage"))
+    api(currentPath("/usage")),
+    ["owner", "admin"].includes(selectedOrganization.role) ? api(currentPath("/support-grants")) : Promise.resolve({support_grants: []})
   ]);
   $("billing-status").textContent = billing.effective_plan + " plan · " + billing.status +
     (billing.current_period_end ? " · renews/ends " + new Date(billing.current_period_end).toLocaleDateString() : "");
@@ -123,15 +125,59 @@ async function refreshOrganization() {
   (invitations.invitations || []).forEach((invite) => row($("invitation-list"), invite.email, invite.role + " · " + invite.status,
     invite.status === "pending" ? "Revoke" : "",
     async () => { await api(currentPath("/invitations/" + encodeURIComponent(invite.invitation_id)), {method:"DELETE"}); status("Invitation revoked."); await refreshOrganization(); }));
+  $("support-grant-list").replaceChildren();
+  (supportGrants.support_grants || []).forEach((grant) => row($("support-grant-list"), grant.email,
+    grant.scopes.join(", ") + " · " + grant.status + " · expires " + new Date(grant.expires_at).toLocaleString(),
+    ["pending", "active"].includes(grant.status) && selectedOrganization.role === "owner" ? "Revoke" : "",
+    async () => { await api(currentPath("/support-grants/" + encodeURIComponent(grant.grant_id)), {method:"DELETE"}); status("Support access revoked."); await refreshOrganization(); }));
   $("event-list").replaceChildren();
   (events.events || []).forEach((event) => row($("event-list"), event.event_type, new Date(event.created_at).toLocaleString() + " · " + event.outcome));
 }
+async function loadSupportConsole() {
+  const data = await api("/v1/support/grants");
+  if (!data.support_grants || !data.support_grants.length) return false;
+  $("workspace-grid").classList.add("hidden");
+  $("support-console").classList.remove("hidden");
+  $("support-access-list").replaceChildren();
+  data.support_grants.forEach((grant) => {
+    const item = document.createElement("div");
+    item.className = "support-grant";
+    const heading = document.createElement("strong");
+    heading.textContent = grant.organization_name;
+    const detail = document.createElement("p");
+    detail.textContent = grant.scopes.join(", ") + " · expires " + new Date(grant.expires_at).toLocaleString();
+    item.append(heading, detail);
+    const actions = document.createElement("div");
+    actions.className = "inline-form";
+    const addAction = (label, scope, path) => {
+      if (!grant.scopes.includes(scope)) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button quiet";
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        try {
+          const result = await api("/v1/organizations/" + encodeURIComponent(grant.organization_id) + "/support/" + path);
+          $("support-result").textContent = JSON.stringify(result, null, 2);
+        } catch (error) { status(error.message, true); }
+      });
+      actions.append(button);
+    };
+    addAction("Health", "read_health", "summary");
+    addAction("Agents", "read_agent_metadata", "agents");
+    addAction("Security events", "read_security_events", "security-events");
+    item.append(actions);
+    $("support-access-list").append(item);
+  });
+  return true;
+}
 async function boot() {
-  const invitationFromLink = new URLSearchParams(location.hash.slice(1)).get("invite");
-  if (invitationFromLink) {
-    sessionStorage.setItem("st_pending_invitation", invitationFromLink);
-    history.replaceState(null, "", location.pathname);
-  }
+  const linkParams = new URLSearchParams(location.hash.slice(1));
+  const invitationFromLink = linkParams.get("invite");
+  const supportFromLink = linkParams.get("support");
+  if (invitationFromLink) sessionStorage.setItem("st_pending_invitation", invitationFromLink);
+  if (supportFromLink) sessionStorage.setItem("st_pending_support", supportFromLink);
+  if (invitationFromLink || supportFromLink) history.replaceState(null, "", location.pathname);
   try {
     const session = await api("/auth/session");
     const license = await api("/v1/license/status");
@@ -146,11 +192,16 @@ async function boot() {
       try {
         await api("/v1/invitations/accept", {method:"POST", body:JSON.stringify({token:pendingInvitation})});
         status("Your organization invitation was accepted.");
-      } catch (error) {
-        status(error.message, true);
-      } finally {
-        sessionStorage.removeItem("st_pending_invitation");
-      }
+      } catch (error) { status(error.message, true); }
+      finally { sessionStorage.removeItem("st_pending_invitation"); }
+    }
+    const pendingSupport = sessionStorage.getItem("st_pending_support");
+    if (pendingSupport) {
+      try {
+        await api("/v1/support-grants/accept", {method:"POST", body:JSON.stringify({token:pendingSupport})});
+        status("Customer-approved support access accepted.");
+      } catch (error) { status(error.message, true); }
+      finally { sessionStorage.removeItem("st_pending_support"); }
     }
     $("signed-out").classList.add("hidden");
     $("console").classList.remove("hidden");
@@ -158,6 +209,7 @@ async function boot() {
     $("logout-button").classList.remove("hidden");
     $("identity-label").textContent = session.identity.display_name || session.identity.email || "Signed in";
     await loadOrganizations();
+    if (!organizations.length) await loadSupportConsole();
   } catch (error) {
     $("signed-out").classList.remove("hidden");
     $("console").classList.add("hidden");
@@ -220,6 +272,26 @@ $("billing-portal-button").addEventListener("click", async () => {
   try {
     const result = await api(currentPath("/billing/portal"), {method:"POST"});
     location.assign(result.portal_url);
+  } catch (error) { status(error.message, true); }
+});
+$("support-grant-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const scopes = form.getAll("scopes");
+  if (!scopes.length) { status("Select at least one read-only support scope.", true); return; }
+  try {
+    const result = await api(currentPath("/support-grants"), {
+      method:"POST",
+      body:JSON.stringify({
+        email:form.get("email"),
+        scopes,
+        expires_in_minutes:Number(form.get("expires_in_minutes"))
+      })
+    });
+    if (result.support_token) showSecret(result.support_token);
+    status(result.delivery === "email" ? "Support invitation email sent." : "Development support token created.");
+    event.currentTarget.reset();
+    await refreshOrganization();
   } catch (error) { status(error.message, true); }
 });
 $("invite-form").addEventListener("submit", async (event) => {
