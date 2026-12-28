@@ -1,3 +1,9 @@
+{{- if or (not .Values.ingress.enabled) (not .Values.ingress.tls.enabled) }}
+{{- fail "This deployment requires HTTPS ingress because gateway and control-plane service calls use the TLS ingress hosts." }}
+{{- end }}
+{{- if or (not .Values.ingress.apiHost) (not .Values.ingress.consoleHost) (not .Values.ingress.tls.secretName) }}
+{{- fail "Set ingress.apiHost, ingress.consoleHost and ingress.tls.secretName." }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
