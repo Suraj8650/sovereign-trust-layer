@@ -1,4 +1,3 @@
-
 import hashlib
 import json
 import os
@@ -12,19 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from identity_auth import authenticate_tenant
 from audit_integrity import append_audit_event, initialize_audit_schema
-router = APIRouter()
+from license_verification import enforce_agent_registration
 
-DB_PATH = os.getenv(
-    "APPROVAL_DB_PATH",
-    "/var/lib/trust/approvals.db",
-)
+router = APIRouter()
+DB_PATH = os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db")
+
 
 class AgentRegistration(BaseModel):
-    model_config = ConfigDict(
-        str_strip_whitespace=True,
-        extra="forbid",
-    )
-
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     agent_id: str = Field(min_length=1, max_length=128)
     display_name: str = Field(min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=1000)
@@ -37,7 +31,6 @@ def now_utc():
 def get_db():
     path = Path(DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-
     db = sqlite3.connect(str(path), timeout=10)
     db.row_factory = sqlite3.Row
     return db
@@ -53,14 +46,12 @@ def initialize_db():
                 display_name TEXT NOT NULL,
                 description TEXT,
                 credential_hash TEXT NOT NULL,
-                status TEXT NOT NULL
-                    CHECK(status IN ('active', 'revoked')),
+                status TEXT NOT NULL CHECK(status IN ('active', 'revoked')),
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 UNIQUE(tenant_id, agent_id)
             )
         """)
-
         db.execute("""
             CREATE TABLE IF NOT EXISTS agent_identity_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,16 +61,8 @@ def initialize_db():
                 timestamp TEXT NOT NULL
             )
         """)
-
-        db.execute("""
-            CREATE INDEX IF NOT EXISTS idx_agent_identity_tenant
-            ON agent_identities (tenant_id, status)
-        """)
-
-        db.execute("""
-            CREATE INDEX IF NOT EXISTS idx_agent_identity_events
-            ON agent_identity_events (tenant_id, agent_id, event_id)
-        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_agent_identity_tenant ON agent_identities (tenant_id, status)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_agent_identity_events ON agent_identity_events (tenant_id, agent_id, event_id)")
         initialize_audit_schema(db)
 
 
@@ -87,9 +70,7 @@ initialize_db()
 
 
 def credential_hash(credential):
-    return hashlib.sha256(
-        credential.encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(credential.encode("utf-8")).hexdigest()
 
 
 def create_credential():
@@ -97,80 +78,30 @@ def create_credential():
 
 
 def verify_agent_credential(tenant_id, agent_id, credential):
-    """
-    Verify that an agent credential is valid, active,
-    and belongs to the authenticated tenant.
-    """
-
     if not tenant_id or not agent_id or not credential:
-        raise HTTPException(
-            status_code=401,
-            detail="Agent credentials required",
-        )
-
+        raise HTTPException(status_code=401, detail="Agent credentials required")
     try:
         with get_db() as db:
-            row = db.execute("""
-                SELECT credential_hash, status
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                agent_id,
-            )).fetchone()
-
+            row = db.execute(
+                "SELECT credential_hash, status FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchone()
     except sqlite3.Error as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Identity storage unavailable",
-        ) from exc
-
-    if row is None:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid agent credentials",
-        )
-
-    if row["status"] != "active":
-        raise HTTPException(
-            status_code=401,
-            detail="Agent identity is not active",
-        )
-
-    supplied_hash = credential_hash(credential)
-
-    if not secrets.compare_digest(
-        supplied_hash,
-        row["credential_hash"],
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid agent credentials",
-        )
-
+        raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
+    if row is None or row["status"] != "active":
+        raise HTTPException(status_code=401, detail="Invalid or inactive agent identity")
+    if not secrets.compare_digest(credential_hash(credential), row["credential_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid agent credentials")
     return True
 
 
 def record_event(db, tenant_id, agent_id, event_type):
     timestamp = now_utc()
-    db.execute("""
-        INSERT INTO agent_identity_events (
-            tenant_id,
-            agent_id,
-            event_type,
-            timestamp
-        )
-        VALUES (?, ?, ?, ?)
-    """, (
-        tenant_id,
-        agent_id,
-        event_type,
-        timestamp,
-    ))
-    append_audit_event(
-        db, "agent_identity." + event_type, tenant_id, agent_id,
-        {"agent_id": agent_id}, timestamp,
+    db.execute(
+        "INSERT INTO agent_identity_events (tenant_id, agent_id, event_type, timestamp) VALUES (?, ?, ?, ?)",
+        (tenant_id, agent_id, event_type, timestamp),
     )
+    append_audit_event(db, "agent_identity." + event_type, tenant_id, agent_id, {"agent_id": agent_id}, timestamp)
 
 
 def identity_response(row):
@@ -186,280 +117,122 @@ def identity_response(row):
 
 
 @router.post("/v1/agents", status_code=status.HTTP_201_CREATED)
-def register_agent(
-    request: AgentRegistration,
-    x_api_key: str | None = Header(
-        default=None,
-        alias="X-API-Key",
-    ),
-):
+def register_agent(request: AgentRegistration, x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     tenant_id = authenticate_tenant(x_api_key)
     credential = create_credential()
     timestamp = now_utc()
-
     try:
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
-
-            existing = db.execute("""
-                SELECT agent_id
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                request.agent_id,
-            )).fetchone()
-
+            # The deployment-wide count and insertion share SQLite's write lock.
+            enforce_agent_registration(db)
+            existing = db.execute(
+                "SELECT agent_id FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, request.agent_id),
+            ).fetchone()
             if existing:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Agent identity already exists",
-                )
-
+                raise HTTPException(status_code=409, detail="Agent identity already exists")
             db.execute("""
                 INSERT INTO agent_identities (
-                    tenant_id,
-                    agent_id,
-                    display_name,
-                    description,
-                    credential_hash,
-                    status,
-                    created_at,
-                    updated_at
-                )
-                VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                    tenant_id, agent_id, display_name, description,
+                    credential_hash, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
             """, (
-                tenant_id,
-                request.agent_id,
-                request.display_name,
-                request.description,
-                credential_hash(credential),
-                timestamp,
-                timestamp,
+                tenant_id, request.agent_id, request.display_name, request.description,
+                credential_hash(credential), timestamp, timestamp,
             ))
-
-            record_event(
-                db,
-                tenant_id,
-                request.agent_id,
-                "registered",
-            )
-
-            row = db.execute("""
-                SELECT *
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                request.agent_id,
-            )).fetchone()
-
+            record_event(db, tenant_id, request.agent_id, "registered")
+            row = db.execute(
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, request.agent_id),
+            ).fetchone()
     except HTTPException:
         raise
     except sqlite3.Error as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Identity storage unavailable",
-        ) from exc
-
+        raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     return {
         "identity": identity_response(row),
         "agent_credential": credential,
-        "credential_notice": (
-            "Store this credential securely. "
-            "It is only returned during registration "
-            "and credential rotation."
-        ),
+        "credential_notice": "Store this credential securely. It is only returned during registration and credential rotation.",
     }
 
 
 @router.get("/v1/agents")
-def list_agents(
-    x_api_key: str | None = Header(
-        default=None,
-        alias="X-API-Key",
-    ),
-):
+def list_agents(x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     tenant_id = authenticate_tenant(x_api_key)
-
     try:
         with get_db() as db:
-            rows = db.execute("""
-                SELECT *
-                FROM agent_identities
-                WHERE tenant_id = ?
-                ORDER BY identity_id
-            """, (tenant_id,)).fetchall()
-
+            rows = db.execute(
+                "SELECT * FROM agent_identities WHERE tenant_id = ? ORDER BY identity_id",
+                (tenant_id,),
+            ).fetchall()
     except sqlite3.Error as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Identity storage unavailable",
-        ) from exc
-
-    return {
-        "agents": [
-            identity_response(row)
-            for row in rows
-        ]
-    }
+        raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
+    return {"agents": [identity_response(row) for row in rows]}
 
 
 @router.post("/v1/agents/{agent_id}/rotate")
-def rotate_credential(
-    agent_id: str,
-    x_api_key: str | None = Header(
-        default=None,
-        alias="X-API-Key",
-    ),
-):
+def rotate_credential(agent_id: str, x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     tenant_id = authenticate_tenant(x_api_key)
     credential = create_credential()
     timestamp = now_utc()
-
     try:
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
-
-            row = db.execute("""
-                SELECT *
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                agent_id,
-            )).fetchone()
-
+            row = db.execute(
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchone()
             if row is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Agent identity not found",
-                )
-
+                raise HTTPException(status_code=404, detail="Agent identity not found")
             if row["status"] != "active":
-                raise HTTPException(
-                    status_code=409,
-                    detail="Cannot rotate a revoked identity",
-                )
-
-            db.execute("""
-                UPDATE agent_identities
-                SET credential_hash = ?, updated_at = ?
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                credential_hash(credential),
-                timestamp,
-                tenant_id,
-                agent_id,
-            ))
-
-            record_event(
-                db,
-                tenant_id,
-                agent_id,
-                "credential_rotated",
+                raise HTTPException(status_code=409, detail="Cannot rotate a revoked identity")
+            db.execute(
+                "UPDATE agent_identities SET credential_hash = ?, updated_at = ? WHERE tenant_id = ? AND agent_id = ?",
+                (credential_hash(credential), timestamp, tenant_id, agent_id),
             )
-
-            updated = db.execute("""
-                SELECT *
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                agent_id,
-            )).fetchone()
-
+            record_event(db, tenant_id, agent_id, "credential_rotated")
+            updated = db.execute(
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchone()
     except HTTPException:
         raise
     except sqlite3.Error as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Identity storage unavailable",
-        ) from exc
-
+        raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     return {
         "identity": identity_response(updated),
         "agent_credential": credential,
-        "credential_notice": (
-            "The previous credential has been replaced."
-        ),
+        "credential_notice": "The previous credential has been replaced.",
     }
 
 
 @router.post("/v1/agents/{agent_id}/revoke")
-def revoke_agent(
-    agent_id: str,
-    x_api_key: str | None = Header(
-        default=None,
-        alias="X-API-Key",
-    ),
-):
+def revoke_agent(agent_id: str, x_api_key: str | None = Header(default=None, alias="X-API-Key")):
     tenant_id = authenticate_tenant(x_api_key)
     timestamp = now_utc()
-
     try:
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
-
-            row = db.execute("""
-                SELECT *
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                agent_id,
-            )).fetchone()
-
+            row = db.execute(
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchone()
             if row is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Agent identity not found",
-                )
-
+                raise HTTPException(status_code=404, detail="Agent identity not found")
             if row["status"] == "revoked":
-                raise HTTPException(
-                    status_code=409,
-                    detail="Agent identity already revoked",
-                )
-
-            db.execute("""
-                UPDATE agent_identities
-                SET status = 'revoked',
-                    credential_hash = ?,
-                    updated_at = ?
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                credential_hash(secrets.token_urlsafe(64)),
-                timestamp,
-                tenant_id,
-                agent_id,
-            ))
-
-            record_event(
-                db,
-                tenant_id,
-                agent_id,
-                "revoked",
+                raise HTTPException(status_code=409, detail="Agent identity already revoked")
+            db.execute(
+                "UPDATE agent_identities SET status = 'revoked', credential_hash = ?, updated_at = ? WHERE tenant_id = ? AND agent_id = ?",
+                (credential_hash(secrets.token_urlsafe(64)), timestamp, tenant_id, agent_id),
             )
-
-            updated = db.execute("""
-                SELECT *
-                FROM agent_identities
-                WHERE tenant_id = ? AND agent_id = ?
-            """, (
-                tenant_id,
-                agent_id,
-            )).fetchone()
-
+            record_event(db, tenant_id, agent_id, "revoked")
+            updated = db.execute(
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchone()
     except HTTPException:
         raise
     except sqlite3.Error as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Identity storage unavailable",
-        ) from exc
-
-    return {
-        "identity": identity_response(updated),
-        "credential_revoked": True,
-    }
+        raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
+    return {"identity": identity_response(updated), "credential_revoked": True}
