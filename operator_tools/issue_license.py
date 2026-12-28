@@ -2,6 +2,7 @@
 """Offline license issuer. Keep the Ed25519 private key outside the repository."""
 import argparse
 import base64
+import getpass
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,9 @@ def main():
     parser.add_argument("--output", help="Output file; defaults to stdout.")
     args = parser.parse_args()
 
+    passphrase = getpass.getpass("Private key passphrase: ").encode("utf-8")
     private_key = serialization.load_pem_private_key(
-        Path(args.private_key).read_bytes(), password=None
+        Path(args.private_key).read_bytes(), password=passphrase
     )
     if not isinstance(private_key, Ed25519PrivateKey):
         raise SystemExit("The signing key must be Ed25519.")
