@@ -147,8 +147,10 @@ def verify_audit_chain(db=None):
     """Verify sequence, previous-hash links, event hashes, and stored head."""
     owns_connection = db is None
     if owns_connection:
-        db = connect_audit_db()
+        db = None
     try:
+        if owns_connection:
+            db = connect_audit_db()
         tables = {
             row["name"] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
@@ -227,7 +229,7 @@ def verify_audit_chain(db=None):
             "head_hash": None, "reason": "audit_storage_unavailable",
         }
     finally:
-        if owns_connection:
+        if owns_connection and db is not None:
             db.close()
 
 
