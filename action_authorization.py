@@ -220,9 +220,6 @@ def write_action_audit(
         "reasons": reasons,
         "policy_version": policy_version,
     }
-    record_audit_event(
-        "action.authorization_decision", tenant_id, agent_id, record
-    )
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as file:
@@ -267,7 +264,7 @@ def create_pending_approval(tenant_id, request, reasons, policy_version):
 
 def store_authorization(
     authorization_id, tenant_id, request, decision,
-    approval_id, policy_version
+    approval_id, policy_version, reasons
 ):
     created_at = datetime.now(timezone.utc)
     expires_at = (
@@ -292,7 +289,9 @@ def store_authorization(
         ))
         append_audit_event(
             db, "action.authorization_stored", tenant_id, request.agent_id,
-            {"authorization_id": authorization_id, "decision": decision,
+            {"authorization_id": authorization_id, "agent_id": request.agent_id,
+             "action": request.action, "risk_level": request.risk_level,
+             "decision": decision, "reasons": reasons,
              "approval_id": approval_id, "policy_version": policy_version},
             created_at.isoformat(),
         )
@@ -460,7 +459,7 @@ async def authorize_action(
 
         expires_at = store_authorization(
             authorization_id, tenant_id, request, decision,
-            approval_id, result["policy_version"]
+            approval_id, result["policy_version"], reasons
         )
     except sqlite3.Error:
         raise HTTPException(
