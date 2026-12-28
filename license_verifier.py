@@ -4,7 +4,7 @@ import json
 import os
 import time
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -34,7 +34,7 @@ def verify_license_token(token, public_key_pem, expected_product="sovereign-trus
         claims = json.loads(_decode_segment(payload_part))
         signature = _decode_segment(signature_part)
         public_key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+    except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError, UnsupportedAlgorithm) as exc:
         raise LicenseValidationError("License token or public key is malformed.") from exc
     if not isinstance(public_key, Ed25519PublicKey):
         raise LicenseValidationError("License public key must be Ed25519.")
