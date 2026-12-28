@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate a vendor-held Ed25519 license signing keypair offline."""
 import argparse
+import getpass
 import os
 from pathlib import Path
 
@@ -17,11 +18,15 @@ def main():
     public_path = Path(args.public_output)
     if private_path.exists() or public_path.exists():
         raise SystemExit("Refusing to overwrite an existing key file.")
+    passphrase = getpass.getpass("Private key passphrase (minimum 16 characters): ")
+    confirmation = getpass.getpass("Confirm passphrase: ")
+    if len(passphrase) < 16 or passphrase != confirmation:
+        raise SystemExit("Passphrase is too short or does not match.")
     private_key = Ed25519PrivateKey.generate()
     private_bytes = private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
+        encryption_algorithm=serialization.BestAvailableEncryption(passphrase.encode("utf-8")),
     )
     public_bytes = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
