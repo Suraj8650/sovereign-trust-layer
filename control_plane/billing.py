@@ -61,7 +61,12 @@ def stripe_request(method, path, secret_key, data=None, idempotency_key=None):
 
 
 def validated_stripe_redirect(url, allowed_hosts):
-    parsed = urlparse(url or "")
-    if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
+    if not isinstance(url, str) or not url or len(url) > 2048:
+        raise StripeIntegrationError("Stripe returned an unsafe redirect URL.")
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise StripeIntegrationError("Stripe returned an unsafe redirect URL.") from exc
+    if parsed.scheme != "https" or parsed.hostname not in allowed_hosts or parsed.username or parsed.password:
         raise StripeIntegrationError("Stripe returned an unsafe redirect URL.")
     return url
