@@ -26,6 +26,7 @@ from tenant_credential_admin import (
 
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
+from license_verification import router as license_verification_router
 from audit_anchoring import (
     AnchorConfigurationError,
     AnchorVerificationError,
@@ -41,6 +42,7 @@ app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(tenant_credential_admin_router)
+app.include_router(license_verification_router)
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")

@@ -15,7 +15,7 @@ The product is designed for **both hosted SaaS and customer-operated self-hosted
 
 See [Product Deployment Architecture](docs/PRODUCT_DEPLOYMENT_ARCHITECTURE.md) for the architecture, phased delivery plan, security invariants, and release gates. See [SaaS and Self-Hosted Security Boundaries](docs/SAAS_SECURITY_BOUNDARIES.md) for tenant isolation, web account security, licensing, and telemetry requirements.
 
-**Important status:** these documents define the target architecture. Commercial SaaS signup, billing, automated provisioning, production multi-tenant storage, and self-hosted licensing are not implemented yet. The existing browser console is an API operations prototype, not a public customer portal.
+**Important status:** these documents define the target architecture. Commercial SaaS operations and production multi-tenant infrastructure remain unfinished. Mission 013 adds offline signed-license verification and a limited self-hosted entitlement gate; it does not make the gateway production-ready. The existing browser console is an API operations prototype, not a public customer portal.
 
 ## Current trust gateway prototype
 
@@ -138,3 +138,8 @@ Mission 011 adds TLS-only SMTP invitation delivery and secure invitation-link ac
 ## Billing and usage
 
 Mission 012 adds Stripe Checkout/Portal, signed webhook handling, plan entitlements and quota reservation APIs. See [Mission 012 billing and usage](docs/MISSION_012_STRIPE_BILLING_AND_USAGE.md).
+
+
+## Self-hosted licensing
+
+Mission 013 adds offline Ed25519 license verification, deployment binding, an explicit offline grace period, and a deployment-wide active-agent ceiling. Only the public verification key is installed with the gateway; the signing private key remains in a separate issuer environment. License expiry blocks new agent registration after grace but deliberately does not interrupt existing authorization or execution. See [Self-Hosted Licensing](docs/MISSION_013_SELF_HOSTED_LICENSING.md).
