@@ -37,7 +37,7 @@ def validate_database(path):
     if not path.is_file() or path.is_symlink():
         raise BackupError("Database file is missing or is not a regular file.")
     try:
-        connection = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=5)
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
         connection.row_factory = sqlite3.Row
         try:
             check = connection.execute("PRAGMA quick_check").fetchone()
@@ -72,7 +72,7 @@ def backup_database(source, destination):
     os.close(fd)
     temporary = Path(temporary_name)
     try:
-        with sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=10) as src:
+        with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10) as src:
             with sqlite3.connect(str(temporary), timeout=10) as dst:
                 src.backup(dst)
                 dst.execute("PRAGMA journal_mode=DELETE")
@@ -140,7 +140,7 @@ def restore_database(backup, target, manifest_file=None, force=False):
     os.close(fd)
     temporary = Path(temporary_name)
     try:
-        with sqlite3.connect(f"file:{backup}?mode=ro", uri=True, timeout=10) as src:
+        with sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=10) as src:
             with sqlite3.connect(str(temporary), timeout=10) as dst:
                 src.backup(dst)
                 dst.execute("PRAGMA journal_mode=DELETE")
