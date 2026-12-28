@@ -1006,6 +1006,313 @@ def revoke_organization_permission(organization_id: uuid.UUID, permission_id: st
     return result
 
 
+def stripe_organization_id(conn, obj):
+    metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+    candidate = metadata.get("organization_id") or obj.get("client_reference_id")
+    if candidate:
+        try:
+            organization_id = uuid.UUID(str(candidate))
+            exists = conn.execute(
+                "SELECT organization_id FROM cp_organizations WHERE organization_id = %s",
+                (organization_id,),
+            ).fetchone()
+            if exists:
+                return organization_id
+        except ValueError:
+            pass
+    subscription_id = obj.get("subscription") or obj.get("id")
+    if isinstance(subscription_id, dict):
+        subscription_id = subscription_id.get("id")
+    customer_id = obj.get("customer")
+    if isinstance(customer_id, dict):
+        customer_id = customer_id.get("id")
+    row = conn.execute(
+        """SELECT organization_id FROM cp_subscriptions
+           WHERE (%s IS NOT NULL AND stripe_subscription_id = %s)
+              OR (%s IS NOT NULL AND stripe_customer_id = %s)
+           LIMIT 1""",
+        (subscription_id, subscription_id, customer_id, customer_id),
+    ).fetchone()
+    return row["organization_id"] if row else None
+
+
+def process_stripe_event(conn, event):
+    event_type = event["type"]
+    obj = event["data"]["object"]
+    if not isinstance(obj, dict):
+        return
+    if event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded",
+                      "checkout.session.async_payment_failed"}:
+        organization_id = stripe_organization_id(conn, obj)
+        if organization_id is None:
+            return
+        metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+        plan = metadata.get("plan", "starter")
+        if plan not in {"starter", "growth", "enterprise"}:
+            plan = "starter"
+        subscription_id = obj.get("subscription")
+        if isinstance(subscription_id, dict):
+            subscription_id = subscription_id.get("id")
+        customer_id = obj.get("customer")
+        if isinstance(customer_id, dict):
+            customer_id = customer_id.get("id")
+        payment_status = obj.get("payment_status")
+        if event_type == "checkout.session.async_payment_failed":
+            subscription_status = "incomplete"
+        elif event_type == "checkout.session.async_payment_succeeded" or payment_status in {"paid", "no_payment_required"}:
+            subscription_status = "active"
+        else:
+            subscription_status = "incomplete"
+        if subscription_id:
+            conn.execute(
+                """INSERT INTO cp_subscriptions
+                   (organization_id, stripe_customer_id, stripe_subscription_id, plan, status)
+                   VALUES (%s, %s, %s, %s, %s)
+                   ON CONFLICT (organization_id) DO UPDATE SET
+                     stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, cp_subscriptions.stripe_customer_id),
+                     stripe_subscription_id = EXCLUDED.stripe_subscription_id,
+                     plan = EXCLUDED.plan, status = EXCLUDED.status, updated_at = NOW()""",
+                (organization_id, customer_id, subscription_id, plan, subscription_status),
+            )
+        return
+
+    if event_type in {"customer.subscription.created", "customer.subscription.updated",
+                      "customer.subscription.deleted"}:
+        organization_id = stripe_organization_id(conn, obj)
+        if organization_id is None:
+            return
+        subscription_status = obj.get("status", "incomplete")
+        if event_type == "customer.subscription.deleted":
+            subscription_status = "canceled"
+        if subscription_status not in {"active", "trialing", "past_due", "unpaid", "incomplete", "canceled", "paused"}:
+            subscription_status = "incomplete"
+        items = obj.get("items") if isinstance(obj.get("items"), dict) else {}
+        data = items.get("data") if isinstance(items.get("data"), list) else []
+        price_id = None
+        if data and isinstance(data[0], dict):
+            price = data[0].get("price")
+            price_id = price.get("id") if isinstance(price, dict) else None
+        plan = {
+            STRIPE_PRICE_STARTER: "starter",
+            STRIPE_PRICE_GROWTH: "growth",
+            STRIPE_PRICE_ENTERPRISE: "enterprise",
+        }.get(price_id)
+        current_plan = conn.execute(
+            "SELECT plan FROM cp_subscriptions WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if not plan:
+            plan = current_plan["plan"] if current_plan else "free"
+        period_end = obj.get("current_period_end")
+        period_end_value = datetime.fromtimestamp(period_end, timezone.utc) if isinstance(period_end, (int, float)) else None
+        customer_id = obj.get("customer")
+        if isinstance(customer_id, dict):
+            customer_id = customer_id.get("id")
+        conn.execute(
+            """INSERT INTO cp_subscriptions
+               (organization_id, stripe_customer_id, stripe_subscription_id, plan, status,
+                current_period_end, cancel_at_period_end)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (organization_id) DO UPDATE SET
+                 stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, cp_subscriptions.stripe_customer_id),
+                 stripe_subscription_id = EXCLUDED.stripe_subscription_id,
+                 plan = EXCLUDED.plan, status = EXCLUDED.status,
+                 current_period_end = EXCLUDED.current_period_end,
+                 cancel_at_period_end = EXCLUDED.cancel_at_period_end,
+                 updated_at = NOW()""",
+            (organization_id, customer_id, obj.get("id"), plan, subscription_status,
+             period_end_value, bool(obj.get("cancel_at_period_end", False))),
+        )
+        return
+
+    if event_type == "invoice.payment_failed":
+        subscription_id = obj.get("subscription")
+        if isinstance(subscription_id, dict):
+            subscription_id = subscription_id.get("id")
+        if subscription_id:
+            conn.execute(
+                """UPDATE cp_subscriptions SET status = 'past_due', updated_at = NOW()
+                   WHERE stripe_subscription_id = %s""",
+                (subscription_id,),
+            )
+
+
+@app.post("/v1/organizations/{organization_id}/billing/checkout")
+def create_billing_checkout(organization_id: uuid.UUID, request: CheckoutRequest, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner"})
+        require_membership(conn, organization_id, identity, {"owner"})
+        price_id = stripe_plan_price(request.plan)
+        idem = hashlib.sha256(
+            (str(organization_id) + ":" + str(request.request_id) + ":" + request.plan).encode("utf-8")
+        ).hexdigest()
+        existing = conn.execute(
+            "SELECT plan, stripe_session_id, checkout_url FROM cp_checkout_requests WHERE idempotency_key = %s",
+            (idem,),
+        ).fetchone()
+        if existing:
+            if existing["plan"] != request.plan:
+                raise HTTPException(status_code=409, detail="Checkout request identifier was already used for a different plan.")
+            return {"checkout_url": existing["checkout_url"], "session_id": existing["stripe_session_id"]}
+        sub = conn.execute(
+            "SELECT stripe_customer_id FROM cp_subscriptions WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+    payload = {
+        "mode": "subscription",
+        "line_items[0][price]": price_id,
+        "line_items[0][quantity]": "1",
+        "success_url": STRIPE_SUCCESS_URL,
+        "cancel_url": STRIPE_CANCEL_URL,
+        "client_reference_id": str(organization_id),
+        "metadata[organization_id]": str(organization_id),
+        "metadata[plan]": request.plan,
+        "subscription_data[metadata][organization_id]": str(organization_id),
+        "subscription_data[metadata][plan]": request.plan,
+    }
+    if sub and sub["stripe_customer_id"]:
+        payload["customer"] = sub["stripe_customer_id"]
+    elif identity.get("email"):
+        payload["customer_email"] = identity["email"]
+    try:
+        result = stripe_request("POST", "/checkout/sessions", STRIPE_SECRET_KEY, payload, idem)
+        checkout_url = validated_stripe_redirect(result.get("url"), {"checkout.stripe.com"})
+    except StripeIntegrationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    session_id = result.get("id")
+    if not isinstance(session_id, str):
+        raise HTTPException(status_code=502, detail="Stripe checkout response is incomplete.")
+    with db_connection() as conn:
+        conn.execute(
+            """INSERT INTO cp_checkout_requests
+               (idempotency_key, organization_id, plan, stripe_session_id, checkout_url)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (idempotency_key) DO NOTHING""",
+            (idem, organization_id, request.plan, session_id, checkout_url),
+        )
+        record_security_event(conn, organization_id, identity, "billing.checkout_created")
+    return {"checkout_url": checkout_url, "session_id": session_id}
+
+
+@app.post("/v1/organizations/{organization_id}/billing/portal")
+def create_billing_portal(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner"})
+        row = conn.execute(
+            "SELECT stripe_customer_id FROM cp_subscriptions WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+    if not row or not row["stripe_customer_id"]:
+        raise HTTPException(status_code=409, detail="No Stripe billing customer exists for this organization.")
+    if not STRIPE_PORTAL_RETURN_URL:
+        raise HTTPException(status_code=503, detail="Stripe billing portal is not configured.")
+    try:
+        result = stripe_request(
+            "POST", "/billing_portal/sessions", STRIPE_SECRET_KEY,
+            {"customer": row["stripe_customer_id"], "return_url": STRIPE_PORTAL_RETURN_URL},
+        )
+        url = validated_stripe_redirect(result.get("url"), {"billing.stripe.com"})
+    except StripeIntegrationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    with db_connection() as conn:
+        record_security_event(conn, organization_id, identity, "billing.portal_opened")
+    return {"portal_url": url}
+
+
+@app.get("/v1/organizations/{organization_id}/billing")
+def get_billing_status(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin", "member", "viewer"})
+        row = conn.execute(
+            """SELECT plan, status, current_period_end, cancel_at_period_end
+               FROM cp_subscriptions WHERE organization_id = %s""",
+            (organization_id,),
+        ).fetchone()
+        plan = active_plan(conn, organization_id)
+    if row is None:
+        return {"plan": "free", "status": "active", "effective_plan": plan,
+                "current_period_end": None, "cancel_at_period_end": False}
+    return {**row, "effective_plan": plan}
+
+
+@app.get("/v1/organizations/{organization_id}/usage")
+def get_organization_usage(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin", "member", "viewer"})
+        plan = active_plan(conn, organization_id)
+        usage = usage_snapshot(conn, organization_id, plan)
+    return {"plan": plan, "period": "current_calendar_month", "usage": usage}
+
+
+@app.post("/v1/internal/usage/events", status_code=status.HTTP_201_CREATED)
+def ingest_usage_event(request: UsageIngestRequest, x_usage_key: str | None = Header(default=None, alias="X-Usage-Key")):
+    require_usage_service_key(x_usage_key)
+    with db_connection() as conn:
+        exists = conn.execute(
+            "SELECT organization_id FROM cp_organizations WHERE organization_id = %s AND status = 'active'",
+            (request.organization_id,),
+        ).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        cursor = conn.execute(
+            """INSERT INTO cp_usage_events
+               (event_id, idempotency_key, organization_id, metric, quantity, source)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (idempotency_key) DO NOTHING""",
+            (request.event_id, str(request.event_id), request.organization_id,
+             request.metric, request.quantity, request.source),
+        )
+    return {"status": "recorded" if cursor.rowcount == 1 else "duplicate"}
+
+
+@app.post("/v1/internal/usage/authorize")
+def authorize_usage(request: UsageAuthorizeRequest, x_usage_key: str | None = Header(default=None, alias="X-Usage-Key")):
+    require_usage_service_key(x_usage_key)
+    with db_connection() as conn:
+        exists = conn.execute(
+            "SELECT organization_id FROM cp_organizations WHERE organization_id = %s AND status = 'active'",
+            (request.organization_id,),
+        ).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        plan = active_plan(conn, request.organization_id)
+        usage = usage_snapshot(conn, request.organization_id, plan)
+        item = usage[request.metric]
+        allowed = item["used"] + request.quantity <= item["limit"]
+    return {"allowed": allowed, "plan": plan, "metric": request.metric,
+            "used": item["used"], "limit": item["limit"],
+            "remaining": max(0, item["limit"] - item["used"])}
+
+
+@app.post("/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    if not STRIPE_WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="Stripe webhook is not configured.")
+    payload = await request.body()
+    signature = request.headers.get("stripe-signature", "")
+    if not verify_stripe_signature(payload, signature, STRIPE_WEBHOOK_SECRET):
+        raise HTTPException(status_code=400, detail="Invalid Stripe webhook signature.")
+    try:
+        event = json.loads(payload)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid Stripe event payload.") from exc
+    if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not isinstance(event.get("type"), str):
+        raise HTTPException(status_code=400, detail="Invalid Stripe event structure.")
+    data = event.get("data")
+    if not isinstance(data, dict) or "object" not in data:
+        raise HTTPException(status_code=400, detail="Invalid Stripe event data.")
+    with db_connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO cp_billing_events (event_id, event_type)
+               VALUES (%s, %s) ON CONFLICT (event_id) DO NOTHING""",
+            (event["id"], event["type"]),
+        )
+        if cursor.rowcount == 0:
+            return {"status": "duplicate"}
+        process_stripe_event(conn, event)
+    return {"status": "processed"}
+
+
 @app.on_event("startup")
 def validate_configuration():
     # Missing identity configuration must never silently fall back to demo credentials.
