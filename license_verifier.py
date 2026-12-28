@@ -41,7 +41,7 @@ def verify_license_token(token, public_key_pem, expected_product="sovereign-trus
     if not isinstance(header, dict) or header.get("alg") != "EdDSA" or header.get("typ") != "STL-LICENSE":
         raise LicenseValidationError("Unsupported license signing algorithm.")
     expected_kid = os.getenv("LICENSE_PUBLIC_KEY_ID", "")
-    if expected_kid and header.get("kid") != expected_kid:
+    if not expected_kid or header.get("kid") != expected_kid:
         raise LicenseValidationError("License signing key identifier is not trusted.")
     signing_input = (header_part + "." + payload_part).encode("ascii")
     try:
@@ -51,26 +51,30 @@ def verify_license_token(token, public_key_pem, expected_product="sovereign-trus
     if not isinstance(claims, dict):
         raise LicenseValidationError("License claims are malformed.")
 
-    required_strings = ("license_id", "customer_id", "deployment_id", "product", "edition")
+    required_strings = ("iss", "license_id", "customer_id", "deployment_id", "product", "edition")
     if any(not isinstance(claims.get(key), str) or not claims[key] for key in required_strings):
         raise LicenseValidationError("License identity claims are incomplete.")
+    if claims["iss"] != "Sovereign Trust Licensing":
+        raise LicenseValidationError("License issuer is not trusted.")
     if claims["product"] != expected_product or claims["edition"] != "self_hosted":
         raise LicenseValidationError("License is not valid for this product edition.")
     expected_deployment = os.getenv("LICENSE_DEPLOYMENT_ID", "")
-    if expected_deployment and claims["deployment_id"] != expected_deployment:
-        raise LicenseValidationError("License is bound to a different deployment.")
+    if not expected_deployment or claims["deployment_id"] != expected_deployment:
+        raise LicenseValidationError("License is bound to a different or unconfigured deployment.")
 
     issued_at = claims.get("iat")
     not_before = claims.get("nbf")
     expires_at = claims.get("exp")
     grace_until = claims.get("grace_until")
-    if any(not isinstance(value, int) for value in (issued_at, not_before, expires_at, grace_until)):
+    if any(not isinstance(value, int) or isinstance(value, bool) for value in (issued_at, not_before, expires_at, grace_until)):
         raise LicenseValidationError("License time claims are invalid.")
     current_time = int(time.time() if now is None else now)
     if issued_at > current_time + 60 or not_before > current_time + 60:
         raise LicenseValidationError("License is not yet valid.")
-    if expires_at <= issued_at or grace_until < expires_at:
+    if expires_at <= issued_at or not_before < issued_at or grace_until < expires_at:
         raise LicenseValidationError("License expiry or grace period is invalid.")
+    if grace_until - expires_at > 30 * 86400:
+        raise LicenseValidationError("Offline grace period exceeds the maximum allowed duration.")
 
     features = claims.get("features")
     limits = claims.get("limits")
@@ -95,6 +99,7 @@ def verify_license_token(token, public_key_pem, expected_product="sovereign-trus
         "deployment_id": claims["deployment_id"],
         "product": claims["product"],
         "edition": claims["edition"],
+        "issuer": claims["iss"],
         "issued_at": issued_at,
         "not_before": not_before,
         "expires_at": expires_at,
