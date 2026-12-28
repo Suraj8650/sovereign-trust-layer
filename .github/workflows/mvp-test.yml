@@ -8,6 +8,7 @@ on:
       - mission-002-unified-identity
       - mission-003-audit-integrity
       - mission-004-external-trust-anchoring
+      - mission-009-gateway-provisioning-integration
   workflow_dispatch:
 
 jobs:
