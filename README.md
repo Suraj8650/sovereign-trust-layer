@@ -66,7 +66,8 @@ Unsupported jurisdiction is also denied:
 ```bash
 curl -i -X POST http://localhost:8000/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id":"demo-tenant","jurisdiction":"UNKNOWN","prompt":"Hello."}'
+  -H "X-API-Key: demo-key" \
+  -d '{"jurisdiction":"UNKNOWN","prompt":"Hello."}'
 ```
 
 ## Audit log
@@ -85,4 +86,4 @@ Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, 
 - Local Compose enables legacy demo keys for compatibility. Production deployments must leave `ALLOW_LEGACY_ENV_CREDENTIALS` unset or set it to `false`, configure a strong `MASTER_ADMIN_KEY` through a secret manager, and use database-managed credentials.
 - The current SQLite storage, demo policy configuration, and simulated action executor are not production infrastructure. Rate limiting, TLS termination, external secret management, tamper-evident audit storage, high availability, and an independent security review remain required.
 - Caller-supplied jurisdiction is not independently verified.
-- Add integration tests, policy versioning, signed audit records, security review and deployment hardening before any real-data pilot.
+- Expand integration coverage, formalize policy versioning, add signed audit records, and complete an independent security review and deployment hardening before any real-data pilot.
