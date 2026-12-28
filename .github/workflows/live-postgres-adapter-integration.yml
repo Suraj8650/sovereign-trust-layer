@@ -8,7 +8,6 @@ on:
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
-      - mission-018-postgresql-audit-ledger
   workflow_dispatch:
 
 permissions:
@@ -33,6 +32,7 @@ jobs:
           --health-retries 5
     env:
       GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@localhost:5432/trust_test
+      APPROVAL_DB_PATH: /tmp/trust-test/approvals.db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
