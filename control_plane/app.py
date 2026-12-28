@@ -28,6 +28,7 @@ from jwt import PyJWKClient
 from cryptography.fernet import Fernet, InvalidToken
 from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, smtp_configuration_ready
 from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
+from license_verifier import LicenseValidationError, enforce_license_limit, license_status, require_license_feature, validate_license_startup
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -608,9 +609,14 @@ def get_me(identity=Depends(verified_identity)):
 
 @app.post("/v1/organizations", status_code=status.HTTP_201_CREATED)
 def create_organization(request: OrganizationCreate, identity=Depends(verified_identity)):
+    require_license_feature("customer_control_plane", allow_grace=False)
     org_id = uuid.uuid4()
     with db_connection() as conn:
         ensure_user(conn, identity)
+        active_organizations = conn.execute(
+            "SELECT COUNT(*) AS total FROM cp_organizations WHERE status = 'active'"
+        ).fetchone()["total"]
+        enforce_license_limit("max_organizations", active_organizations, "customer_control_plane", allow_grace=False)
         try:
             conn.execute(
                 """INSERT INTO cp_organizations
@@ -656,6 +662,7 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
 
 @app.post("/v1/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, identity=Depends(verified_identity)):
+    require_license_feature("team_management", allow_grace=False)
     email = request.email.strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=422, detail="A valid invitation email address is required.")
@@ -841,6 +848,7 @@ def list_security_events(organization_id: uuid.UUID, limit: int = 50, identity=D
 
 @app.post("/v1/organizations/{organization_id}/provision", status_code=status.HTTP_201_CREATED)
 def provision_gateway_tenant(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    require_license_feature("tenant_management", allow_grace=False)
     cipher = gateway_fernet()
     with db_connection() as conn:
         # Serialize provisioning/rotation for this organization across concurrent requests.
@@ -954,12 +962,14 @@ def get_gateway_status(organization_id: uuid.UUID, identity=Depends(verified_ide
 
 @app.post("/v1/organizations/{organization_id}/agents", status_code=status.HTTP_201_CREATED)
 def create_organization_agent(organization_id: uuid.UUID, request: AgentCreate, identity=Depends(verified_identity)):
+    require_license_feature("agent_management", allow_grace=False)
     with db_connection() as conn:
         require_membership(conn, organization_id, identity, {"owner", "admin"})
         plan = active_plan(conn, organization_id)
         _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
     existing_agents = gateway_request("GET", "/v1/agents", api_key=tenant_key).get("agents", [])
     active_agents = sum(1 for item in existing_agents if item.get("status") == "active")
+    enforce_license_limit("max_agents", active_agents, "agent_management", allow_grace=False)
     if active_agents >= PLAN_LIMITS[plan]["agents_registered"]:
         raise HTTPException(status_code=429, detail={"message": "Active agent limit reached.", "plan": plan,
                                                       "limit": PLAN_LIMITS[plan]["agents_registered"]})
@@ -1008,6 +1018,7 @@ def revoke_organization_agent(organization_id: uuid.UUID, agent_id: str, identit
 
 @app.post("/v1/organizations/{organization_id}/permissions", status_code=status.HTTP_201_CREATED)
 def create_organization_permission(organization_id: uuid.UUID, request: PermissionCreate, identity=Depends(verified_identity)):
+    require_license_feature("policy_management", allow_grace=False)
     with db_connection() as conn:
         require_membership(conn, organization_id, identity, {"owner", "admin"})
         _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
