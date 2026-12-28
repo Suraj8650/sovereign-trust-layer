@@ -16,6 +16,12 @@ services:
       GATEWAY_PROVISIONING_KEY: ${GATEWAY_PROVISIONING_KEY:-}
       USAGE_API_URL: ${USAGE_API_URL:-}
       USAGE_INGESTION_KEY: ${USAGE_INGESTION_KEY:-}
+      DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-saas}
+      LICENSE_REQUIRED: ${LICENSE_REQUIRED:-true}
+      LICENSE_TOKEN: ${LICENSE_TOKEN:-}
+      LICENSE_PUBLIC_KEY_PEM: ${LICENSE_PUBLIC_KEY_PEM:-}
+      LICENSE_PUBLIC_KEY_ID: ${LICENSE_PUBLIC_KEY_ID:-}
+      LICENSE_DEPLOYMENT_ID: ${LICENSE_DEPLOYMENT_ID:-}
       USAGE_ALLOW_HTTP: ${USAGE_ALLOW_HTTP:-false}
       TENANT_API_KEYS: '{"demo-key":"demo-tenant","other-key":"other-tenant"}'
       APPROVER_API_KEYS: '{"demo-approver-key":{"tenant_id":"demo-tenant","approver_id":"demo-approver"},"other-approver-key":{"tenant_id":"other-tenant","approver_id":"other-approver"}}'
