@@ -3,10 +3,13 @@
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from license_verifier import verify_license_token
 
 
 def encode(value):
@@ -33,6 +36,13 @@ def main():
     signing_input = (header_part + "." + payload_part).encode("ascii")
     signature = encode(private_key.sign(signing_input))
     token = header_part + "." + payload_part + "." + signature
+    public_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+    os.environ["LICENSE_PUBLIC_KEY_ID"] = args.key_id
+    os.environ["LICENSE_DEPLOYMENT_ID"] = str(claims.get("deployment_id", ""))
+    verify_license_token(token, public_pem)
     if args.output:
         Path(args.output).write_text(token + "\n", encoding="utf-8")
     else:
