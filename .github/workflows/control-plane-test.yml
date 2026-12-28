@@ -11,6 +11,9 @@ on:
       - "tests/test_billing_security.py"
       - "tests/test_usage_metering_contract.py"
       - "tests/test_gateway_usage_metering.py"
+      - "tests/test_license_verifier.py"
+      - "license_verifier.py"
+      - "operator_tools/**"
       - "action_authorization.py"
       - "docker-compose.yml"
       - "tests/test_email_delivery.py"
@@ -27,6 +30,7 @@ on:
       - mission-011-email-invitations
       - mission-012-stripe-billing-and-usage
       - mission-013-gateway-usage-enforcement
+      - mission-014-offline-self-hosted-licensing
 
 jobs:
   control-plane-contract:
@@ -39,7 +43,7 @@ jobs:
       - name: Install control-plane runtime dependencies
         run: python -m pip install -r control_plane/requirements.txt
       - name: Validate service syntax
-        run: python -m py_compile control_plane/app.py action_authorization.py
+        run: python -m py_compile control_plane/app.py action_authorization.py main.py agent_identity.py tenant_control_plane.py license_verifier.py operator_tools/issue_license.py
       - name: Validate isolated deployment configuration
         env:
           CP_DB_PASSWORD: local-ci-placeholder
@@ -65,3 +69,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_usage_metering_contract.py" -v
       - name: Run gateway usage metering behavior tests
         run: python -m unittest discover -s tests -p "test_gateway_usage_metering.py" -v
+      - name: Run offline license verification tests
+        run: python -m unittest discover -s tests -p "test_license_verifier.py" -v
