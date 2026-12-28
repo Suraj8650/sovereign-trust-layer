@@ -148,19 +148,25 @@ async def readiness():
     ready = True
 
     database_path = os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db")
+    audit_database_path = os.getenv("AUDIT_DB_PATH", database_path)
     try:
         with sqlite3.connect(database_path, timeout=3) as db:
             result = db.execute("PRAGMA quick_check").fetchone()
             components["database"] = "ready" if result and result[0] == "ok" else "unhealthy"
             if components["database"] != "ready":
                 ready = False
+    except (sqlite3.Error, OSError):
+        components["database"] = "unavailable"
+        ready = False
+
+    try:
+        with sqlite3.connect(audit_database_path, timeout=3) as db:
             db.row_factory = sqlite3.Row
             audit_result = verify_audit_chain(db)
             components["audit_chain"] = "ready" if audit_result.get("valid") else "unhealthy"
             if not audit_result.get("valid"):
                 ready = False
     except (sqlite3.Error, OSError):
-        components["database"] = "unavailable"
         components["audit_chain"] = "unavailable"
         ready = False
 
