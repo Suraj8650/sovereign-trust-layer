@@ -73,3 +73,20 @@ def metrics_authorized(authorization_header):
         return False
     scheme, separator, token = authorization_header.partition(" ")
     return bool(separator and scheme.lower() == "bearer" and hmac.compare_digest(token, expected))
+
+
+# Pre-create bounded label sets so zero-valued series are visible to Prometheus.
+ACTION_EXECUTIONS.labels(outcome="succeeded")
+ACTION_EXECUTIONS.labels(outcome="blocked")
+AUDIT_VERIFICATIONS.labels(outcome="valid")
+AUDIT_VERIFICATIONS.labels(outcome="invalid")
+AUDIT_VERIFICATIONS.labels(outcome="error")
+USAGE_RESERVATIONS.labels(metric="agent_actions", outcome="allowed")
+USAGE_RESERVATIONS.labels(metric="agent_actions", outcome="denied")
+USAGE_RESERVATIONS.labels(metric="agent_actions", outcome="reused")
+BILLING_WEBHOOKS.labels(outcome="processed")
+BILLING_WEBHOOKS.labels(outcome="duplicate")
+BILLING_WEBHOOKS.labels(outcome="invalid_signature")
+SUPPORT_READS.labels(scope="read_health")
+SUPPORT_READS.labels(scope="read_agent_metadata")
+SUPPORT_READS.labels(scope="read_security_events")
