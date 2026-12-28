@@ -22,6 +22,7 @@ from tenant_credential_admin import (
     router as tenant_credential_admin_router,
 )
 
+from identity_auth import authenticate_tenant
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
     version="0.5.0"
@@ -36,23 +37,6 @@ OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 
-try:
-    TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
-except json.JSONDecodeError:
-    raise RuntimeError("TENANT_API_KEYS must contain valid JSON")
-
-if not isinstance(TENANT_API_KEYS, dict) or not all(
-    isinstance(key, str)
-    and key
-    and isinstance(value, str)
-    and value
-    for key, value in TENANT_API_KEYS.items()
-):
-    raise RuntimeError(
-        "TENANT_API_KEYS must map non-empty API keys to tenant IDs"
-    )
-
-
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
         str_strip_whitespace=True,
@@ -61,17 +45,6 @@ class ChatRequest(BaseModel):
 
     jurisdiction: str = Field(min_length=1, max_length=32)
     prompt: str = Field(min_length=1, max_length=10000)
-
-
-def authenticate_tenant(api_key):
-    if not api_key:
-        raise HTTPException(status_code=401, detail="API key required")
-
-    for stored_key, tenant_id in TENANT_API_KEYS.items():
-        if secrets.compare_digest(api_key, stored_key):
-            return tenant_id
-
-    raise HTTPException(status_code=401, detail="Invalid API key")
 
 
 def write_audit(tenant_id, jurisdiction, decision, reason):
