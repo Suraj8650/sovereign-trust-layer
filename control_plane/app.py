@@ -1246,15 +1246,19 @@ def get_billing_status(organization_id: uuid.UUID, identity=Depends(verified_ide
     with db_connection() as conn:
         require_membership(conn, organization_id, identity, {"owner", "admin", "member", "viewer"})
         row = conn.execute(
-            """SELECT plan, status, current_period_end, cancel_at_period_end
+            """SELECT plan, status, current_period_end, cancel_at_period_end, stripe_customer_id
                FROM cp_subscriptions WHERE organization_id = %s""",
             (organization_id,),
         ).fetchone()
         plan = active_plan(conn, organization_id)
     if row is None:
         return {"plan": "free", "status": "active", "effective_plan": plan,
-                "current_period_end": None, "cancel_at_period_end": False}
-    return {**row, "effective_plan": plan}
+                "current_period_end": None, "cancel_at_period_end": False,
+                "has_billing_customer": False}
+    return {"plan": row["plan"], "status": row["status"], "effective_plan": plan,
+            "current_period_end": row["current_period_end"],
+            "cancel_at_period_end": row["cancel_at_period_end"],
+            "has_billing_customer": bool(row["stripe_customer_id"])}
 
 
 @app.get("/v1/organizations/{organization_id}/usage")
