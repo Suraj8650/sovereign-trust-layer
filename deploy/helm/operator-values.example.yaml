@@ -1,0 +1,32 @@
+deploymentMode: saas
+
+gateway:
+  image:
+    repository: ghcr.io/your-org/sovereign-trust-layer
+    tag: "REPLACE_WITH_IMMUTABLE_TAG"
+  existingSecret: gateway-secrets
+  persistence:
+    storageClass: "REPLACE_WITH_ENCRYPTED_STORAGE_CLASS"
+    size: 20Gi
+
+controlPlane:
+  image:
+    repository: ghcr.io/your-org/sovereign-trust-control-plane
+    tag: "REPLACE_WITH_IMMUTABLE_TAG"
+  existingSecret: control-plane-secrets
+  replicaCount: 2
+
+ingress:
+  className: nginx
+  apiHost: api.your-domain.example
+  consoleHost: console.your-domain.example
+  tls:
+    enabled: true
+    secretName: sovereign-trust-tls
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  # Replace with narrow CIDRs for OIDC, SMTP, Stripe and managed PostgreSQL.
+  externalEgressCIDRs:
+    - "203.0.113.0/24"
