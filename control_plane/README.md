@@ -55,3 +55,31 @@ credentials rather than leaving them active and unknown to the control plane.
 Existing PostgreSQL installations must apply
 `migrations/003_gateway_tenants.sql` through the controlled migration process;
 the Docker entrypoint mount only initializes a new database volume.
+
+
+## Browser login and customer console
+
+Mission 010 adds a same-origin browser console at `/` and a confidential OIDC
+authorization-code flow with PKCE. Configure all of the following:
+
+- `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`
+- `OIDC_AUTHORIZATION_ENDPOINT` and `OIDC_TOKEN_ENDPOINT`
+- `OIDC_REDIRECT_URI` (register this exact callback URL with the provider)
+- Existing `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL`
+
+The browser never receives the OIDC client secret, access token or refresh token.
+The backend validates the ID token (issuer, audience, signature, nonce and
+expiry), then issues a random eight-hour opaque session cookie marked
+HttpOnly/Secure/SameSite=Lax. A separate SameSite CSRF cookie is checked against
+a database hash and the `X-CSRF-Token` header on state-changing browser requests.
+Sessions are revocable server-side. The browser stores no access token or
+session ID in localStorage/sessionStorage.
+
+Strict startup requires the complete OIDC browser client configuration. Use
+HTTPS for all provider endpoints and the registered redirect URI. For local
+development only, `SESSION_COOKIE_SECURE=false` permits HTTP localhost
+redirects; never use that setting in production.
+
+Migration `004_browser_sessions.sql` adds one-time OAuth state, session
+records, CSRF hashes and verified-email persistence. Existing installations
+must apply it through the controlled migration process.
