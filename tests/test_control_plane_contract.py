@@ -29,6 +29,10 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
+        self.assertIn("record_security_event(conn, org_id, identity, \"organization.created\")", source)
+        self.assertIn("organization.member_added", source)
+        self.assertIn("organization.member_removed", source)
+        self.assertIn("request.issuer != ISSUER", source)
         self.assertIn('{"owner", "admin", "member", "viewer"}', source)
 
     def test_postgres_schema_enforces_org_membership_boundaries(self):
