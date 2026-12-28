@@ -28,6 +28,14 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/v1/organizations/{organization_id}/invitations/{invitation_id}"',
             '"/v1/invitations/accept"',
             '"/v1/organizations/{organization_id}/security-events"',
+            '"/v1/organizations/{organization_id}/provision"',
+            '"/v1/organizations/{organization_id}/gateway"',
+            '"/v1/organizations/{organization_id}/gateway/rotate-credentials"',
+            '"/v1/organizations/{organization_id}/agents"',
+            '"/v1/organizations/{organization_id}/agents/{agent_id}/rotate"',
+            '"/v1/organizations/{organization_id}/agents/{agent_id}/revoke"',
+            '"/v1/organizations/{organization_id}/permissions"',
+            '"/v1/organizations/{organization_id}/permissions/{permission_id}"',
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
@@ -54,12 +62,26 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("token_hash TEXT NOT NULL UNIQUE", invitation_sql)
         self.assertIn("expires_at TIMESTAMPTZ NOT NULL", invitation_sql)
         self.assertIn("cp_invitations_pending_email_unique", invitation_sql)
+        gateway_sql = (ROOT / "control_plane" / "migrations" / "003_gateway_tenants.sql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_gateway_tenants", gateway_sql)
+        self.assertIn("encrypted_tenant_key TEXT NOT NULL", gateway_sql)
+        self.assertIn("encrypted_approver_key TEXT NOT NULL", gateway_sql)
 
-    def test_secrets_and_gateway_keys_are_not_created_by_control_plane(self):
+    def test_gateway_secrets_are_service_only_and_encrypted_at_rest(self):
         source = APP.read_text(encoding="utf-8")
         self.assertNotIn("localStorage", source)
         self.assertNotIn("X-Master-Key", source)
-        self.assertNotIn("tenant_api_key", source)
+        self.assertIn('credentials.get("tenant_api_key")', source)
+        self.assertIn('credentials.get("approver_api_key")', source)
+        self.assertIn('cipher.encrypt(tenant_key.encode("utf-8"))', source)
+        self.assertIn('cipher.encrypt(approver_key.encode("utf-8"))', source)
+        self.assertIn('return {"organization_id": str(organization_id), "tenant_id": gateway_tenant_id, "status": "provisioned"}', source)
+        self.assertIn("GATEWAY_PROVISIONING_KEY", source)
+        self.assertIn("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", source)
+        self.assertIn("Fernet(", source)
+        self.assertIn("pg_advisory_xact_lock", source)
+        self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
+        self.assertIn('"/v1/internal/provisioning/tenants"', source)
 
 
 if __name__ == "__main__":

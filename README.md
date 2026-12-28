@@ -118,3 +118,8 @@ The gateway can submit verified audit-chain checkpoints to an independently oper
 ## Customer control plane foundation
 
 Mission 007 adds a separate OIDC/PostgreSQL customer-account service under `control_plane/`. It currently provides authenticated organization and membership APIs; it is not yet a public signup portal or a production SaaS deployment. See [Mission 007 implementation and remaining release gates](docs/MISSION_007_CUSTOMER_CONTROL_PLANE.md).
+
+
+## Customer-to-gateway integration
+
+Mission 009 adds secure organization tenant provisioning and customer-managed agent and permission APIs. See [Mission 009 gateway integration](docs/MISSION_009_GATEWAY_PROVISIONING.md).

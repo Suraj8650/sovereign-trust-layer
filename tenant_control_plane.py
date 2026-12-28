@@ -1,5 +1,6 @@
 
 import hashlib
+import hmac
 import os
 import re
 import secrets
@@ -19,6 +20,7 @@ DB_PATH = os.getenv(
 )
 
 MASTER_ADMIN_KEY = os.getenv("MASTER_ADMIN_KEY", "")
+GATEWAY_PROVISIONING_KEY = os.getenv("GATEWAY_PROVISIONING_KEY", "")
 
 
 def now_utc():
@@ -43,6 +45,14 @@ def create_secret(prefix):
 
 def initialize_control_plane():
     with get_db() as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS control_plane_org_links (
+                organization_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            )
+        """)
+
         db.execute("""
             CREATE TABLE IF NOT EXISTS tenants (
                 tenant_id TEXT PRIMARY KEY,
@@ -125,6 +135,14 @@ class TenantCreateRequest(BaseModel):
     tenant_id: str = Field(min_length=3, max_length=64)
     display_name: str = Field(min_length=2, max_length=128)
     approver_id: str = Field(min_length=2, max_length=64)
+
+
+class OrganizationProvisionRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    organization_id: str = Field(min_length=36, max_length=36)
+    tenant_id: str = Field(min_length=3, max_length=64)
+    display_name: str = Field(min_length=2, max_length=128)
+    approver_id: str = Field(default="organization-approver", min_length=2, max_length=64)
 
 
 class PermissionCreateRequest(BaseModel):
@@ -251,6 +269,85 @@ def require_tenant_agent(db, tenant_id, agent_id):
             status_code=404,
             detail="Active agent identity not found for this tenant.",
         )
+
+
+@router.post("/v1/internal/provisioning/tenants", status_code=status.HTTP_201_CREATED)
+def provision_organization_tenant(
+    request: OrganizationProvisionRequest,
+    x_provisioning_key: str | None = Header(default=None, alias="X-Provisioning-Key"),
+):
+    if not GATEWAY_PROVISIONING_KEY or not x_provisioning_key or not hmac.compare_digest(
+        x_provisioning_key, GATEWAY_PROVISIONING_KEY
+    ):
+        raise HTTPException(status_code=401, detail="Invalid provisioning service credential.")
+    try:
+        organization_id = str(uuid.UUID(request.organization_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid organization identifier.") from exc
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", request.tenant_id):
+        raise HTTPException(status_code=422, detail="Invalid tenant identifier.")
+    tenant_key = create_secret("tnt_")
+    approver_key = create_secret("apr_")
+    timestamp = now_utc()
+    try:
+        with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            link = db.execute(
+                "SELECT tenant_id FROM control_plane_org_links WHERE organization_id = ?",
+                (organization_id,),
+            ).fetchone()
+            if link and link["tenant_id"] != request.tenant_id:
+                raise HTTPException(status_code=409, detail="Organization is linked to a different tenant.")
+            if link is None:
+                db.execute(
+                    """INSERT INTO tenants (tenant_id, display_name, status, created_at)
+                       VALUES (?, ?, 'active', ?)""",
+                    (request.tenant_id, request.display_name, timestamp),
+                )
+                db.execute(
+                    """INSERT INTO control_plane_org_links (organization_id, tenant_id, created_at)
+                       VALUES (?, ?, ?)""",
+                    (organization_id, request.tenant_id, timestamp),
+                )
+            else:
+                db.execute(
+                    """UPDATE tenants SET display_name = ?, status = 'active'
+                       WHERE tenant_id = ?""",
+                    (request.display_name, request.tenant_id),
+                )
+                db.execute(
+                    """UPDATE tenant_api_keys SET status = 'revoked', revoked_at = ?
+                       WHERE tenant_id = ? AND status = 'active'""",
+                    (timestamp, request.tenant_id),
+                )
+                db.execute(
+                    """UPDATE tenant_approver_keys SET status = 'revoked', revoked_at = ?
+                       WHERE tenant_id = ? AND status = 'active'""",
+                    (timestamp, request.tenant_id),
+                )
+            db.execute(
+                """INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at)
+                   VALUES (?, ?, ?, 'active', ?)""",
+                (str(uuid.uuid4()), request.tenant_id, digest(tenant_key), timestamp),
+            )
+            db.execute(
+                """INSERT INTO tenant_approver_keys
+                   (key_id, tenant_id, approver_id, key_hash, status, created_at)
+                   VALUES (?, ?, ?, ?, 'active', ?)""",
+                (str(uuid.uuid4()), request.tenant_id, request.approver_id, digest(approver_key), timestamp),
+            )
+    except HTTPException:
+        raise
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Tenant identifier is already assigned.") from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail="Tenant provisioning storage unavailable.") from exc
+    return {
+        "tenant": {"tenant_id": request.tenant_id, "display_name": request.display_name, "status": "active"},
+        "credentials": {"tenant_api_key": tenant_key, "approver_api_key": approver_key},
+        "credential_generation": "new",
+        "warning": "Credentials are returned once to the authenticated provisioning service. Never log them.",
+    }
 
 
 @router.post("/v1/control/tenants", status_code=status.HTTP_201_CREATED)

@@ -4,6 +4,7 @@ Authentication is delegated to an external OIDC provider. This service never
 accepts gateway master keys or tenant workload API keys as browser identities.
 """
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -11,14 +12,16 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
+import httpx
 import jwt
 from jwt.exceptions import PyJWKClientError
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
+from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -27,6 +30,10 @@ ISSUER = os.getenv("OIDC_ISSUER", "").rstrip("/")
 AUDIENCE = os.getenv("OIDC_AUDIENCE", "")
 JWKS_URL = os.getenv("OIDC_JWKS_URL", "")
 DATABASE_URL = os.getenv("CONTROL_PLANE_DATABASE_URL", "")
+GATEWAY_URL = os.getenv("GATEWAY_URL", "").rstrip("/")
+GATEWAY_PROVISIONING_KEY = os.getenv("GATEWAY_PROVISIONING_KEY", "")
+GATEWAY_CREDENTIAL_ENCRYPTION_KEY = os.getenv("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", "")
+GATEWAY_ALLOW_HTTP = os.getenv("GATEWAY_ALLOW_HTTP", "false").lower() == "true"
 ALLOWED_ALGORITHMS = ["RS256"]
 bearer = HTTPBearer(auto_error=False)
 app = FastAPI(title="Sovereign Trust Customer Control Plane", version=APP_VERSION)
@@ -47,6 +54,21 @@ class InvitationCreate(BaseModel):
 class InvitationAccept(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=256)
+
+
+class AgentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    agent_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
+    display_name: str = Field(min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=1000)
+
+
+class PermissionCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    agent_id: str = Field(min_length=1, max_length=128)
+    action: str = Field(min_length=1, max_length=128)
+    resource: str = Field(min_length=1, max_length=512)
+    allow_high_risk: bool = False
 
 
 def configuration_ready():
@@ -106,6 +128,61 @@ def db_connection():
             yield conn
     except psycopg.Error as exc:
         raise HTTPException(status_code=503, detail="Customer control-plane storage unavailable.") from exc
+
+
+def gateway_fernet():
+    if not GATEWAY_CREDENTIAL_ENCRYPTION_KEY:
+        raise HTTPException(status_code=503, detail="Gateway credential encryption is not configured.")
+    try:
+        return Fernet(GATEWAY_CREDENTIAL_ENCRYPTION_KEY.encode("ascii"))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=503, detail="Gateway credential encryption configuration is invalid.") from exc
+
+
+def gateway_request(method, path, api_key=None, provisioning=False, payload=None):
+    if not GATEWAY_URL or not GATEWAY_PROVISIONING_KEY and provisioning:
+        raise HTTPException(status_code=503, detail="Gateway provisioning integration is not configured.")
+    if not GATEWAY_URL.startswith("https://") and not (
+        GATEWAY_ALLOW_HTTP and GATEWAY_URL.startswith("http://")
+    ):
+        raise HTTPException(status_code=503, detail="Gateway URL must use HTTPS.")
+    headers = {}
+    if provisioning:
+        headers["X-Provisioning-Key"] = GATEWAY_PROVISIONING_KEY
+    if api_key:
+        headers["X-API-Key"] = api_key
+    try:
+        with httpx.Client(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+            response = client.request(
+                method, GATEWAY_URL + path, headers=headers, json=payload
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Trust Gateway is unavailable.") from exc
+    if response.status_code >= 400:
+        if response.status_code in (401, 403, 404, 409, 422, 429):
+            raise HTTPException(status_code=response.status_code, detail="Trust Gateway rejected the requested operation.")
+        raise HTTPException(status_code=502, detail="Trust Gateway operation failed.")
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Trust Gateway returned an invalid response.") from exc
+
+
+def organization_gateway_credentials(conn, organization_id):
+    row = conn.execute(
+        """SELECT tenant_id, encrypted_tenant_key, encrypted_approver_key, status
+           FROM cp_gateway_tenants WHERE organization_id = %s""",
+        (organization_id,),
+    ).fetchone()
+    if row is None or row["status"] != "active":
+        raise HTTPException(status_code=409, detail="Organization gateway tenant is not provisioned.")
+    cipher = gateway_fernet()
+    try:
+        tenant_key = cipher.decrypt(row["encrypted_tenant_key"].encode("ascii")).decode("utf-8")
+        approver_key = cipher.decrypt(row["encrypted_approver_key"].encode("ascii")).decode("utf-8")
+    except (InvalidToken, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=503, detail="Stored gateway credentials cannot be decrypted.") from exc
+    return row["tenant_id"], tenant_key, approver_key
 
 
 def ensure_user(conn, identity):
@@ -376,6 +453,188 @@ def list_security_events(organization_id: uuid.UUID, limit: int = 50, identity=D
             (organization_id, limit),
         ).fetchall()
     return {"events": rows}
+
+
+@app.post("/v1/organizations/{organization_id}/provision", status_code=status.HTTP_201_CREATED)
+def provision_gateway_tenant(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    cipher = gateway_fernet()
+    with db_connection() as conn:
+        # Serialize provisioning/rotation for this organization across concurrent requests.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(organization_id),))
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        existing = conn.execute(
+            "SELECT tenant_id, status FROM cp_gateway_tenants WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if existing and existing["status"] == "active":
+            return {"organization_id": str(organization_id), "tenant_id": existing["tenant_id"], "status": "provisioned"}
+        organization = conn.execute(
+            "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if organization is None or organization["status"] != "active":
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        gateway_tenant_id = "org_" + organization_id.hex
+        gateway_result = gateway_request(
+            "POST", "/v1/internal/provisioning/tenants", provisioning=True,
+            payload={
+                "organization_id": str(organization_id),
+                "tenant_id": gateway_tenant_id,
+                "display_name": organization["name"],
+                "approver_id": "organization-approver",
+            },
+        )
+        credentials = gateway_result.get("credentials") or {}
+        tenant_key = credentials.get("tenant_api_key")
+        approver_key = credentials.get("approver_api_key")
+        if not isinstance(tenant_key, str) or not isinstance(approver_key, str):
+            raise HTTPException(status_code=502, detail="Gateway provisioning response is incomplete.")
+        encrypted_tenant = cipher.encrypt(tenant_key.encode("utf-8")).decode("ascii")
+        encrypted_approver = cipher.encrypt(approver_key.encode("utf-8")).decode("ascii")
+        conn.execute(
+            """INSERT INTO cp_gateway_tenants
+               (organization_id, tenant_id, encrypted_tenant_key, encrypted_approver_key, status)
+               VALUES (%s, %s, %s, %s, 'active')
+               ON CONFLICT (organization_id) DO UPDATE SET
+                 tenant_id = EXCLUDED.tenant_id,
+                 encrypted_tenant_key = EXCLUDED.encrypted_tenant_key,
+                 encrypted_approver_key = EXCLUDED.encrypted_approver_key,
+                 status = 'active', updated_at = NOW()""",
+            (organization_id, gateway_tenant_id, encrypted_tenant, encrypted_approver),
+        )
+        record_security_event(conn, organization_id, identity, "gateway.tenant_provisioned")
+    return {"organization_id": str(organization_id), "tenant_id": gateway_tenant_id, "status": "provisioned"}
+
+
+@app.post("/v1/organizations/{organization_id}/gateway/rotate-credentials")
+def rotate_organization_gateway_credentials(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    cipher = gateway_fernet()
+    with db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(organization_id),))
+        require_membership(conn, organization_id, identity, {"owner"})
+        existing = conn.execute(
+            "SELECT tenant_id FROM cp_gateway_tenants WHERE organization_id = %s AND status = 'active'",
+            (organization_id,),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=409, detail="Organization gateway tenant is not provisioned.")
+        organization = conn.execute(
+            "SELECT name FROM cp_organizations WHERE organization_id = %s AND status = 'active'",
+            (organization_id,),
+        ).fetchone()
+        if organization is None:
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        gateway_result = gateway_request(
+            "POST", "/v1/internal/provisioning/tenants", provisioning=True,
+            payload={
+                "organization_id": str(organization_id),
+                "tenant_id": existing["tenant_id"],
+                "display_name": organization["name"],
+                "approver_id": "organization-approver",
+            },
+        )
+        credentials = gateway_result.get("credentials") or {}
+        tenant_key = credentials.get("tenant_api_key")
+        approver_key = credentials.get("approver_api_key")
+        if not isinstance(tenant_key, str) or not isinstance(approver_key, str):
+            raise HTTPException(status_code=502, detail="Gateway credential rotation response is incomplete.")
+        conn.execute(
+            """UPDATE cp_gateway_tenants SET encrypted_tenant_key = %s,
+               encrypted_approver_key = %s, updated_at = NOW()
+               WHERE organization_id = %s""",
+            (
+                cipher.encrypt(tenant_key.encode("utf-8")).decode("ascii"),
+                cipher.encrypt(approver_key.encode("utf-8")).decode("ascii"),
+                organization_id,
+            ),
+        )
+        record_security_event(conn, organization_id, identity, "gateway.tenant_credentials_rotated")
+    return {"organization_id": str(organization_id), "status": "credentials_rotated"}
+
+
+@app.get("/v1/organizations/{organization_id}/gateway")
+def get_gateway_status(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin", "member", "viewer"})
+        row = conn.execute(
+            """SELECT tenant_id, status, created_at, updated_at
+               FROM cp_gateway_tenants WHERE organization_id = %s""",
+            (organization_id,),
+        ).fetchone()
+    if row is None:
+        return {"organization_id": str(organization_id), "status": "not_provisioned"}
+    return {"organization_id": str(organization_id), **row}
+
+
+@app.post("/v1/organizations/{organization_id}/agents", status_code=status.HTTP_201_CREATED)
+def create_organization_agent(organization_id: uuid.UUID, request: AgentCreate, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("POST", "/v1/agents", api_key=tenant_key, payload=request.model_dump())
+    with db_connection() as conn:
+        record_security_event(conn, organization_id, identity, "gateway.agent_registered")
+    return result
+
+
+@app.get("/v1/organizations/{organization_id}/agents")
+def list_organization_agents(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin", "member", "viewer"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    return gateway_request("GET", "/v1/agents", api_key=tenant_key)
+
+
+@app.post("/v1/organizations/{organization_id}/agents/{agent_id}/rotate")
+def rotate_organization_agent(organization_id: uuid.UUID, agent_id: str, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("POST", f"/v1/agents/{quote(agent_id, safe='')}/rotate", api_key=tenant_key)
+    with db_connection() as conn:
+        record_security_event(conn, organization_id, identity, "gateway.agent_credential_rotated")
+    return result
+
+
+@app.post("/v1/organizations/{organization_id}/agents/{agent_id}/revoke")
+def revoke_organization_agent(organization_id: uuid.UUID, agent_id: str, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("POST", f"/v1/agents/{quote(agent_id, safe='')}/revoke", api_key=tenant_key)
+    with db_connection() as conn:
+        record_security_event(conn, organization_id, identity, "gateway.agent_revoked")
+    return result
+
+
+@app.post("/v1/organizations/{organization_id}/permissions", status_code=status.HTTP_201_CREATED)
+def create_organization_permission(organization_id: uuid.UUID, request: PermissionCreate, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("POST", "/v1/control/permissions", api_key=tenant_key, payload=request.model_dump())
+    with db_connection() as conn:
+        record_security_event(conn, organization_id, identity, "gateway.permission_created")
+    return result
+
+
+@app.get("/v1/organizations/{organization_id}/permissions")
+def list_organization_permissions(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin", "member", "viewer"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    return gateway_request("GET", "/v1/control/permissions", api_key=tenant_key)
+
+
+@app.delete("/v1/organizations/{organization_id}/permissions/{permission_id}")
+def revoke_organization_permission(organization_id: uuid.UUID, permission_id: str, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("DELETE", f"/v1/control/permissions/{quote(permission_id, safe='')}", api_key=tenant_key)
+    with db_connection() as conn:
+        record_security_event(conn, organization_id, identity, "gateway.permission_revoked")
+    return result
 
 
 @app.on_event("startup")
