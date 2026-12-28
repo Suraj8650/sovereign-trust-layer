@@ -23,8 +23,8 @@ services:
 
   customer-control-plane:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: control_plane/Dockerfile
     environment:
       OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE}
@@ -59,6 +59,11 @@ services:
       STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-}
       STRIPE_PORTAL_RETURN_URL: ${STRIPE_PORTAL_RETURN_URL:-}
       USAGE_INGESTION_KEY: ${USAGE_INGESTION_KEY:-}
+      LICENSE_REQUIRED: ${LICENSE_REQUIRED:-true}
+      LICENSE_TOKEN: ${LICENSE_TOKEN:-}
+      LICENSE_PUBLIC_KEY_PEM: ${LICENSE_PUBLIC_KEY_PEM:-}
+      LICENSE_PUBLIC_KEY_ID: ${LICENSE_PUBLIC_KEY_ID:-}
+      LICENSE_DEPLOYMENT_ID: ${LICENSE_DEPLOYMENT_ID:-}
     ports:
       - "127.0.0.1:8100:8100"
     depends_on:

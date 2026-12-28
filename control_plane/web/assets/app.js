@@ -134,6 +134,13 @@ async function boot() {
   }
   try {
     const session = await api("/auth/session");
+    const license = await api("/v1/license/status");
+    if (!license.required) {
+      $("license-status").textContent = "SaaS deployment · license managed by the service operator.";
+    } else {
+      $("license-status").textContent = "Self-hosted license · " + license.status +
+        " · valid through " + new Date(license.expires_at * 1000).toLocaleDateString();
+    }
     const pendingInvitation = sessionStorage.getItem("st_pending_invitation");
     if (pendingInvitation) {
       try {

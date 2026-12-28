@@ -143,3 +143,8 @@ Mission 012 adds Stripe Checkout/Portal, signed webhook handling, plan entitleme
 ## Gateway usage enforcement
 
 Mission 013 connects gateway action execution to customer plan quota reservations and usage ingestion, with fail-closed enforcement for provisioned SaaS tenants. See [Mission 013 usage enforcement](docs/MISSION_013_GATEWAY_USAGE_ENFORCEMENT.md).
+
+
+## Offline self-hosted licensing
+
+Mission 014 adds Ed25519-signed offline licenses, deployment binding, feature gates and capacity limits for self-hosted deployments. See [Mission 014 licensing](docs/MISSION_014_OFFLINE_SELF_HOSTED_LICENSING.md).

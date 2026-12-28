@@ -126,3 +126,15 @@ For local Docker-only development, set `GATEWAY_URL=http://gateway:8000`,
 and `USAGE_ALLOW_HTTP=true` in the appropriate service environments. These
 HTTP allowances are disabled by default and must remain false in production.
 Use HTTPS service endpoints in production.
+
+
+## Self-hosted offline license
+
+For a customer-managed deployment set `DEPLOYMENT_MODE=self_hosted`,
+`LICENSE_REQUIRED=true`, `LICENSE_TOKEN`, `LICENSE_PUBLIC_KEY_PEM`,
+`LICENSE_PUBLIC_KEY_ID`, and `LICENSE_DEPLOYMENT_ID` in both gateway and
+control-plane services. The license token must be signed by the vendor-held
+Ed25519 private key and bound to the configured deployment ID. Only the
+public verification key is distributed. Strict startup rejects an invalid,
+missing, wrongly bound or fully expired license. See
+`docs/MISSION_014_OFFLINE_SELF_HOSTED_LICENSING.md` for issuance and renewal.

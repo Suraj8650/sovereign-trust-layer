@@ -18,6 +18,7 @@ router = APIRouter()
 
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
+from license_verifier import require_license_feature
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
@@ -908,6 +909,7 @@ async def execute_authorized_action(
         )
 
     try:
+        require_license_feature("agent_execution", allow_grace=True)
         usage_metering = await meter_action_execution(
             tenant_id, authorization_id, idempotency_key
         )
@@ -915,7 +917,7 @@ async def execute_authorized_action(
         blocked_at = utc_now()
         blocked_result = {
             "mode": "blocked",
-            "reason": "usage_quota_or_metering_unavailable",
+            "reason": "license_or_usage_blocked",
             "status_code": exc.status_code,
             "side_effect_performed": False,
         }
@@ -934,7 +936,7 @@ async def execute_authorized_action(
                     VALUES (?, ?, ?, 'execution_blocked_usage', ?, ?)
                 """, (execution_id, authorization_id, tenant_id, blocked_at, json.dumps(blocked_result)))
                 append_audit_event(
-                    db, "action.execution_blocked_usage", tenant_id,
+                    db, "action.execution_blocked_license_or_usage", tenant_id,
                     authorization["agent_id"],
                     {"execution_id": execution_id, "authorization_id": authorization_id,
                      "status_code": exc.status_code, "side_effect_performed": False},

@@ -12,6 +12,8 @@ from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from license_verifier import enforce_license_limit, require_license_feature
+
 router = APIRouter()
 
 DB_PATH = os.getenv(
@@ -280,6 +282,7 @@ def provision_organization_tenant(
         x_provisioning_key, GATEWAY_PROVISIONING_KEY
     ):
         raise HTTPException(status_code=401, detail="Invalid provisioning service credential.")
+    require_license_feature("tenant_management", allow_grace=False)
     try:
         organization_id = str(uuid.UUID(request.organization_id))
     except ValueError as exc:
@@ -299,6 +302,10 @@ def provision_organization_tenant(
             if link and link["tenant_id"] != request.tenant_id:
                 raise HTTPException(status_code=409, detail="Organization is linked to a different tenant.")
             if link is None:
+                active_tenants = db.execute(
+                    "SELECT COUNT(*) AS total FROM tenants WHERE status = 'active'"
+                ).fetchone()["total"]
+                enforce_license_limit("max_tenants", active_tenants, "tenant_management", allow_grace=False)
                 db.execute(
                     """INSERT INTO tenants (tenant_id, display_name, status, created_at)
                        VALUES (?, ?, 'active', ?)""",
@@ -359,6 +366,7 @@ def create_tenant(
     ),
 ):
     authenticate_master(x_master_key)
+    require_license_feature("tenant_management", allow_grace=False)
 
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", request.tenant_id):
         raise HTTPException(
@@ -373,6 +381,10 @@ def create_tenant(
     try:
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
+            active_tenants = db.execute(
+                "SELECT COUNT(*) AS total FROM tenants WHERE status = 'active'"
+            ).fetchone()["total"]
+            enforce_license_limit("max_tenants", active_tenants, "tenant_management", allow_grace=False)
 
             db.execute("""
                 INSERT INTO tenants (
@@ -448,6 +460,7 @@ def create_permission(
     ),
 ):
     tenant_id = authenticate_tenant(x_api_key)
+    require_license_feature("policy_management", allow_grace=False)
     timestamp = now_utc()
     permission_id = str(uuid.uuid4())
 
