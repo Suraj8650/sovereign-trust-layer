@@ -14,6 +14,7 @@ on:
       - mission-007-customer-control-plane
       - mission-008-customer-invitations-and-security
       - mission-009-gateway-provisioning-integration
+      - mission-010-browser-login-and-console
 
 jobs:
   control-plane-contract:
