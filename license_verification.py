@@ -90,7 +90,9 @@ def verify_license_file(license_path, public_key_path, now=None, deployment_id=N
         value = claims[field]
         if isinstance(value, bool) or not isinstance(value, int):
             raise LicenseError("License numeric claims are invalid.")
-    if any(claims[field] < 0 or claims[field] > 4102444800 for field in ("issued_at", "not_before", "expires_at")):\n        raise LicenseError("License validity timestamps are outside the supported range.")\n    if claims["issued_at"] > claims["not_before"] or claims["not_before"] >= claims["expires_at"]:
+    if any(claims[field] < 0 or claims[field] > 4102444800 for field in ("issued_at", "not_before", "expires_at")):
+        raise LicenseError("License validity timestamps are outside the supported range.")
+    if claims["issued_at"] > claims["not_before"] or claims["not_before"] >= claims["expires_at"]:
         raise LicenseError("License validity timestamps are inconsistent.")
     if claims["max_agents"] < 1 or claims["max_agents"] > 1000000:
         raise LicenseError("License agent limit is invalid.")
