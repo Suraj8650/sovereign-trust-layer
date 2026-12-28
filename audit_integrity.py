@@ -55,6 +55,16 @@ def initialize_audit_schema(db):
         )
     """)
     db.execute("""
+        CREATE TABLE IF NOT EXISTS audit_anchor_receipts (
+            anchor_id TEXT PRIMARY KEY,
+            sequence_number INTEGER NOT NULL,
+            checkpoint_hash TEXT NOT NULL,
+            receipt_json TEXT NOT NULL,
+            anchored_at TEXT NOT NULL,
+            key_id TEXT NOT NULL
+        )
+    """)
+    db.execute("""
         INSERT OR IGNORE INTO audit_chain_state
             (singleton_id, last_seq, head_hash)
         VALUES (1, 0, ?)
