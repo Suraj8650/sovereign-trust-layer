@@ -39,6 +39,7 @@ jobs:
             -X POST http://localhost:8000/v1/agents \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","display_name":"CI Demo Agent"}')
           test "$CODE" = "201"
           AGENT_SECRET=$(jq -r '.agent_credential' /tmp/agent-register.json)
@@ -52,6 +53,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
 
           cat /tmp/pending.json
