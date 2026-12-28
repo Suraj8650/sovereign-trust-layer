@@ -30,7 +30,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, send_support_invitation_email, smtp_configuration_ready
 from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
 from license_verifier import LicenseValidationError, enforce_license_limit, license_status, require_license_feature, validate_license_startup
-from metrics_support import CONTENT_TYPE_LATEST, observe_request, metrics_payload
+from metrics_support import BILLING_WEBHOOKS, CONTENT_TYPE_LATEST, SUPPORT_READS, USAGE_RESERVATIONS, observe_request, metrics_payload
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -412,6 +412,7 @@ def require_support_scope(conn, organization_id, identity, required_scope):
     if recent_reads >= 60:
         raise HTTPException(status_code=429, detail="Support read rate limit reached.")
     record_security_event(conn, organization_id, identity, "support.read." + required_scope)
+    SUPPORT_READS.labels(scope=required_scope).inc()
     return grant["grant_id"]
 
 
@@ -1647,7 +1648,9 @@ def authorize_usage(request: UsageAuthorizeRequest, x_usage_key: str | None = He
             if existing["metric"] != request.metric or existing["quantity"] != request.quantity:
                 raise HTTPException(status_code=409, detail="Reservation identifier was reused with different usage.")
             if existing["status"] == "reserved" and existing["expires_at"] > datetime.now(timezone.utc):
+                USAGE_RESERVATIONS.labels(metric=request.metric, outcome="reused").inc()
                 return {"allowed": True, "reservation_id": str(request.reservation_id), "status": "reserved"}
+            USAGE_RESERVATIONS.labels(metric=request.metric, outcome="denied").inc()
             return {"allowed": False, "reservation_id": str(request.reservation_id), "status": existing["status"]}
         plan = active_plan(conn, request.organization_id)
         snapshot = usage_snapshot(conn, request.organization_id, plan)
@@ -1667,6 +1670,7 @@ def authorize_usage(request: UsageAuthorizeRequest, x_usage_key: str | None = He
                    VALUES (%s, %s, %s, %s, 'reserved', NOW() + INTERVAL '5 minutes')""",
                 (request.reservation_id, request.organization_id, request.metric, request.quantity),
             )
+    USAGE_RESERVATIONS.labels(metric=request.metric, outcome="allowed" if allowed else "denied").inc()
     return {"allowed": allowed, "reservation_id": str(request.reservation_id),
             "status": "reserved" if allowed else "quota_exceeded", "plan": plan,
             "metric": request.metric, "used": item["used"], "reserved": int(reserved),
@@ -1694,6 +1698,7 @@ async def stripe_webhook(request: Request):
         raise HTTPException(status_code=413, detail="Stripe event payload is too large.")
     signature = request.headers.get("stripe-signature", "")
     if not verify_stripe_signature(payload, signature, STRIPE_WEBHOOK_SECRET):
+        BILLING_WEBHOOKS.labels(outcome="invalid_signature").inc()
         raise HTTPException(status_code=400, detail="Invalid Stripe webhook signature.")
     try:
         event = json.loads(payload)
@@ -1713,8 +1718,10 @@ async def stripe_webhook(request: Request):
             (event["id"], event["type"]),
         )
         if cursor.rowcount == 0:
+            BILLING_WEBHOOKS.labels(outcome="duplicate").inc()
             return {"status": "duplicate"}
         process_stripe_event(conn, event)
+    BILLING_WEBHOOKS.labels(outcome="processed").inc()
     return {"status": "processed"}
 
 
