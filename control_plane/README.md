@@ -6,7 +6,7 @@ workload authorization path.
 ## Current scope
 
 OIDC-authenticated API foundation, PostgreSQL persistence, organizations,
-membership roles, and server-side organization authorization. See
+role-based memberships, verified email invitations, and server-side organization authorization. See
 `docs/MISSION_007_CUSTOMER_CONTROL_PLANE.md` for security boundaries and
 explicitly unfinished product capabilities.
 
