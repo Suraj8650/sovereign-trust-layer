@@ -255,6 +255,19 @@ def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, ide
     }
 
 
+@app.get("/v1/organizations/{organization_id}/invitations")
+def list_invitations(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        rows = conn.execute(
+            """SELECT invitation_id, email, role, status, expires_at, created_at
+               FROM cp_invitations WHERE organization_id = %s
+               ORDER BY created_at DESC LIMIT 100""",
+            (organization_id,),
+        ).fetchall()
+    return {"invitations": rows}
+
+
 @app.post("/v1/invitations/accept")
 def accept_invitation(request: InvitationAccept, identity=Depends(verified_identity)):
     if not identity.get("email_verified") or not identity.get("email"):
@@ -271,10 +284,6 @@ def accept_invitation(request: InvitationAccept, identity=Depends(verified_ident
         if invitation["status"] != "pending":
             raise HTTPException(status_code=409, detail="Invitation is no longer pending.")
         if invitation["expires_at"] <= datetime.now(timezone.utc):
-            conn.execute(
-                "UPDATE cp_invitations SET status = 'expired' WHERE invitation_id = %s",
-                (invitation["invitation_id"],),
-            )
             raise HTTPException(status_code=410, detail="Invitation has expired.")
         if identity["email"].strip().lower() != invitation["email"]:
             raise HTTPException(status_code=403, detail="This invitation belongs to a different verified email address.")
