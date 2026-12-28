@@ -40,6 +40,13 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/auth/callback"',
             '"/auth/session"',
             '"/auth/logout"',
+            '"/v1/organizations/{organization_id}/billing/checkout"',
+            '"/v1/organizations/{organization_id}/billing/portal"',
+            '"/v1/organizations/{organization_id}/billing"',
+            '"/v1/organizations/{organization_id}/usage"',
+            '"/v1/internal/usage/events"',
+            '"/v1/internal/usage/authorize"',
+            '"/webhooks/stripe"',
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
@@ -75,6 +82,10 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_sessions", session_sql)
         self.assertIn("csrf_hash TEXT NOT NULL", session_sql)
         self.assertIn("email_verified BOOLEAN", session_sql)
+        billing_sql = (ROOT / "control_plane" / "migrations" / "005_billing_and_usage.sql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_subscriptions", billing_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_billing_events", billing_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_usage_events", billing_sql)
 
     def test_customer_console_is_same_origin_and_has_no_browser_token_storage(self):
         html = (ROOT / "control_plane" / "web" / "index.html").read_text(encoding="utf-8")
@@ -106,6 +117,12 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn('secure=SESSION_COOKIE_SECURE', source)
         self.assertIn('X-CSRF-Token', source)
         self.assertIn('frame-ancestors', source)
+        self.assertIn("verify_stripe_signature(payload, signature, STRIPE_WEBHOOK_SECRET)", source)
+        self.assertIn("cp_billing_events", source)
+        self.assertIn("Idempotency-Key", (ROOT / "control_plane" / "billing.py").read_text(encoding="utf-8"))
+        self.assertIn("PLAN_LIMITS", source)
+        self.assertIn("USAGE_INGESTION_KEY", source)
+        self.assertNotIn("payment_method_types", source)
         self.assertIn("pg_advisory_xact_lock", source)
         self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
         self.assertIn('"/v1/internal/provisioning/tenants"', source)
