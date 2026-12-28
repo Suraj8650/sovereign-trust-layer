@@ -26,6 +26,7 @@ from tenant_credential_admin import (
 
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
+from gateway_database import check_gateway_database, postgres_enabled
 from license_verification import router as license_verification_router
 from audit_anchoring import (
     AnchorConfigurationError,
@@ -143,32 +144,44 @@ def verify_external_audit_checkpoint(
 
 @app.get("/ready")
 async def readiness():
-    """Dependency readiness: storage integrity and policy engine reachability."""
-    components = {"database": "unknown", "audit_chain": "unknown", "policy_engine": "unknown"}
+    """Fail-closed dependency readiness; never claim PostgreSQL audit parity prematurely."""
+    components = {
+        "database": "unknown",
+        "audit_chain": "unknown",
+        "policy_engine": "unknown",
+    }
     ready = True
 
-    database_path = os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db")
-    audit_database_path = os.getenv("AUDIT_DB_PATH", database_path)
     try:
-        with sqlite3.connect(database_path, timeout=3) as db:
-            result = db.execute("PRAGMA quick_check").fetchone()
-            components["database"] = "ready" if result and result[0] == "ok" else "unhealthy"
-            if components["database"] != "ready":
-                ready = False
-    except (sqlite3.Error, OSError):
+        database_result = check_gateway_database()
+        components["database"] = (
+            "ready" if database_result.get("reachable") else "unhealthy"
+        )
+        components["database_backend"] = database_result.get("backend", "unknown")
+        if not database_result.get("reachable"):
+            ready = False
+    except (sqlite3.Error, OSError, RuntimeError):
         components["database"] = "unavailable"
         ready = False
 
-    try:
-        with sqlite3.connect(audit_database_path, timeout=3) as db:
-            db.row_factory = sqlite3.Row
-            audit_result = verify_audit_chain(db)
-            components["audit_chain"] = "ready" if audit_result.get("valid") else "unhealthy"
+    # Audit integrity currently remains SQLite-backed. If PostgreSQL is selected
+    # for gateway data, report this explicitly and fail readiness instead of
+    # checking a legacy SQLite file and accidentally advertising a healthy
+    # PostgreSQL deployment with an unverified audit ledger.
+    if postgres_enabled():
+        components["audit_chain"] = "unsupported_for_postgresql_runtime"
+        ready = False
+    else:
+        try:
+            audit_result = verify_audit_chain()
+            components["audit_chain"] = (
+                "ready" if audit_result.get("valid") else "unhealthy"
+            )
             if not audit_result.get("valid"):
                 ready = False
-    except (sqlite3.Error, OSError):
-        components["audit_chain"] = "unavailable"
-        ready = False
+        except (sqlite3.Error, OSError):
+            components["audit_chain"] = "unavailable"
+            ready = False
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0)) as client:
@@ -189,9 +202,11 @@ async def readiness():
             ready = False
 
     if not ready:
-        raise HTTPException(status_code=503, detail={"status": "not_ready", "components": components})
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "not_ready", "components": components},
+        )
     return {"status": "ready", "components": components}
-
 
 @app.get("/health")
 async def health():
