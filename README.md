@@ -133,3 +133,8 @@ Mission 010 adds a PKCE-based OIDC browser login, server-side HttpOnly sessions,
 ## Email invitations
 
 Mission 011 adds TLS-only SMTP invitation delivery and secure invitation-link acceptance after OIDC sign-in. See [Mission 011 email delivery](docs/MISSION_011_EMAIL_INVITATIONS.md).
+
+
+## Billing and usage
+
+Mission 012 adds Stripe Checkout/Portal, signed webhook handling, plan entitlements and quota reservation APIs. See [Mission 012 billing and usage](docs/MISSION_012_STRIPE_BILLING_AND_USAGE.md).
