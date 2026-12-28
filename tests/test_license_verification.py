@@ -3,11 +3,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from license_verification import LicenseError, verify_license_file
+from license_verification import LicenseError, enforce_agent_registration, verify_license_file
 
 
 def b64(value):
@@ -84,6 +85,53 @@ class LicenseVerificationTests(unittest.TestCase):
             self.write_license(self.claims | changes)
             with self.assertRaises(LicenseError):
                 verify_license_file(self.license_path, self.public_path, now=1500)
+
+
+    def test_registration_entitlement_blocks_invalid_license(self):
+        class UnusedDB:
+            def execute(self, query):
+                raise AssertionError("database count must not run for invalid license")
+        with patch("license_verification.license_status", return_value={"enforcement": True, "status": "invalid"}):
+            from fastapi import HTTPException
+            with self.assertRaises(HTTPException) as error:
+                enforce_agent_registration(UnusedDB())
+            self.assertEqual(error.exception.status_code, 503)
+
+    def test_registration_entitlement_enforces_feature_and_global_limit(self):
+        from fastapi import HTTPException
+        class CountDB:
+            def __init__(self, count):
+                self.count = count
+            def execute(self, query):
+                class Result:
+                    def __init__(self, count):
+                        self.count = count
+                    def fetchone(self):
+                        return {"total": self.count}
+                return Result(self.count)
+        license_claim = {"enforcement": True, "status": "active", "features": ["audit"], "max_agents": 1}
+        with patch("license_verification.license_status", return_value=license_claim):
+            with self.assertRaises(HTTPException) as error:
+                enforce_agent_registration(CountDB(0))
+            self.assertEqual(error.exception.status_code, 403)
+        license_claim["features"] = ["agent_identity"]
+        with patch("license_verification.license_status", return_value=license_claim):
+            with self.assertRaises(HTTPException) as error:
+                enforce_agent_registration(CountDB(1))
+            self.assertEqual(error.exception.status_code, 409)
+
+    def test_grace_period_keeps_agent_registration_available_below_limit(self):
+        class CountDB:
+            def execute(self, query):
+                class Result:
+                    def fetchone(self):
+                        return {"total": 0}
+                return Result()
+        with patch("license_verification.license_status", return_value={
+            "enforcement": True, "status": "grace",
+            "features": ["agent_identity"], "max_agents": 1,
+        }):
+            self.assertIsNone(enforce_agent_registration(CountDB()))
 
     def test_rejects_non_ed25519_public_key(self):
         from cryptography.hazmat.primitives.asymmetric import rsa
