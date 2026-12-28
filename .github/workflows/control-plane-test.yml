@@ -20,6 +20,8 @@ on:
       - "control_plane/email_delivery.py"
       - "control_plane/migrations/006_support_access.sql"
       - "control_plane/web/**"
+      - "deploy/helm/**"
+      - "tests/test_helm_deployment_contract.py"
       - "license_verifier.py"
       - "operator_tools/**"
       - "action_authorization.py"
@@ -40,6 +42,7 @@ on:
       - mission-013-gateway-usage-enforcement
       - mission-014-offline-self-hosted-licensing
       - mission-015-customer-controlled-support-access
+      - mission-016-kubernetes-deployment-package
 
 jobs:
   control-plane-contract:
@@ -51,8 +54,16 @@ jobs:
           python-version: "3.12"
       - name: Install control-plane runtime dependencies
         run: python -m pip install -r control_plane/requirements.txt
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
       - name: Validate service syntax
         run: python -m py_compile control_plane/app.py action_authorization.py main.py agent_identity.py tenant_control_plane.py license_verifier.py operator_tools/issue_license.py operator_tools/generate_license_keypair.py
+      - name: Lint and render Kubernetes Helm chart
+        run: |
+          helm lint deploy/helm/sovereign-trust-layer
+          helm template sovereign deploy/helm/sovereign-trust-layer --set ingress.apiHost=api.example.test --set ingress.consoleHost=console.example.test --set ingress.tls.secretName=ci-test-tls > /tmp/sovereign-trust-manifests.yaml
       - name: Validate isolated deployment configuration
         env:
           CP_DB_PASSWORD: local-ci-placeholder
@@ -82,3 +93,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_license_verifier.py" -v
       - name: Run customer support access contract tests
         run: python -m unittest discover -s tests -p "test_support_access_contract.py" -v
+      - name: Run Helm deployment contract tests
+        run: python -m unittest discover -s tests -p "test_helm_deployment_contract.py" -v
