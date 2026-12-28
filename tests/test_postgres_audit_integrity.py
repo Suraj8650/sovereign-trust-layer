@@ -27,6 +27,9 @@ class LivePostgresAuditTests(unittest.TestCase):
         try:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
+                "ALTER TABLE audit_events DISABLE TRIGGER audit_events_no_update_delete"
+            )
+            db.execute(
                 "UPDATE audit_events SET payload_json = ? WHERE event_seq = ?",
                 ('{"tampered":true}', first["event_seq"]),
             )
