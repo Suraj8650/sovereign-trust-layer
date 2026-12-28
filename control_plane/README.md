@@ -93,3 +93,21 @@ implicit TLS; other ports use STARTTLS with certificate verification. The
 invitation link uses the URL fragment so the one-time token is not sent in the
 initial HTTP request or ordinary referrer headers. Manual token display is
 development-only and unavailable in strict mode.
+
+
+## SaaS billing and usage
+
+For hosted SaaS set `DEPLOYMENT_MODE=saas` and configure Stripe server-side:
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_STARTER`,
+`STRIPE_PRICE_GROWTH`, `STRIPE_PRICE_ENTERPRISE`, HTTPS
+`STRIPE_SUCCESS_URL`, `STRIPE_CANCEL_URL`, `STRIPE_PORTAL_RETURN_URL`,
+and a separate `USAGE_INGESTION_KEY`. Strict SaaS startup fails when these
+values are incomplete. Use Stripe test mode and verify signed webhook delivery
+before enabling live mode.
+
+For customer-managed/self-hosted deployments set
+`DEPLOYMENT_MODE=self_hosted`; Stripe billing is optional. The control plane
+provides authenticated quota reservation and usage ingestion endpoints. The
+gateway execution pipeline still needs to call these endpoints for each
+billable action/API request before full metering enforcement can be claimed.
+Apply migration `005_billing_and_usage.sql` to existing databases.
