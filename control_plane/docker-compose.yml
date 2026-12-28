@@ -23,8 +23,8 @@ services:
 
   customer-control-plane:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: control_plane/Dockerfile
     environment:
       OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE}
