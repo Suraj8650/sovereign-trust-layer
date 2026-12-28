@@ -92,7 +92,7 @@ curl -i -X POST http://localhost:8000/v1/chat \
 
 ## API
 
-- `GET /health`
+- `GET /health` (liveness only)\n- `GET /ready` (SQLite integrity, audit-chain integrity, and OPA dependency readiness)
 - `POST /v1/chat` with `X-API-Key`, `jurisdiction`, and `prompt`.
 - `POST /v1/authorize` with `X-API-Key` and `X-Agent-Key`.
 - `POST /v1/execute/{authorization_id}` with `X-API-Key`, `X-Agent-Key`, and `Idempotency-Key`.
@@ -143,3 +143,10 @@ Mission 012 adds Stripe Checkout/Portal, signed webhook handling, plan entitleme
 ## Self-hosted licensing
 
 Mission 013 adds offline Ed25519 license verification, deployment binding, an explicit offline grace period, and a deployment-wide active-agent ceiling. Only the public verification key is installed with the gateway; the signing private key remains in a separate issuer environment. License expiry blocks new agent registration after grace but deliberately does not interrupt existing authorization or execution. See [Self-Hosted Licensing](docs/MISSION_013_SELF_HOSTED_LICENSING.md).
+
+
+## Deployment and recovery operations
+
+Mission 014 adds non-root gateway/control-plane containers, read-only runtime filesystems, reduced Linux capabilities, readiness healthchecks, a hardened self-hosted gateway Compose example, and verified backup/restore utilities for the current gateway SQLite database and the PostgreSQL customer control plane. See [Production Deployment and Operations](docs/MISSION_014_PRODUCTION_OPERATIONS.md).
+
+**Important database boundary:** the customer control plane uses PostgreSQL, but the Trust Gateway still uses SQLite. Treat the gateway as single-instance; no multi-replica SQLite deployment is supported. The backup tools and hardened container defaults are an operations foundation, not proof of production readiness. Gateway PostgreSQL migration, real infrastructure configuration, encrypted off-host backups, restore drills, external providers, monitoring, independent security review and a real deployment remain release gates.

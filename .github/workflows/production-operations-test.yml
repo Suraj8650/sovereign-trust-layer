@@ -1,0 +1,108 @@
+name: Production Operations Foundation
+
+on:
+  push:
+    branches:
+      - mission-014-production-operations-foundation
+  pull_request:
+    paths:
+      - "main.py"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "control_plane/Dockerfile"
+      - "control_plane/docker-compose.yml"
+      - "ops/**"
+      - "deploy/**"
+      - "tests/test_ops_backup.py"
+      - ".dockerignore"
+      - "control_plane/.dockerignore"
+      - "docs/MISSION_014_PRODUCTION_OPERATIONS.md"
+      - ".github/workflows/production-operations-test.yml"
+  workflow_dispatch:
+
+jobs:
+  operations-and-recovery:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gateway and control-plane dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r control_plane/requirements.txt
+      - name: Compile service and operations code
+        run: |
+          python -m py_compile main.py license_verification.py ops/gateway_sqlite_backup.py control_plane/app.py
+          sh -n ops/backup_control_plane.sh
+          sh -n ops/restore_control_plane.sh
+      - name: Test gateway backup, integrity verification and guarded restore
+        run: python -m unittest discover -s tests -p "test_ops_backup.py" -v
+      - name: Run audit integrity regression tests
+        run: python -m unittest discover -s tests -p "test_audit_integrity.py" -v
+      - name: Run external audit anchoring regression tests
+        run: python -m unittest discover -s tests -p "test_audit_anchoring.py" -v
+      - name: Run self-hosted licensing regression tests
+        run: python -m unittest discover -s tests -p "test_license_verification.py" -v
+      - name: Run customer control-plane contract tests
+        run: python -m unittest discover -s tests -p "test_control_plane_contract.py" -v
+      - name: Run invitation email delivery regression tests
+        run: python -m unittest discover -s tests -p "test_email_delivery.py" -v
+      - name: Run billing security regression tests
+        run: python -m unittest discover -s tests -p "test_billing_security.py" -v
+      - name: Run public website regression tests
+        run: python -m unittest discover -s tests -p "test_public_website.py" -v
+      - name: Validate local Compose configuration
+        run: docker compose config --quiet
+      - name: Validate control-plane Compose configuration
+        env:
+          CP_DB_PASSWORD: ci-placeholder-password
+          OIDC_ISSUER: https://identity.example.invalid/
+          OIDC_AUDIENCE: sovereign-control-plane
+          OIDC_JWKS_URL: https://identity.example.invalid/.well-known/jwks.json
+          DEPLOYMENT_MODE: self_hosted
+        run: docker compose -f control_plane/docker-compose.yml config --quiet
+      - name: Validate hardened self-hosted Compose configuration
+        env:
+          AI_URL: https://ai.example.invalid
+          MASTER_ADMIN_KEY: ci-master-placeholder
+          GATEWAY_PROVISIONING_KEY: ci-provision-placeholder
+          LICENSE_FILE_SOURCE: /tmp/ci-license.json
+          LICENSE_PUBLIC_KEY_FILE_SOURCE: /tmp/ci-license-public.pem
+        run: |
+          touch /tmp/ci-license.json /tmp/ci-license-public.pem
+          docker compose -f deploy/gateway.production.compose.yml config --quiet
+      - name: Build hardened gateway image
+        run: docker build -t sovereign-trust-gateway:mission-014 .
+      - name: Build hardened control-plane image
+        run: docker build -t sovereign-trust-control-plane:mission-014 -f control_plane/Dockerfile control_plane
+      - name: Start hardened local gateway stack
+        run: docker compose up --build -d
+      - name: Verify non-root gateway and readiness
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/ready >/tmp/gateway-ready.json; then
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/gateway-ready.json
+          grep -q '"status":"ready"' /tmp/gateway-ready.json
+          test "$(docker compose exec -T gateway id -u | tr -d '\r')" = "10001"
+      - name: Verify readiness fails when OPA is unavailable
+        run: |
+          docker compose stop opa
+          CODE=$(curl -s -o /tmp/gateway-not-ready.json -w "%{http_code}" http://127.0.0.1:8000/ready)
+          test "$CODE" = "503"
+          docker compose start opa
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8000/ready >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Stop local stack
+        if: always()
+        run: docker compose down -v
