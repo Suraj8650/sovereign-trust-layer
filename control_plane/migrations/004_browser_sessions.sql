@@ -1,3 +1,5 @@
+ALTER TABLE cp_users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE TABLE IF NOT EXISTS cp_oauth_states (
     state_hash TEXT PRIMARY KEY,
     nonce TEXT NOT NULL,
