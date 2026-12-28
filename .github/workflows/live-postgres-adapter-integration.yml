@@ -1,0 +1,49 @@
+name: Live PostgreSQL Adapter Integration
+
+on:
+  push:
+    branches:
+      - mission-016-postgresql-runtime-conversion
+  pull_request:
+    branches:
+      - mission-016-postgresql-runtime-conversion
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: trust_test
+          POSTGRES_USER: trust_test
+          POSTGRES_PASSWORD: trust_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trust_test -d trust_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@localhost:5432/trust_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install gateway dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Apply reviewed PostgreSQL gateway schema
+        run: psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/001_gateway_schema.sql
+        env:
+          PGPASSWORD: trust_test_password
+      - name: Compile adapter and integration tests
+        run: python -m py_compile gateway_database.py tests/test_postgres_live_integration.py
+      - name: Test real PostgreSQL connection, transaction lock and schema
+        run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
