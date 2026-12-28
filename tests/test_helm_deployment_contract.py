@@ -28,6 +28,15 @@ class HelmDeploymentContractTests(unittest.TestCase):
         self.assertIn("NetworkPolicy", network)
         self.assertIn("externalEgressCIDRs", values)
 
+    def test_monitoring_scrapes_are_authenticated_and_alerts_are_optional(self):
+        values = (CHART / "values.yaml").read_text(encoding="utf-8")
+        gateway_sm = (CHART / "templates" / "gateway-servicemonitor.yaml").read_text(encoding="utf-8")
+        rule = (CHART / "templates" / "prometheus-rule.yaml").read_text(encoding="utf-8")
+        self.assertIn("tokenSecretName: sovereign-trust-metrics", values)
+        self.assertIn("type: Bearer", gateway_sm)
+        self.assertIn("stl_usage_metering_failures_total", rule)
+        self.assertIn("stl_audit_chain_verifications_total", rule)
+
     def test_customer_database_is_external_and_containers_are_non_root(self):
         values = (CHART / "values.yaml").read_text(encoding="utf-8")
         cp_deployment = (CHART / "templates" / "control-plane-deployment.yaml").read_text(encoding="utf-8")
