@@ -17,6 +17,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    networks:
+      - trust-internal
     restart: unless-stopped
 
   customer-control-plane:
@@ -46,7 +48,7 @@ services:
       GATEWAY_URL: ${GATEWAY_URL:-}
       GATEWAY_PROVISIONING_KEY: ${GATEWAY_PROVISIONING_KEY:-}
       GATEWAY_CREDENTIAL_ENCRYPTION_KEY: ${GATEWAY_CREDENTIAL_ENCRYPTION_KEY:-}
-      GATEWAY_ALLOW_HTTP: "false"
+      GATEWAY_ALLOW_HTTP: ${GATEWAY_ALLOW_HTTP:-false}
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-saas}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -62,7 +64,14 @@ services:
     depends_on:
       control-plane-db:
         condition: service_healthy
+    networks:
+      - trust-internal
     restart: unless-stopped
 
 volumes:
   control-plane-db-data:
+
+networks:
+  trust-internal:
+    external: true
+    name: sovereign-trust-internal
