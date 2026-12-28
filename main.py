@@ -17,12 +17,14 @@ from agent_identity import (
 )
 from tenant_control_plane import (
     router as tenant_control_plane_router,
+    authenticate_master,
 )
 from tenant_credential_admin import (
     router as tenant_credential_admin_router,
 )
 
 from identity_auth import authenticate_tenant
+from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
     version="0.5.0"
@@ -36,6 +38,9 @@ app.include_router(tenant_credential_admin_router)
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
+
+# Initialize the authoritative hash-chained ledger before serving requests.
+initialize_audit_store()
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
@@ -56,11 +61,28 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
         "reason": reason
     }
 
+    # The SQLite hash chain is authoritative; JSONL remains a convenience export.
+    record_audit_event("chat.decision", tenant_id, "gateway", record)
+
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     with path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(record) + "\n")
+
+
+@app.get("/v1/audit/verify")
+def verify_audit_endpoint(
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    authenticate_master(x_master_key)
+    result = verify_audit_chain()
+    if not result["valid"]:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Audit integrity verification failed.", **result},
+        )
+    return {"status": "verified", **result}
 
 
 @app.get("/health")
