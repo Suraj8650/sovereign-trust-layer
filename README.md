@@ -138,3 +138,8 @@ Mission 011 adds TLS-only SMTP invitation delivery and secure invitation-link ac
 ## Billing and usage
 
 Mission 012 adds Stripe Checkout/Portal, signed webhook handling, plan entitlements and quota reservation APIs. See [Mission 012 billing and usage](docs/MISSION_012_STRIPE_BILLING_AND_USAGE.md).
+
+
+## Gateway usage enforcement
+
+Mission 013 connects gateway action execution to customer plan quota reservations and usage ingestion, with fail-closed enforcement for provisioned SaaS tenants. See [Mission 013 usage enforcement](docs/MISSION_013_GATEWAY_USAGE_ENFORCEMENT.md).
