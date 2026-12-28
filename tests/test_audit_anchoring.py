@@ -87,6 +87,12 @@ class ExternalAnchorTests(unittest.TestCase):
             self.assertEqual(
                 request.headers["Authorization"], "Bearer test-only-token"
             )
+            self.assertEqual(
+                request.headers["Idempotency-Key"],
+                __import__("hashlib").sha256(
+                    audit_integrity.canonical_json(checkpoint).encode("utf-8")
+                ).hexdigest(),
+            )
             self.assertEqual(json.loads(request.content)["checkpoint"], checkpoint)
             return httpx.Response(201, json=receipt)
 
