@@ -58,6 +58,7 @@ SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "t
 SESSION_COOKIE_NAME = "st_session"
 CSRF_COOKIE_NAME = "st_csrf"
 SESSION_TTL_HOURS = 8
+DEPLOYMENT_MODE = os.getenv("DEPLOYMENT_MODE", "self_hosted").strip().lower()
 ALLOWED_ALGORITHMS = ["RS256"]
 bearer = HTTPBearer(auto_error=False)
 app = FastAPI(title="Sovereign Trust Customer Control Plane", version=APP_VERSION)
@@ -320,6 +321,15 @@ def enforce_usage_quota(conn, organization_id, metric, quantity=1):
 def require_usage_service_key(value):
     if not USAGE_INGESTION_KEY or not value or not secrets.compare_digest(value, USAGE_INGESTION_KEY):
         raise HTTPException(status_code=401, detail="Invalid usage ingestion credential.")
+
+
+def stripe_configuration_ready():
+    urls = (STRIPE_SUCCESS_URL, STRIPE_CANCEL_URL, STRIPE_PORTAL_RETURN_URL)
+    return bool(
+        STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and STRIPE_PRICE_STARTER
+        and STRIPE_PRICE_GROWTH and STRIPE_PRICE_ENTERPRISE and USAGE_INGESTION_KEY
+        and all(urlparse(url).scheme == "https" and urlparse(url).hostname for url in urls)
+    )
 
 
 def stripe_plan_price(plan):
@@ -1335,3 +1345,7 @@ def validate_configuration():
             raise RuntimeError("OIDC client ID/secret, authorization/token endpoints and redirect URI are required.")
         if invitation_delivery_mode() != "smtp" or not smtp_configuration_ready():
             raise RuntimeError("Strict mode requires fully configured TLS SMTP invitation delivery.")
+        if DEPLOYMENT_MODE not in {"saas", "self_hosted"}:
+            raise RuntimeError("DEPLOYMENT_MODE must be saas or self_hosted.")
+        if DEPLOYMENT_MODE == "saas" and not stripe_configuration_ready():
+            raise RuntimeError("SaaS mode requires Stripe keys, webhook secret, all plan price IDs, HTTPS return URLs and usage ingestion key.")
