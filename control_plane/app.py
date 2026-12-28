@@ -1049,14 +1049,21 @@ def stripe_organization_id(conn, obj):
     customer_id = obj.get("customer")
     if isinstance(customer_id, dict):
         customer_id = customer_id.get("id")
-    row = conn.execute(
-        """SELECT organization_id FROM cp_subscriptions
-           WHERE (%s IS NOT NULL AND stripe_subscription_id = %s)
-              OR (%s IS NOT NULL AND stripe_customer_id = %s)
-           LIMIT 1""",
-        (subscription_id, subscription_id, customer_id, customer_id),
-    ).fetchone()
-    return row["organization_id"] if row else None
+    if subscription_id:
+        row = conn.execute(
+            "SELECT organization_id FROM cp_subscriptions WHERE stripe_subscription_id = %s",
+            (subscription_id,),
+        ).fetchone()
+        if row:
+            return row["organization_id"]
+    if customer_id:
+        row = conn.execute(
+            "SELECT organization_id FROM cp_subscriptions WHERE stripe_customer_id = %s LIMIT 1",
+            (customer_id,),
+        ).fetchone()
+        if row:
+            return row["organization_id"]
+    return None
 
 
 def process_stripe_event(conn, event):
@@ -1315,6 +1322,8 @@ async def stripe_webhook(request: Request):
     if not STRIPE_WEBHOOK_SECRET:
         raise HTTPException(status_code=503, detail="Stripe webhook is not configured.")
     payload = await request.body()
+    if len(payload) > 1048576:
+        raise HTTPException(status_code=413, detail="Stripe event payload is too large.")
     signature = request.headers.get("stripe-signature", "")
     if not verify_stripe_signature(payload, signature, STRIPE_WEBHOOK_SECRET):
         raise HTTPException(status_code=400, detail="Invalid Stripe webhook signature.")
