@@ -81,6 +81,10 @@ Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, 
 - `POST /v1/approvals/{approval_id}/decision` with `X-Approver-Key`.
 - Demo jurisdiction labels: `IN-DPDP`, `EU-GDPR`.
 
+## Audit integrity
+
+Security-relevant events are recorded in an append-only, hash-chained SQLite audit ledger. Verify the chain with `GET /v1/audit/verify` using the control-plane master key. See [Audit Integrity and Resilience](docs/AUDIT_INTEGRITY.md) for the coverage, verification behavior, and important limitations. The local hash chain detects edits and truncation while its stored head remains intact; it is not externally anchored and is not production-grade immutable storage.
+
 ## Known limitations
 - Keyword-based sensitive-data detection is deliberately basic, not a complete PII detector.
 - Local Compose enables legacy demo keys for compatibility. Production deployments must leave `ALLOW_LEGACY_ENV_CREDENTIALS` unset or set it to `false`, configure a strong `MASTER_ADMIN_KEY` through a secret manager, and use database-managed credentials.
