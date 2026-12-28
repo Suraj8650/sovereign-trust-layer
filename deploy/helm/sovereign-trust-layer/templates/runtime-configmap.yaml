@@ -19,6 +19,7 @@ data:
   USAGE_ALLOW_HTTP: {{ .Values.gateway.env.usageAllowHttp | quote }}
   USAGE_API_URL: {{ printf "https://%s" .Values.ingress.consoleHost | quote }}
   CONTROL_PLANE_STRICT_STARTUP: {{ .Values.controlPlane.env.strictStartup | quote }}
+  SESSION_COOKIE_SECURE: "true"
   INVITATION_DELIVERY_MODE: {{ .Values.controlPlane.env.invitationDeliveryMode | quote }}
   GATEWAY_ALLOW_HTTP: {{ .Values.controlPlane.env.gatewayAllowHttp | quote }}
   GATEWAY_URL: {{ printf "https://%s" .Values.ingress.apiHost | quote }}
