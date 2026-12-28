@@ -457,7 +457,10 @@ def list_security_events(organization_id: uuid.UUID, limit: int = 50, identity=D
 
 @app.post("/v1/organizations/{organization_id}/provision", status_code=status.HTTP_201_CREATED)
 def provision_gateway_tenant(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    cipher = gateway_fernet()
     with db_connection() as conn:
+        # Serialize provisioning/rotation for this organization across concurrent requests.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(organization_id),))
         require_membership(conn, organization_id, identity, {"owner", "admin"})
         existing = conn.execute(
             "SELECT tenant_id, status FROM cp_gateway_tenants WHERE organization_id = %s",
@@ -469,27 +472,25 @@ def provision_gateway_tenant(organization_id: uuid.UUID, identity=Depends(verifi
             "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
             (organization_id,),
         ).fetchone()
-    if organization is None or organization["status"] != "active":
-        raise HTTPException(status_code=404, detail="Active organization not found.")
-    gateway_tenant_id = "org_" + organization_id.hex
-    gateway_result = gateway_request(
-        "POST", "/v1/internal/provisioning/tenants", provisioning=True,
-        payload={
-            "organization_id": str(organization_id),
-            "tenant_id": gateway_tenant_id,
-            "display_name": organization["name"],
-            "approver_id": "organization-approver",
-        },
-    )
-    credentials = gateway_result.get("credentials") or {}
-    tenant_key = credentials.get("tenant_api_key")
-    approver_key = credentials.get("approver_api_key")
-    if not isinstance(tenant_key, str) or not isinstance(approver_key, str):
-        raise HTTPException(status_code=502, detail="Gateway provisioning response is incomplete.")
-    cipher = gateway_fernet()
-    encrypted_tenant = cipher.encrypt(tenant_key.encode("utf-8")).decode("ascii")
-    encrypted_approver = cipher.encrypt(approver_key.encode("utf-8")).decode("ascii")
-    with db_connection() as conn:
+        if organization is None or organization["status"] != "active":
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        gateway_tenant_id = "org_" + organization_id.hex
+        gateway_result = gateway_request(
+            "POST", "/v1/internal/provisioning/tenants", provisioning=True,
+            payload={
+                "organization_id": str(organization_id),
+                "tenant_id": gateway_tenant_id,
+                "display_name": organization["name"],
+                "approver_id": "organization-approver",
+            },
+        )
+        credentials = gateway_result.get("credentials") or {}
+        tenant_key = credentials.get("tenant_api_key")
+        approver_key = credentials.get("approver_api_key")
+        if not isinstance(tenant_key, str) or not isinstance(approver_key, str):
+            raise HTTPException(status_code=502, detail="Gateway provisioning response is incomplete.")
+        encrypted_tenant = cipher.encrypt(tenant_key.encode("utf-8")).decode("ascii")
+        encrypted_approver = cipher.encrypt(approver_key.encode("utf-8")).decode("ascii")
         conn.execute(
             """INSERT INTO cp_gateway_tenants
                (organization_id, tenant_id, encrypted_tenant_key, encrypted_approver_key, status)
