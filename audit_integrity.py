@@ -65,6 +65,10 @@ def initialize_audit_schema(db):
         )
     """)
     db.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_anchor_sequence_unique
+        ON audit_anchor_receipts (sequence_number)
+    """)
+    db.execute("""
         INSERT OR IGNORE INTO audit_chain_state
             (singleton_id, last_seq, head_hash)
         VALUES (1, 0, ?)
