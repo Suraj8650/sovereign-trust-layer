@@ -59,7 +59,7 @@ SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "t
 SESSION_COOKIE_NAME = "st_session"
 CSRF_COOKIE_NAME = "st_csrf"
 SESSION_TTL_HOURS = 8
-DEPLOYMENT_MODE = os.getenv("DEPLOYMENT_MODE", "self_hosted").strip().lower()
+DEPLOYMENT_MODE = os.getenv("DEPLOYMENT_MODE", "saas").strip().lower()
 ALLOWED_ALGORITHMS = ["RS256"]
 bearer = HTTPBearer(auto_error=False)
 app = FastAPI(title="Sovereign Trust Customer Control Plane", version=APP_VERSION)
