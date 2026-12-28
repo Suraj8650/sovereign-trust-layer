@@ -27,6 +27,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from cryptography.fernet import Fernet, InvalidToken
 from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, smtp_configuration_ready
+from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -44,6 +45,15 @@ OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
 OIDC_AUTHORIZATION_ENDPOINT = os.getenv("OIDC_AUTHORIZATION_ENDPOINT", "")
 OIDC_TOKEN_ENDPOINT = os.getenv("OIDC_TOKEN_ENDPOINT", "")
 OIDC_REDIRECT_URI = os.getenv("OIDC_REDIRECT_URI", "")
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+STRIPE_PRICE_STARTER = os.getenv("STRIPE_PRICE_STARTER", "")
+STRIPE_PRICE_GROWTH = os.getenv("STRIPE_PRICE_GROWTH", "")
+STRIPE_PRICE_ENTERPRISE = os.getenv("STRIPE_PRICE_ENTERPRISE", "")
+STRIPE_SUCCESS_URL = os.getenv("STRIPE_SUCCESS_URL", "")
+STRIPE_CANCEL_URL = os.getenv("STRIPE_CANCEL_URL", "")
+STRIPE_PORTAL_RETURN_URL = os.getenv("STRIPE_PORTAL_RETURN_URL", "")
+USAGE_INGESTION_KEY = os.getenv("USAGE_INGESTION_KEY", "")
 SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true"
 SESSION_COOKIE_NAME = "st_session"
 CSRF_COOKIE_NAME = "st_csrf"
@@ -84,6 +94,36 @@ class PermissionCreate(BaseModel):
     action: str = Field(min_length=1, max_length=128)
     resource: str = Field(min_length=1, max_length=512)
     allow_high_risk: bool = False
+
+
+class CheckoutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan: str = Field(pattern=r"^(starter|growth|enterprise)$")
+    request_id: uuid.UUID
+
+
+class UsageIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_id: uuid.UUID
+    organization_id: uuid.UUID
+    metric: str = Field(pattern=r"^(agent_actions|api_requests|agents_registered)$")
+    quantity: int = Field(gt=0, le=1000000)
+    source: str = Field(default="gateway", min_length=1, max_length=64)
+
+
+class UsageAuthorizeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: uuid.UUID
+    metric: str = Field(pattern=r"^(agent_actions|api_requests|agents_registered)$")
+    quantity: int = Field(default=1, gt=0, le=1000000)
+
+
+PLAN_LIMITS = {
+    "free": {"agents_registered": 3, "agent_actions": 1000, "api_requests": 10000},
+    "starter": {"agents_registered": 10, "agent_actions": 10000, "api_requests": 100000},
+    "growth": {"agents_registered": 100, "agent_actions": 1000000, "api_requests": 10000000},
+    "enterprise": {"agents_registered": 10000, "agent_actions": 100000000, "api_requests": 1000000000},
+}
 
 
 def configuration_ready():
@@ -233,6 +273,64 @@ def organization_gateway_credentials(conn, organization_id):
     except (InvalidToken, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=503, detail="Stored gateway credentials cannot be decrypted.") from exc
     return row["tenant_id"], tenant_key, approver_key
+
+
+def active_plan(conn, organization_id):
+    row = conn.execute(
+        "SELECT plan, status FROM cp_subscriptions WHERE organization_id = %s",
+        (organization_id,),
+    ).fetchone()
+    if row is None or row["status"] not in {"active", "trialing"}:
+        return "free"
+    return row["plan"]
+
+
+def usage_snapshot(conn, organization_id, plan=None):
+    selected_plan = plan or active_plan(conn, organization_id)
+    rows = conn.execute(
+        """SELECT metric, COALESCE(SUM(quantity), 0) AS used
+           FROM cp_usage_events
+           WHERE organization_id = %s
+             AND occurred_at >= date_trunc('month', NOW())
+           GROUP BY metric""",
+        (organization_id,),
+    ).fetchall()
+    used = {row["metric"]: int(row["used"]) for row in rows}
+    limits = PLAN_LIMITS[selected_plan]
+    return {
+        metric: {"used": used.get(metric, 0), "limit": limit,
+                 "remaining": max(0, limit - used.get(metric, 0))}
+        for metric, limit in limits.items()
+    }
+
+
+def enforce_usage_quota(conn, organization_id, metric, quantity=1):
+    plan = active_plan(conn, organization_id)
+    snapshot = usage_snapshot(conn, organization_id, plan)
+    item = snapshot[metric]
+    if item["used"] + quantity > item["limit"]:
+        raise HTTPException(
+            status_code=429,
+            detail={"message": "Organization usage quota reached.", "plan": plan,
+                    "metric": metric, **item},
+        )
+    return plan
+
+
+def require_usage_service_key(value):
+    if not USAGE_INGESTION_KEY or not value or not secrets.compare_digest(value, USAGE_INGESTION_KEY):
+        raise HTTPException(status_code=401, detail="Invalid usage ingestion credential.")
+
+
+def stripe_plan_price(plan):
+    price = {
+        "starter": STRIPE_PRICE_STARTER,
+        "growth": STRIPE_PRICE_GROWTH,
+        "enterprise": STRIPE_PRICE_ENTERPRISE,
+    }.get(plan)
+    if not price or not STRIPE_SECRET_KEY:
+        raise HTTPException(status_code=503, detail="Stripe billing is not configured for this plan.")
+    return price
 
 
 def ensure_user(conn, identity):
