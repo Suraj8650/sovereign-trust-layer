@@ -28,6 +28,8 @@ class GatewayUsageMeteringContractTests(unittest.TestCase):
         self.assertIn("pg_advisory_xact_lock", control_source)
         self.assertIn("sovereign-trust-internal", gateway_compose)
         self.assertIn("sovereign-trust-internal", control_compose)
+        self.assertIn("control-plane-private", control_compose)
+        self.assertIn("internal: true", control_compose)
 
 
 if __name__ == "__main__":
