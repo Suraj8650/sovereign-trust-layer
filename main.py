@@ -3,11 +3,13 @@ import json
 import os
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from action_authorization import (
@@ -27,6 +29,7 @@ from tenant_credential_admin import (
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 from license_verifier import LicenseValidationError, license_status, require_license_feature, validate_license_startup
+from metrics_support import CONTENT_TYPE_LATEST, HTTP_DURATION, HTTP_REQUESTS, metrics_payload, observe_request
 from audit_anchoring import (
     AnchorConfigurationError,
     AnchorVerificationError,
@@ -158,6 +161,33 @@ def verify_external_audit_checkpoint(
             status_code=502,
             detail="External audit anchor service is unavailable.",
         ) from exc
+
+
+@app.middleware("http")
+async def gateway_metrics_middleware(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    observe_request("trust_gateway", request, response, time.perf_counter() - started)
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+def gateway_metrics():
+    return Response(content=metrics_payload(), media_type=CONTENT_TYPE_LATEST,
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/ready")
+async def readiness():
+    try:
+        with sqlite3.connect(os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"), timeout=1.0) as db:
+            db.execute("SELECT 1").fetchone()
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            response = await client.get(OPA_URL + "/health")
+            response.raise_for_status()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Gateway dependencies are not ready.") from exc
+    return {"status": "ready", "service": "trust-gateway"}
 
 
 @app.get("/health")
