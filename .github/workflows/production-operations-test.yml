@@ -41,6 +41,20 @@ jobs:
           sh -n ops/restore_control_plane.sh
       - name: Test gateway backup, integrity verification and guarded restore
         run: python -m unittest discover -s tests -p "test_ops_backup.py" -v
+      - name: Run audit integrity regression tests
+        run: python -m unittest discover -s tests -p "test_audit_integrity.py" -v
+      - name: Run external audit anchoring regression tests
+        run: python -m unittest discover -s tests -p "test_audit_anchoring.py" -v
+      - name: Run self-hosted licensing regression tests
+        run: python -m unittest discover -s tests -p "test_license_verification.py" -v
+      - name: Run customer control-plane contract tests
+        run: python -m unittest discover -s tests -p "test_control_plane_contract.py" -v
+      - name: Run invitation email delivery regression tests
+        run: python -m unittest discover -s tests -p "test_email_delivery.py" -v
+      - name: Run billing security regression tests
+        run: python -m unittest discover -s tests -p "test_billing_security.py" -v
+      - name: Run public website regression tests
+        run: python -m unittest discover -s tests -p "test_public_website.py" -v
       - name: Validate local Compose configuration
         run: docker compose config --quiet
       - name: Validate control-plane Compose configuration
