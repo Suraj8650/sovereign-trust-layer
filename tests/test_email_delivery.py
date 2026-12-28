@@ -6,6 +6,7 @@ from control_plane.email_delivery import (
     EmailDeliveryError,
     send_invitation_email,
     smtp_configuration_ready,
+    send_support_invitation_email,
 )
 
 
@@ -45,6 +46,22 @@ class InvitationEmailDeliveryTests(unittest.TestCase):
                 self.assertNotIn("secret-one-time-token", message["Subject"])
                 self.assertNotIn("secret-one-time-token", message["To"])
                 self.assertIn("#invite=secret-one-time-token", message.get_content())
+
+    def test_support_invitation_uses_tls_and_contains_only_approved_scopes(self):
+        with patch.dict(os.environ, SMTP_ENV, clear=True):
+            with patch("control_plane.email_delivery.smtplib.SMTP") as smtp:
+                server = smtp.return_value.__enter__.return_value
+                send_support_invitation_email(
+                    "support@example.test", "Example Org",
+                    ["read_health", "read_security_events"],
+                    "2027-01-01T12:00:00+00:00", "support-one-time-token"
+                )
+                server.starttls.assert_called_once()
+                message = server.send_message.call_args.args[0]
+                self.assertIn("#support=support-one-time-token", message.get_content())
+                self.assertIn("read_health, read_security_events", message.get_content())
+                self.assertNotIn("support-one-time-token", message["Subject"])
+                self.assertNotIn("support-one-time-token", message["To"])
 
     def test_uses_implicit_tls_on_port_465(self):
         env = {**SMTP_ENV, "SMTP_PORT": "465"}

@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from cryptography.fernet import Fernet, InvalidToken
-from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, smtp_configuration_ready
+from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, send_support_invitation_email, smtp_configuration_ready
 from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
 from license_verifier import LicenseValidationError, enforce_license_limit, license_status, require_license_feature, validate_license_startup
 from pydantic import BaseModel, ConfigDict, Field
@@ -96,6 +96,18 @@ class PermissionCreate(BaseModel):
     action: str = Field(min_length=1, max_length=128)
     resource: str = Field(min_length=1, max_length=512)
     allow_high_risk: bool = False
+
+
+class SupportGrantCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    email: str = Field(min_length=5, max_length=320)
+    scopes: list[str] = Field(min_length=1, max_length=3)
+    expires_in_minutes: int = Field(default=240, ge=15, le=480)
+
+
+class SupportGrantAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=256)
 
 
 class CheckoutRequest(BaseModel):
@@ -371,6 +383,34 @@ def record_security_event(conn, organization_id, identity, event_type, outcome="
            VALUES (%s, %s, %s, %s, %s, %s)""",
         (uuid.uuid4(), organization_id, identity["issuer"], identity["subject"], event_type, outcome),
     )
+
+
+def require_support_scope(conn, organization_id, identity, required_scope):
+    grant = conn.execute(
+        """SELECT grant_id, scopes FROM cp_support_grants
+           WHERE organization_id = %s AND support_issuer = %s AND support_subject = %s
+             AND status = 'active' AND expires_at > NOW()
+           ORDER BY expires_at DESC LIMIT 1""",
+        (organization_id, identity["issuer"], identity["subject"]),
+    ).fetchone()
+    if grant is None:
+        raise HTTPException(status_code=403, detail="No active customer-approved support grant.")
+    scopes = grant["scopes"]
+    if isinstance(scopes, str):
+        scopes = json.loads(scopes)
+    if required_scope not in scopes:
+        raise HTTPException(status_code=403, detail="This support grant does not include the requested read scope.")
+    recent_reads = conn.execute(
+        """SELECT COUNT(*) AS total FROM cp_security_events
+           WHERE organization_id = %s AND actor_issuer = %s AND actor_subject = %s
+             AND event_type LIKE 'support.read.%%'
+             AND created_at > NOW() - INTERVAL '1 minute'""",
+        (organization_id, identity["issuer"], identity["subject"]),
+    ).fetchone()["total"]
+    if recent_reads >= 60:
+        raise HTTPException(status_code=429, detail="Support read rate limit reached.")
+    record_security_event(conn, organization_id, identity, "support.read." + required_scope)
+    return grant["grant_id"]
 
 
 def require_membership(conn, org_id, identity, allowed_roles):
@@ -666,6 +706,205 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
             (organization_id,),
         ).fetchall()
     return {"members": rows}
+
+
+@app.post("/v1/organizations/{organization_id}/support-grants", status_code=status.HTTP_201_CREATED)
+def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate, identity=Depends(verified_identity)):
+    require_license_feature("team_management", allow_grace=False)
+    email = request.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=422, detail="A valid support email address is required.")
+    allowed_scopes = {"read_health", "read_agent_metadata", "read_security_events"}
+    scopes = list(dict.fromkeys(request.scopes))
+    if not scopes or any(scope not in allowed_scopes for scope in scopes):
+        raise HTTPException(status_code=422, detail="Support scopes must be selected from the approved read-only scope list.")
+    mode = invitation_delivery_mode()
+    if mode not in {"smtp", "manual"}:
+        raise HTTPException(status_code=503, detail="Support invitation delivery mode is invalid.")
+    if mode == "manual" and os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true":
+        raise HTTPException(status_code=503, detail="Manual support invitations are disabled in strict mode.")
+    grant_id = uuid.uuid4()
+    token = secrets.token_urlsafe(40)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=request.expires_in_minutes)
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner"})
+        organization = conn.execute(
+            "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if organization is None or organization["status"] != "active":
+            raise HTTPException(status_code=404, detail="Active organization not found.")
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (str(organization_id) + ":support-grants",),
+        )
+        existing_grant = conn.execute(
+            """SELECT grant_id FROM cp_support_grants
+               WHERE organization_id = %s AND email = %s
+                 AND status IN ('pending', 'active') AND expires_at > NOW()
+               LIMIT 1""",
+            (organization_id, email),
+        ).fetchone()
+        if existing_grant:
+            raise HTTPException(status_code=409, detail="An unexpired support grant already exists for this email.")
+        active_grants = conn.execute(
+            """SELECT COUNT(*) AS total FROM cp_support_grants
+               WHERE organization_id = %s AND status IN ('pending', 'active')
+                 AND expires_at > NOW()""",
+            (organization_id,),
+        ).fetchone()["total"]
+        if active_grants >= 5:
+            raise HTTPException(status_code=429, detail="Organization support grant limit reached.")
+        try:
+            conn.execute(
+                """INSERT INTO cp_support_grants
+               (grant_id, organization_id, email, token_hash, scopes,
+                invited_by_issuer, invited_by_subject, status, expires_at)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, 'pending', %s)""",
+                (grant_id, organization_id, email, token_hash, json.dumps(scopes),
+                 identity["issuer"], identity["subject"], expires_at),
+            )
+        except psycopg.errors.UniqueViolation as exc:
+            raise HTTPException(status_code=409, detail="A pending support grant already exists for this email.") from exc
+        record_security_event(conn, organization_id, identity, "support.grant_created")
+        organization_name = organization["name"]
+    if mode == "smtp":
+        try:
+            send_support_invitation_email(email, organization_name, scopes, expires_at.isoformat(), token)
+        except EmailDeliveryError as exc:
+            with db_connection() as conn:
+                conn.execute(
+                    "UPDATE cp_support_grants SET status = 'revoked', revoked_at = NOW() WHERE grant_id = %s AND status = 'pending'",
+                    (grant_id,),
+                )
+                record_security_event(conn, organization_id, identity, "support.grant_delivery_failed", "failure")
+            raise HTTPException(status_code=502, detail="Support invitation email failed; the grant was revoked.") from exc
+        return {"grant_id": str(grant_id), "email": email, "scopes": scopes,
+                "status": "pending", "delivery": "email", "expires_at": expires_at.isoformat()}
+    return {"grant_id": str(grant_id), "email": email, "scopes": scopes,
+            "status": "pending", "delivery": "manual", "expires_at": expires_at.isoformat(),
+            "support_token": token}
+
+
+@app.get("/v1/organizations/{organization_id}/support-grants")
+def list_support_grants(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
+        rows = conn.execute(
+            """SELECT grant_id, email, scopes,
+                      CASE WHEN status IN ('pending', 'active') AND expires_at <= NOW()
+                           THEN 'expired' ELSE status END AS status,
+                      expires_at, accepted_at, revoked_at, created_at
+               FROM cp_support_grants WHERE organization_id = %s
+               ORDER BY created_at DESC LIMIT 100""",
+            (organization_id,),
+        ).fetchall()
+    return {"support_grants": rows}
+
+
+@app.delete("/v1/organizations/{organization_id}/support-grants/{grant_id}")
+def revoke_support_grant(organization_id: uuid.UUID, grant_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_membership(conn, organization_id, identity, {"owner"})
+        cursor = conn.execute(
+            """UPDATE cp_support_grants SET status = 'revoked', revoked_at = NOW()
+               WHERE grant_id = %s AND organization_id = %s AND status IN ('pending', 'active')""",
+            (grant_id, organization_id),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Active support grant not found.")
+        record_security_event(conn, organization_id, identity, "support.grant_revoked")
+    return {"grant_id": str(grant_id), "status": "revoked"}
+
+
+@app.post("/v1/support-grants/accept")
+def accept_support_grant(request: SupportGrantAccept, identity=Depends(verified_identity)):
+    if not identity.get("email_verified") or not identity.get("email"):
+        raise HTTPException(status_code=403, detail="A verified email address from the identity provider is required.")
+    token_hash = hashlib.sha256(request.token.encode("utf-8")).hexdigest()
+    with db_connection() as conn:
+        grant = conn.execute(
+            """SELECT grant_id, organization_id, email, scopes, status, expires_at
+               FROM cp_support_grants WHERE token_hash = %s FOR UPDATE""",
+            (token_hash,),
+        ).fetchone()
+        if grant is None:
+            raise HTTPException(status_code=404, detail="Support grant not found.")
+        if grant["status"] != "pending":
+            raise HTTPException(status_code=409, detail="Support grant is no longer pending.")
+        if grant["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=410, detail="Support grant has expired.")
+        if identity["email"].strip().lower() != grant["email"]:
+            raise HTTPException(status_code=403, detail="This support grant belongs to a different verified email address.")
+        conn.execute(
+            """UPDATE cp_support_grants SET status = 'active', accepted_at = NOW(),
+               support_issuer = %s, support_subject = %s WHERE grant_id = %s AND status = 'pending'""",
+            (identity["issuer"], identity["subject"], grant["grant_id"]),
+        )
+        record_security_event(conn, grant["organization_id"], identity, "support.grant_accepted")
+    scopes = grant["scopes"] if isinstance(grant["scopes"], list) else json.loads(grant["scopes"])
+    return {"grant_id": str(grant["grant_id"]), "organization_id": str(grant["organization_id"]),
+            "scopes": scopes, "status": "active", "expires_at": grant["expires_at"].isoformat()}
+
+
+@app.get("/v1/support/grants")
+def list_my_support_grants(identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        rows = conn.execute(
+            """SELECT g.grant_id, g.organization_id, o.name AS organization_name,
+                      g.scopes, g.expires_at
+               FROM cp_support_grants g
+               JOIN cp_organizations o ON o.organization_id = g.organization_id
+               WHERE g.support_issuer = %s AND g.support_subject = %s
+                 AND g.status = 'active' AND g.expires_at > NOW()
+               ORDER BY g.expires_at ASC""",
+            (identity["issuer"], identity["subject"]),
+        ).fetchall()
+    return {"support_grants": rows}
+
+
+@app.get("/v1/organizations/{organization_id}/support/summary")
+def support_read_summary(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_support_scope(conn, organization_id, identity, "read_health")
+        organization = conn.execute(
+            "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        gateway = conn.execute(
+            "SELECT status FROM cp_gateway_tenants WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+    return {"organization_name": organization["name"], "organization_status": organization["status"],
+            "gateway_status": gateway["status"] if gateway else "not_provisioned"}
+
+
+@app.get("/v1/organizations/{organization_id}/support/agents")
+def support_read_agents(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_support_scope(conn, organization_id, identity, "read_agent_metadata")
+        _, tenant_key, _ = organization_gateway_credentials(conn, organization_id)
+    result = gateway_request("GET", "/v1/agents", api_key=tenant_key)
+    agents = [
+        {key: agent.get(key) for key in ("agent_id", "display_name", "status", "created_at", "updated_at")}
+        for agent in result.get("agents", [])
+    ]
+    return {"agents": agents}
+
+
+@app.get("/v1/organizations/{organization_id}/support/security-events")
+def support_read_security_events(organization_id: uuid.UUID, identity=Depends(verified_identity)):
+    with db_connection() as conn:
+        require_support_scope(conn, organization_id, identity, "read_security_events")
+        rows = conn.execute(
+            """SELECT event_type, outcome, created_at FROM cp_security_events
+               WHERE organization_id = %s ORDER BY created_at DESC LIMIT 100""",
+            (organization_id,),
+        ).fetchall()
+    return {"events": rows}
 
 
 @app.post("/v1/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)

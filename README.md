@@ -148,3 +148,8 @@ Mission 013 connects gateway action execution to customer plan quota reservation
 ## Offline self-hosted licensing
 
 Mission 014 adds Ed25519-signed offline licenses, deployment binding, feature gates and capacity limits for self-hosted deployments. See [Mission 014 licensing](docs/MISSION_014_OFFLINE_SELF_HOSTED_LICENSING.md).
+
+
+## Customer-controlled support access
+
+Mission 015 adds time-limited, customer-approved, read-only support grants with verified-email acceptance, scoped data access, revocation and audit events. See [Mission 015 support access](docs/MISSION_015_CUSTOMER_CONTROLLED_SUPPORT_ACCESS.md).
