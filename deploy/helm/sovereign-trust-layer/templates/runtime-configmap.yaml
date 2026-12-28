@@ -12,7 +12,7 @@ metadata:
     {{- include "sovereign.labels" . | nindent 4 }}
 data:
   DEPLOYMENT_MODE: {{ .Values.deploymentMode | quote }}
-  OPA_URL: {{ printf "http://%s-opa:%v/v1/data/trust/decision" (include "sovereign.fullname" .) .Values.opa.service.port | quote }}
+  OPA_URL: {{ printf "http://%s-opa:%v" (include "sovereign.fullname" .) .Values.opa.service.port | quote }}
   APPROVAL_DB_PATH: {{ .Values.gateway.env.approvalDbPath | quote }}
   AUDIT_DB_PATH: {{ .Values.gateway.env.auditDbPath | quote }}
   ALLOW_LEGACY_ENV_CREDENTIALS: {{ .Values.gateway.env.allowLegacyEnvCredentials | quote }}
