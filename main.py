@@ -29,7 +29,7 @@ from tenant_credential_admin import (
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 from license_verifier import LicenseValidationError, license_status, require_license_feature, validate_license_startup
-from metrics_support import AUDIT_VERIFICATIONS, CONTENT_TYPE_LATEST, metrics_payload, observe_request
+from metrics_support import AUDIT_VERIFICATIONS, CONTENT_TYPE_LATEST, metrics_authorized, metrics_payload, observe_request
 from audit_anchoring import (
     AnchorConfigurationError,
     AnchorVerificationError,
@@ -172,7 +172,9 @@ async def gateway_metrics_middleware(request: Request, call_next):
 
 
 @app.get("/metrics", include_in_schema=False)
-def gateway_metrics():
+def gateway_metrics(authorization: str | None = Header(default=None)):
+    if not metrics_authorized(authorization):
+        raise HTTPException(status_code=404, detail="Not found.")
     return Response(content=metrics_payload(), media_type=CONTENT_TYPE_LATEST,
                     headers={"Cache-Control": "no-store"})
 
