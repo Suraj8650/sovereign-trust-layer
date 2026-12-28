@@ -59,9 +59,9 @@ def send_invitation_email(recipient, organization_name, role, token):
         message["To"] = recipient
         message["Subject"] = "Invitation to join " + safe_org_name
         message.set_content(
-            "You have been invited to join " + safe_org_name + " as " + role + ".\\n\\n"
-            "Accept this invitation by signing in with the invited email address:\\n"
-            + invitation_url + "\\n\\n"
+            "You have been invited to join " + safe_org_name + " as " + role + ".\n\n"
+            "Accept this invitation by signing in with the invited email address:\n"
+            + invitation_url + "\n\n"
             "This link expires in seven days and can be used once. "
             "If you were not expecting this invitation, you can ignore this email."
         )
