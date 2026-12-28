@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from cryptography.fernet import Fernet, InvalidToken
-from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, smtp_configuration_ready
+from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, send_support_invitation_email, smtp_configuration_ready
 from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
 from license_verifier import LicenseValidationError, enforce_license_limit, license_status, require_license_feature, validate_license_startup
 from pydantic import BaseModel, ConfigDict, Field
@@ -96,6 +96,18 @@ class PermissionCreate(BaseModel):
     action: str = Field(min_length=1, max_length=128)
     resource: str = Field(min_length=1, max_length=512)
     allow_high_risk: bool = False
+
+
+class SupportGrantCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    email: str = Field(min_length=5, max_length=320)
+    scopes: list[str] = Field(min_length=1, max_length=3)
+    expires_in_minutes: int = Field(default=240, ge=15, le=480)
+
+
+class SupportGrantAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=256)
 
 
 class CheckoutRequest(BaseModel):
