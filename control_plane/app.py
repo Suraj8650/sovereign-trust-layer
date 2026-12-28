@@ -269,6 +269,171 @@ def require_membership(conn, org_id, identity, allowed_roles):
     return row["role"]
 
 
+def browser_login_configuration_ready():
+    return bool(
+        configuration_ready() and OIDC_CLIENT_ID and OIDC_CLIENT_SECRET
+        and OIDC_AUTHORIZATION_ENDPOINT and OIDC_TOKEN_ENDPOINT and OIDC_REDIRECT_URI
+    )
+
+
+def secure_oidc_url(value):
+    parsed = urlparse(value)
+    if parsed.scheme == "https" and parsed.hostname:
+        return True
+    return (
+        not SESSION_COOKIE_SECURE
+        and parsed.scheme == "http"
+        and parsed.hostname in {"localhost", "127.0.0.1"}
+    )
+
+
+@app.get("/auth/login")
+def browser_login():
+    if not browser_login_configuration_ready():
+        raise HTTPException(status_code=503, detail="Browser OIDC login is not configured.")
+    if not all(secure_oidc_url(url) for url in (
+        OIDC_AUTHORIZATION_ENDPOINT, OIDC_TOKEN_ENDPOINT, OIDC_REDIRECT_URI
+    )):
+        raise HTTPException(status_code=503, detail="OIDC endpoints and redirect URI must use HTTPS.")
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).rstrip(b"=").decode("ascii")
+    with db_connection() as conn:
+        conn.execute(
+            """INSERT INTO cp_oauth_states (state_hash, nonce, pkce_verifier, expires_at)
+               VALUES (%s, %s, %s, NOW() + INTERVAL '5 minutes')""",
+            (hashlib.sha256(state.encode("ascii")).hexdigest(), nonce, verifier),
+        )
+    query = urlencode({
+        "client_id": OIDC_CLIENT_ID,
+        "response_type": "code",
+        "redirect_uri": OIDC_REDIRECT_URI,
+        "scope": "openid email profile",
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return RedirectResponse(f"{OIDC_AUTHORIZATION_ENDPOINT}?{query}", status_code=302)
+
+
+@app.get("/auth/callback")
+def browser_login_callback(code: str, state: str):
+    if not browser_login_configuration_ready():
+        raise HTTPException(status_code=503, detail="Browser OIDC login is not configured.")
+    state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+    with db_connection() as conn:
+        oauth_state = conn.execute(
+            """SELECT nonce, pkce_verifier, expires_at
+               FROM cp_oauth_states WHERE state_hash = %s FOR UPDATE""",
+            (state_hash,),
+        ).fetchone()
+        if oauth_state is None or oauth_state["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=400, detail="Login state is invalid or expired.")
+        conn.execute("DELETE FROM cp_oauth_states WHERE state_hash = %s", (state_hash,))
+    try:
+        with httpx.Client(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+            token_response = client.post(
+                OIDC_TOKEN_ENDPOINT,
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": OIDC_REDIRECT_URI,
+                    "code_verifier": oauth_state["pkce_verifier"],
+                },
+                auth=httpx.BasicAuth(OIDC_CLIENT_ID, OIDC_CLIENT_SECRET),
+            )
+            token_response.raise_for_status()
+            token_body = token_response.json()
+        id_token = token_body.get("id_token")
+        if not isinstance(id_token, str):
+            raise ValueError("ID token missing")
+        signing_key = get_jwks_client().get_signing_key_from_jwt(id_token).key
+        claims = jwt.decode(
+            id_token,
+            signing_key,
+            algorithms=ALLOWED_ALGORITHMS,
+            issuer=ISSUER,
+            audience=OIDC_CLIENT_ID,
+            options={"require": ["exp", "iat", "sub", "iss", "aud", "nonce"]},
+            leeway=30,
+        )
+        if not secrets.compare_digest(str(claims.get("nonce", "")), oauth_state["nonce"]):
+            raise jwt.InvalidTokenError("nonce mismatch")
+        subject = claims.get("sub")
+        if not isinstance(subject, str) or not subject or len(subject) > 512:
+            raise jwt.InvalidTokenError("invalid subject")
+    except (httpx.HTTPError, ValueError, PyJWKClientError, jwt.PyJWTError) as exc:
+        raise HTTPException(status_code=401, detail="Identity provider login could not be verified.") from exc
+
+    identity = {
+        "issuer": claims["iss"],
+        "subject": subject,
+        "email": claims.get("email") if isinstance(claims.get("email"), str) else None,
+        "display_name": claims.get("name") if isinstance(claims.get("name"), str) else None,
+    }
+    session_id = secrets.token_urlsafe(48)
+    csrf_token = secrets.token_urlsafe(32)
+    session_hash = hashlib.sha256(session_id.encode("ascii")).hexdigest()
+    csrf_hash = hashlib.sha256(csrf_token.encode("ascii")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=SESSION_TTL_HOURS)
+    with db_connection() as conn:
+        ensure_user(conn, {
+            **identity,
+            "email_verified": claims.get("email_verified") is True,
+        })
+        conn.execute(
+            """INSERT INTO cp_sessions
+               (session_hash, issuer, subject, csrf_hash, expires_at)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (session_hash, identity["issuer"], identity["subject"], csrf_hash, expires_at),
+        )
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie(
+        SESSION_COOKIE_NAME, session_id, max_age=SESSION_TTL_HOURS * 3600,
+        httponly=True, secure=SESSION_COOKIE_SECURE, samesite="lax", path="/",
+    )
+    response.set_cookie(
+        CSRF_COOKIE_NAME, csrf_token, max_age=SESSION_TTL_HOURS * 3600,
+        httponly=False, secure=SESSION_COOKIE_SECURE, samesite="lax", path="/",
+    )
+    return response
+
+
+@app.get("/auth/session")
+def browser_session(identity=Depends(verified_identity)):
+    return {
+        "authenticated": True,
+        "identity": {
+            "email": identity["email"],
+            "display_name": identity["display_name"],
+        },
+        "csrf_cookie": CSRF_COOKIE_NAME,
+    }
+
+
+@app.post("/auth/logout")
+def browser_logout(identity=Depends(verified_identity)):
+    if identity.get("session_hash"):
+        with db_connection() as conn:
+            conn.execute(
+                "UPDATE cp_sessions SET revoked_at = NOW() WHERE session_hash = %s AND revoked_at IS NULL",
+                (identity["session_hash"],),
+            )
+    response = RedirectResponse("/", status_code=303)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/", secure=SESSION_COOKIE_SECURE, httponly=True, samesite="lax")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", secure=SESSION_COOKIE_SECURE, httponly=False, samesite="lax")
+    return response
+
+
+@app.get("/")
+def customer_console():
+    return FileResponse(Path(__file__).parent / "web" / "index.html")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "customer-control-plane", "version": APP_VERSION}
