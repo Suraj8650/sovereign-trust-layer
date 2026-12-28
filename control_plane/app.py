@@ -1287,41 +1287,109 @@ def get_organization_usage(organization_id: uuid.UUID, identity=Depends(verified
 @app.post("/v1/internal/usage/events", status_code=status.HTTP_201_CREATED)
 def ingest_usage_event(request: UsageIngestRequest, x_usage_key: str | None = Header(default=None, alias="X-Usage-Key")):
     require_usage_service_key(x_usage_key)
+    if request.metric in {"agent_actions", "api_requests"} and request.reservation_id is None:
+        raise HTTPException(status_code=422, detail="A quota reservation is required for this usage metric.")
     with db_connection() as conn:
+        duplicate = conn.execute(
+            "SELECT event_id FROM cp_usage_events WHERE idempotency_key = %s",
+            (str(request.event_id),),
+        ).fetchone()
+        if duplicate:
+            return {"status": "duplicate"}
         exists = conn.execute(
             "SELECT organization_id FROM cp_organizations WHERE organization_id = %s AND status = 'active'",
             (request.organization_id,),
         ).fetchone()
         if exists is None:
             raise HTTPException(status_code=404, detail="Active organization not found.")
-        cursor = conn.execute(
+        if request.reservation_id:
+            reservation = conn.execute(
+                """SELECT organization_id, metric, quantity, status, expires_at
+                   FROM cp_usage_reservations WHERE reservation_id = %s FOR UPDATE""",
+                (request.reservation_id,),
+            ).fetchone()
+            if (
+                reservation is None or reservation["organization_id"] != request.organization_id
+                or reservation["metric"] != request.metric or reservation["quantity"] != request.quantity
+                or reservation["status"] != "reserved"
+                or reservation["expires_at"] <= datetime.now(timezone.utc)
+            ):
+                raise HTTPException(status_code=409, detail="Usage reservation is invalid, expired or already consumed.")
+        conn.execute(
             """INSERT INTO cp_usage_events
                (event_id, idempotency_key, organization_id, metric, quantity, source)
-               VALUES (%s, %s, %s, %s, %s, %s)
-               ON CONFLICT (idempotency_key) DO NOTHING""",
+               VALUES (%s, %s, %s, %s, %s, %s)""",
             (request.event_id, str(request.event_id), request.organization_id,
              request.metric, request.quantity, request.source),
         )
-    return {"status": "recorded" if cursor.rowcount == 1 else "duplicate"}
+        if request.reservation_id:
+            conn.execute(
+                """UPDATE cp_usage_reservations SET status = 'consumed', updated_at = NOW()
+                   WHERE reservation_id = %s AND status = 'reserved'""",
+                (request.reservation_id,),
+            )
+    return {"status": "recorded"}
 
 
 @app.post("/v1/internal/usage/authorize")
 def authorize_usage(request: UsageAuthorizeRequest, x_usage_key: str | None = Header(default=None, alias="X-Usage-Key")):
     require_usage_service_key(x_usage_key)
     with db_connection() as conn:
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (str(request.organization_id) + ":" + request.metric,),
+        )
         exists = conn.execute(
             "SELECT organization_id FROM cp_organizations WHERE organization_id = %s AND status = 'active'",
             (request.organization_id,),
         ).fetchone()
         if exists is None:
             raise HTTPException(status_code=404, detail="Active organization not found.")
+        existing = conn.execute(
+            """SELECT metric, quantity, status, expires_at FROM cp_usage_reservations
+               WHERE reservation_id = %s AND organization_id = %s""",
+            (request.reservation_id, request.organization_id),
+        ).fetchone()
+        if existing:
+            if existing["metric"] != request.metric or existing["quantity"] != request.quantity:
+                raise HTTPException(status_code=409, detail="Reservation identifier was reused with different usage.")
+            if existing["status"] == "reserved" and existing["expires_at"] > datetime.now(timezone.utc):
+                return {"allowed": True, "reservation_id": str(request.reservation_id), "status": "reserved"}
+            return {"allowed": False, "reservation_id": str(request.reservation_id), "status": existing["status"]}
         plan = active_plan(conn, request.organization_id)
-        usage = usage_snapshot(conn, request.organization_id, plan)
-        item = usage[request.metric]
-        allowed = item["used"] + request.quantity <= item["limit"]
-    return {"allowed": allowed, "plan": plan, "metric": request.metric,
-            "used": item["used"], "limit": item["limit"],
-            "remaining": max(0, item["limit"] - item["used"])}
+        snapshot = usage_snapshot(conn, request.organization_id, plan)
+        item = snapshot[request.metric]
+        reserved = conn.execute(
+            """SELECT COALESCE(SUM(quantity), 0) AS total
+               FROM cp_usage_reservations
+               WHERE organization_id = %s AND metric = %s
+                 AND status = 'reserved' AND expires_at > NOW()""",
+            (request.organization_id, request.metric),
+        ).fetchone()["total"]
+        allowed = item["used"] + int(reserved) + request.quantity <= item["limit"]
+        if allowed:
+            conn.execute(
+                """INSERT INTO cp_usage_reservations
+                   (reservation_id, organization_id, metric, quantity, status, expires_at)
+                   VALUES (%s, %s, %s, %s, 'reserved', NOW() + INTERVAL '5 minutes')""",
+                (request.reservation_id, request.organization_id, request.metric, request.quantity),
+            )
+    return {"allowed": allowed, "reservation_id": str(request.reservation_id),
+            "status": "reserved" if allowed else "quota_exceeded", "plan": plan,
+            "metric": request.metric, "used": item["used"], "reserved": int(reserved),
+            "limit": item["limit"], "remaining": max(0, item["limit"] - item["used"] - int(reserved))}
+
+
+@app.post("/v1/internal/usage/release")
+def release_usage_reservation(request: UsageReleaseRequest, x_usage_key: str | None = Header(default=None, alias="X-Usage-Key")):
+    require_usage_service_key(x_usage_key)
+    with db_connection() as conn:
+        cursor = conn.execute(
+            """UPDATE cp_usage_reservations SET status = 'released', updated_at = NOW()
+               WHERE reservation_id = %s AND status = 'reserved'""",
+            (request.reservation_id,),
+        )
+    return {"status": "released" if cursor.rowcount == 1 else "not_active"}
 
 
 @app.post("/webhooks/stripe")
