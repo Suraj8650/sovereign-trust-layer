@@ -28,6 +28,13 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/v1/organizations/{organization_id}/invitations/{invitation_id}"',
             '"/v1/invitations/accept"',
             '"/v1/organizations/{organization_id}/security-events"',
+            '"/v1/organizations/{organization_id}/provision"',
+            '"/v1/organizations/{organization_id}/gateway"',
+            '"/v1/organizations/{organization_id}/agents"',
+            '"/v1/organizations/{organization_id}/agents/{agent_id}/rotate"',
+            '"/v1/organizations/{organization_id}/agents/{agent_id}/revoke"',
+            '"/v1/organizations/{organization_id}/permissions"',
+            '"/v1/organizations/{organization_id}/permissions/{permission_id}"',
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
@@ -54,12 +61,21 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("token_hash TEXT NOT NULL UNIQUE", invitation_sql)
         self.assertIn("expires_at TIMESTAMPTZ NOT NULL", invitation_sql)
         self.assertIn("cp_invitations_pending_email_unique", invitation_sql)
+        gateway_sql = (ROOT / "control_plane" / "migrations" / "003_gateway_tenants.sql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_gateway_tenants", gateway_sql)
+        self.assertIn("encrypted_tenant_key TEXT NOT NULL", gateway_sql)
+        self.assertIn("encrypted_approver_key TEXT NOT NULL", gateway_sql)
 
     def test_secrets_and_gateway_keys_are_not_created_by_control_plane(self):
         source = APP.read_text(encoding="utf-8")
         self.assertNotIn("localStorage", source)
         self.assertNotIn("X-Master-Key", source)
         self.assertNotIn("tenant_api_key", source)
+        self.assertIn("GATEWAY_PROVISIONING_KEY", source)
+        self.assertIn("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", source)
+        self.assertIn("Fernet(", source)
+        self.assertIn("pg_advisory_xact_lock", source)
+        self.assertIn('"/v1/internal/provisioning/tenants"', source)
 
 
 if __name__ == "__main__":
