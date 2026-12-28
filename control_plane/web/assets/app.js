@@ -91,13 +91,20 @@ async function refreshOrganization() {
   if (!selectedOrganization) return;
   const gateway = await api(currentPath("/gateway"));
   $("gateway-status").textContent = gateway.status === "provisioned" ? "Trust Gateway connected · Tenant " + gateway.tenant_id : "Gateway not provisioned yet.";
-  const [agents, permissions, members, invitations, events] = await Promise.all([
+  const [agents, permissions, members, invitations, events, billing, usage] = await Promise.all([
     gateway.status === "provisioned" ? api(currentPath("/agents")) : Promise.resolve({agents: []}),
     gateway.status === "provisioned" ? api(currentPath("/permissions")) : Promise.resolve({permissions: []}),
     api(currentPath("/members")),
     ["owner", "admin"].includes(selectedOrganization.role) ? api(currentPath("/invitations")) : Promise.resolve({invitations: []}),
-    ["owner", "admin"].includes(selectedOrganization.role) ? api(currentPath("/security-events")) : Promise.resolve({events: []})
+    ["owner", "admin"].includes(selectedOrganization.role) ? api(currentPath("/security-events")) : Promise.resolve({events: []}),
+    api(currentPath("/billing")),
+    api(currentPath("/usage"))
   ]);
+  $("billing-status").textContent = billing.effective_plan + " plan · " + billing.status +
+    (billing.current_period_end ? " · renews/ends " + new Date(billing.current_period_end).toLocaleDateString() : "");
+  $("billing-portal-button").disabled = !billing.stripe_customer_id && billing.effective_plan === "free";
+  $("usage-list").replaceChildren();
+  Object.entries(usage.usage || {}).forEach(([metric, item]) => row($("usage-list"), metric.replaceAll("_", " "), item.used + " / " + item.limit + " · " + item.remaining + " remaining"));
   $("agent-list").replaceChildren();
   (agents.agents || []).forEach((agent) => row($("agent-list"), agent.display_name, agent.agent_id + " · " + agent.status,
     agent.status === "active" && ["owner", "admin"].includes(selectedOrganization.role) ? "Revoke" : "",
@@ -188,6 +195,23 @@ $("permission-form").addEventListener("submit", async (event) => {
   data.allow_high_risk = form.elements.allow_high_risk.checked;
   try { await api(currentPath("/permissions"), {method:"POST", body:JSON.stringify(data)}); status("Permission saved."); form.reset(); await refreshOrganization(); }
   catch (error) { status(error.message, true); }
+});
+$("billing-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const plan = new FormData(event.currentTarget).get("plan");
+  try {
+    const result = await api(currentPath("/billing/checkout"), {
+      method:"POST",
+      body:JSON.stringify({plan, request_id:crypto.randomUUID()})
+    });
+    location.assign(result.checkout_url);
+  } catch (error) { status(error.message, true); }
+});
+$("billing-portal-button").addEventListener("click", async () => {
+  try {
+    const result = await api(currentPath("/billing/portal"), {method:"POST"});
+    location.assign(result.portal_url);
+  } catch (error) { status(error.message, true); }
 });
 $("invite-form").addEventListener("submit", async (event) => {
   event.preventDefault();
