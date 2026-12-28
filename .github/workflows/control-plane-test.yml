@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "control_plane/**"
+      - "docs/MISSION_010_BROWSER_LOGIN_AND_CONSOLE.md"
       - "tenant_control_plane.py"
       - "agent_identity.py"
       - "tests/test_control_plane_contract.py"
