@@ -29,7 +29,7 @@ from tenant_credential_admin import (
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 from license_verifier import LicenseValidationError, license_status, require_license_feature, validate_license_startup
-from metrics_support import CONTENT_TYPE_LATEST, HTTP_DURATION, HTTP_REQUESTS, metrics_payload, observe_request
+from metrics_support import AUDIT_VERIFICATIONS, CONTENT_TYPE_LATEST, metrics_payload, observe_request
 from audit_anchoring import (
     AnchorConfigurationError,
     AnchorVerificationError,
