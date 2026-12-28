@@ -228,7 +228,7 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
 @app.post("/v1/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, identity=Depends(verified_identity)):
     email = request.email.strip().lower()
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=422, detail="A valid invitation email address is required.")
     invitation_id = uuid.uuid4()
     expires_at = datetime.now(timezone.utc) + timedelta(days=7)
