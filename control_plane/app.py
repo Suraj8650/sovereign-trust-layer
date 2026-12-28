@@ -5,6 +5,7 @@ accepts gateway master keys or tenant workload API keys as browser identities.
 """
 import hashlib
 import os
+import re
 import secrets
 import uuid
 from contextlib import contextmanager
