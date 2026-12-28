@@ -22,6 +22,12 @@ on:
       - "control_plane/web/**"
       - "deploy/helm/**"
       - "tests/test_helm_deployment_contract.py"
+      - "tests/test_metrics_support.py"
+      - "tests/test_backup_recovery_contract.py"
+      - "metrics_support.py"
+      - "ops/**"
+      - "requirements.txt"
+      - "control_plane/requirements.txt"
       - "license_verifier.py"
       - "operator_tools/**"
       - "action_authorization.py"
@@ -59,7 +65,7 @@ jobs:
         with:
           version: v3.14.4
       - name: Validate service syntax
-        run: python -m py_compile control_plane/app.py action_authorization.py main.py agent_identity.py tenant_control_plane.py license_verifier.py operator_tools/issue_license.py operator_tools/generate_license_keypair.py
+        run: python -m py_compile control_plane/app.py action_authorization.py main.py agent_identity.py tenant_control_plane.py license_verifier.py metrics_support.py ops/backup_gateway.py ops/backup_control_plane.py operator_tools/issue_license.py operator_tools/generate_license_keypair.py
       - name: Lint and render Kubernetes Helm chart
         run: |
           helm lint deploy/helm/sovereign-trust-layer
@@ -95,3 +101,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_support_access_contract.py" -v
       - name: Run Helm deployment contract tests
         run: python -m unittest discover -s tests -p "test_helm_deployment_contract.py" -v
+      - name: Run metrics support tests
+        run: python -m unittest discover -s tests -p "test_metrics_support.py" -v
+      - name: Run backup and recovery contract tests
+        run: python -m unittest discover -s tests -p "test_backup_recovery_contract.py" -v
