@@ -1,4 +1,6 @@
 """Low-cardinality Prometheus metrics shared by gateway and control plane."""
+import hmac
+import os
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 
 REGISTRY = CollectorRegistry(auto_describe=True)
@@ -63,3 +65,11 @@ def observe_request(service, request, response, elapsed_seconds):
 
 def metrics_payload():
     return generate_latest(REGISTRY)
+
+
+def metrics_authorized(authorization_header):
+    expected = os.getenv("METRICS_BEARER_TOKEN", "")
+    if not expected or not isinstance(authorization_header, str):
+        return False
+    scheme, separator, token = authorization_header.partition(" ")
+    return bool(separator and scheme.lower() == "bearer" and hmac.compare_digest(token, expected))
