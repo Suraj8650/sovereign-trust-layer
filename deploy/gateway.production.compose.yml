@@ -1,0 +1,74 @@
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      OPA_URL: http://opa:8181
+      AI_URL: ${AI_URL:?Set AI_URL to the approved private AI inference endpoint}
+      AUDIT_FILE: /var/log/trust/audit.jsonl
+      APPROVAL_DB_PATH: /var/lib/trust/approvals.db
+      ALLOW_LEGACY_ENV_CREDENTIALS: "false"
+      MASTER_ADMIN_KEY: ${MASTER_ADMIN_KEY:?Set MASTER_ADMIN_KEY from a secret manager}
+      GATEWAY_PROVISIONING_KEY: ${GATEWAY_PROVISIONING_KEY:?Set a separate provisioning service key}
+      TENANT_API_KEYS: "{}"
+      APPROVER_API_KEYS: "{}"
+      ACTION_PERMISSIONS: "[]"
+      LICENSE_ENFORCEMENT: "true"
+      LICENSE_FILE: /run/secrets/license_document
+      LICENSE_PUBLIC_KEY_FILE: /run/secrets/license_public_key
+    secrets:
+      - license_document
+      - license_public_key
+    volumes:
+      - gateway-data:/var/lib/trust
+      - gateway-audit:/var/log/trust
+    depends_on:
+      opa:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    restart: unless-stopped
+
+  opa:
+    image: openpolicyagent/opa:1.0.0
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - /policies
+    volumes:
+      - ../trust.rego:/policies/trust.rego:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    restart: unless-stopped
+
+secrets:
+  license_document:
+    file: ${LICENSE_FILE_SOURCE:?Set LICENSE_FILE_SOURCE to the signed customer license file}
+  license_public_key:
+    file: ${LICENSE_PUBLIC_KEY_FILE_SOURCE:?Set LICENSE_PUBLIC_KEY_FILE_SOURCE to the Ed25519 public key PEM}
+
+volumes:
+  gateway-data:
+  gateway-audit:
