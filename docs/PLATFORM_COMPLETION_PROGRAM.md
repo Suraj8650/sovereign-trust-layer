@@ -6,7 +6,7 @@ Status: execution roadmap; not a production-readiness declaration.
 Deliver the 12 requested capability areas through one coordinated programme with parallel workstreams, explicit interfaces, staged integration, and security release gates. Build in parallel where dependencies permit; never merge or deploy unverified security-critical changes merely to make the programme appear complete.
 
 ## Non-negotiable engineering rules
-- Preserve the current `main` branch and all working behavior; use isolated feature branches and reviewed pull requests.
+- Preserve the current main branch and all working behavior; use isolated feature branches and reviewed pull requests.
 - No destructive database reset. Use forward-only, versioned migrations with backup and rollback/restore procedures.
 - Fail closed for authorization, identity, approval, audit, jurisdiction, and policy-service failures.
 - Never log prompts, secrets, credentials, tokens, or unnecessary personal data. Audit metadata must be minimized.
@@ -15,9 +15,8 @@ Deliver the 12 requested capability areas through one coordinated programme with
 - CI green is necessary but not sufficient. Require integration tests, threat-model review, operational evidence, and human approval.
 
 ## Workstreams
-
 ### WS0 — Repository and branch reconciliation
-Inventory all branches, open/closed PRs, commit ancestry, checks, stale branches, and overlapping changes. Identify the authoritative base for each PR. Rebase/retarget only after diff and conflict review. Do not force-push or merge PR #21 without verifying its complete diff, checks, and dependency assumptions.
+Inventory all branches, open/closed PRs, commit ancestry, checks, stale branches, and overlapping changes. Identify the authoritative base for each PR. Rebase/retarget only after diff and conflict review. Do not force-push or merge stacked security PRs without verifying their complete diff, checks, and dependency assumptions.
 
 ### WS1 — PostgreSQL runtime completion
 Inventory every SQLite-specific import, connection, query, transaction, migration, and test across the application. Define one storage interface and PostgreSQL implementation. Add versioned migrations, connection pooling, transaction boundaries, startup validation, backup/restore, and safe cutover. Remove SQLite fallback in PostgreSQL mode. Keep business traffic fail-closed until parity is proven.
@@ -26,7 +25,7 @@ Inventory every SQLite-specific import, connection, query, transaction, migratio
 Make each security-relevant operation transactionally consistent: authenticate principal/agent, resolve tenant and policy, evaluate authorization, enforce human approval if required, execute or reject, and append the audit outcome. Define idempotency and concurrency behavior. Do not claim distributed atomicity across external systems; use an outbox/saga pattern and explicit pending/confirmed/failed states.
 
 ### WS3 — Tamper-evident audit
-Use canonical event serialization, cryptographic hash chaining, serialized append/head updates, integrity verification, key versioning, signed checkpoints, retention/export controls, and tamper/rollback/concurrency tests. Document that hash chaining is tamper-evident, not magically tamper-proof against privileged compromise. Protect signing keys separately and test restore/reconciliation.
+Use canonical event serialization, cryptographic hash chaining, serialized append/head updates, integrity verification, key versioning, signed checkpoints, retention/export controls, and tamper/rollback/concurrency tests. Hash chaining is tamper-evident, not magically tamper-proof against privileged compromise. Protect signing keys separately and test restore/reconciliation.
 
 ### WS4 — Authentication and tenant isolation
 Implement secure user/service/agent identities, short-lived scoped credentials, rotation/revocation, tenant-scoped authorization on every object/query, least privilege, secure password/session handling where applicable, and negative cross-tenant tests. Establish threat model and security boundaries.
@@ -53,8 +52,8 @@ Build tenant onboarding, admin roles, secure API-key lifecycle, usage metering, 
 Create reproducible container builds, infrastructure-as-code, environment separation, managed secrets, TLS, health/readiness probes, metrics/logging/tracing with redaction, alerting, SLOs, incident response, backup/restore drills, disaster recovery objectives, deployment/rollback procedures, and capacity/load tests.
 
 ## Integration order and parallelism
-- Phase A (parallel): WS0 inventory; WS1 database inventory/design; WS4 threat model/identity review; WS7 jurisdiction/data-flow model; WS11 deployment/operations requirements.
-- Phase B (parallel after interfaces are agreed): WS1 runtime migration; WS3 audit implementation; WS4 identity/isolation; WS5 approval; WS6 abuse/crypto.
+- Phase A: WS0 inventory; WS1 database inventory/design; WS4 threat model/identity review; WS7 jurisdiction/data-flow model; WS11 deployment/operations requirements.
+- Phase B: WS1 runtime migration; WS3 audit implementation; WS4 identity/isolation; WS5 approval; WS6 abuse/crypto.
 - Phase C: WS2 atomic orchestration integrates the completed security interfaces; WS7 enforcement integrates with tenant/storage/provider routing.
 - Phase D: WS8 real-agent sandbox tests; WS10 SaaS/control plane; WS11 production deployment preparation.
 - Phase E: WS9 independent assessment, remediation, restore drills, release review.
@@ -73,17 +72,13 @@ Create reproducible container builds, infrastructure-as-code, environment separa
 11. Billing and SaaS lifecycle tests pass without bypassing authorization.
 12. Explicit human go/no-go approval; deploy progressively with rollback.
 
-## Current known blocker
-PR #21 (Mission 018 — PostgreSQL audit ledger foundation) is documented as incomplete runtime conversion. It must remain unmerged/un-deployed until its full diff is reviewed and the PostgreSQL runtime, authorization, identity, and audit paths are integrated and tested together.
+## Current engineering findings (2026-12-28)
+- PR #17 (PostgreSQL schema/migration foundation) is stacked on the production-operations foundation; its migration and operations workflows passed on the inspected head.
+- PR #19 (PostgreSQL runtime adapter foundation) is stacked on PR #17. Its adapter and operations checks passed, but its own mission document explicitly states that existing modules still contain SQLite-specific schema initialization, metadata queries and readiness logic. It is a compatibility foundation, not a PostgreSQL runtime cutover.
+- PR #21 (PostgreSQL audit ledger) is stacked on PR #19. Its live PostgreSQL connection/schema checks and audit append/verification/tamper/concurrency tests passed. The runtime guard workflow initially failed because it invoked pytest without installing it; the test runner was changed to stdlib unittest. A subsequent run exposed a second issue: module import initialized the control-plane SQLite database at the production default /var/lib/trust/approvals.db, which is not writable in the CI runner. The workflow now supplies an isolated test-only APPROVAL_DB_PATH; the newest commit's CI result still needs confirmation.
+- PR #21 intentionally blocks all business API traffic when PostgreSQL is selected. This is a safety guard, not evidence that the PostgreSQL application runtime is complete. Tenant credentials, control-plane, identity and other paths remain SQLite-backed until individually migrated and verified.
+- The actual dependency stack is PR #17 -> PR #19 -> PR #21 (their bases are respectively the operations branch, PR #17's branch, and PR #19's branch). Keep them as a stack and validate each layer; do not retarget all of them directly to main.
+- PR #22 is the programme documentation branch and is not implementation code. The main branch has not been upgraded by these draft PRs.
 
 ## Definition of done
 A capability is complete only when code, migrations, tests, threat-model updates, operational documentation, and evidence exist in a reviewed PR and the relevant release gates pass. A roadmap, passing unit test, or demo is not production readiness.
-
-
-## Initial repository inventory (2026-12-28)
-- `main` is at `fab1d28d3b3a91f2bbfcc42b5796a1e7b28d4119` (Mission 017).
-- The open Mission 018 PR (#21) head branch `mission-018-postgresql-audit-ledger` compares to `main` as **diverged**, with 264 commits ahead and 1 behind; the compare reports a broad product surface (gateway, control plane, billing, identity, audit, migrations, deployment, and tests), not an isolated audit-only change.
-- The open Mission 016 PostgreSQL runtime PR branch also compares to `main` as **diverged**, with 254 commits ahead and 1 behind.
-- The repository currently has numerous open mission PRs (#2–#21 plus this programme PR #22); multiple PRs overlap in control-plane, licensing, billing, identity, PostgreSQL, audit, and operations files.
-- Therefore, do not merge PR #21, PR #16, or stack/retarget the remaining PRs mechanically. First map commit ancestry and file overlap, identify the intended integration line, then consolidate in dependency order with CI after each integration.
-- The compare endpoint's ahead count is commit ancestry, not a count of unique safe features; every changed file and commit must be reviewed before integration.
