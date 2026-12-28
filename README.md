@@ -2,6 +2,10 @@
 
 Sovereign Trust Layer is being developed as an authorization and audit infrastructure layer for AI agents and autonomous systems. It is not a chatbot.
 
+## Public product website
+
+A responsive public-facing product website preview is available in [`web/index.html`](web/index.html). It is a static marketing and product overview page, not a customer portal. See [Public Website Deployment](docs/PUBLIC_WEBSITE_DEPLOYMENT.md) for local preview and static hosting instructions. Signup, login, billing, live customer dashboards, and API-key self-service are not yet implemented.
+
 ## Product delivery model
 
 The product is designed for **both hosted SaaS and customer-operated self-hosted deployments**. Both editions will share the same versioned trust core, APIs, policy semantics, and security tests.

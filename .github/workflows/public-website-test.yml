@@ -1,0 +1,26 @@
+name: Public Website Checks
+
+on:
+  push:
+    branches:
+      - mission-006-public-product-website
+  pull_request:
+    branches:
+      - mission-006-public-product-website
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate public website
+        run: python -m unittest discover -s tests -p 'test_public_website.py' -v
