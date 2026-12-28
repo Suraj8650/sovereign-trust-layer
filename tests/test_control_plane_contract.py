@@ -66,11 +66,15 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("encrypted_tenant_key TEXT NOT NULL", gateway_sql)
         self.assertIn("encrypted_approver_key TEXT NOT NULL", gateway_sql)
 
-    def test_secrets_and_gateway_keys_are_not_created_by_control_plane(self):
+    def test_gateway_secrets_are_service_only_and_encrypted_at_rest(self):
         source = APP.read_text(encoding="utf-8")
         self.assertNotIn("localStorage", source)
         self.assertNotIn("X-Master-Key", source)
-        self.assertNotIn("tenant_api_key", source)
+        self.assertIn('credentials.get("tenant_api_key")', source)
+        self.assertIn('credentials.get("approver_api_key")', source)
+        self.assertIn('cipher.encrypt(tenant_key.encode("utf-8"))', source)
+        self.assertIn('cipher.encrypt(approver_key.encode("utf-8"))', source)
+        self.assertIn('return {"organization_id": str(organization_id), "tenant_id": gateway_tenant_id, "status": "provisioned"}', source)
         self.assertIn("GATEWAY_PROVISIONING_KEY", source)
         self.assertIn("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", source)
         self.assertIn("Fernet(", source)
