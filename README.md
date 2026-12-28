@@ -81,6 +81,10 @@ Events are written to `./data/audit.jsonl`. They contain request ID, timestamp, 
 - `POST /v1/approvals/{approval_id}/decision` with `X-Approver-Key`.
 - Demo jurisdiction labels: `IN-DPDP`, `EU-GDPR`.
 
+## External trust anchoring
+
+The gateway can submit verified audit-chain checkpoints to an independently operated HTTPS anchor service and verify Ed25519-signed receipts using a separately provisioned public key. The external provider is not included or configured by default. See [External Trust Anchoring](docs/EXTERNAL_TRUST_ANCHORING.md) for the API contract, key separation, configuration, and limitations.
+
 ## Audit integrity
 
 Security-relevant events are recorded in an append-only, hash-chained SQLite audit ledger. Verify the chain with `GET /v1/audit/verify` using the control-plane master key. See [Audit Integrity and Resilience](docs/AUDIT_INTEGRITY.md) for the coverage, verification behavior, and important limitations. The local hash chain detects edits and truncation while its stored head remains intact; it is not externally anchored and is not production-grade immutable storage.
