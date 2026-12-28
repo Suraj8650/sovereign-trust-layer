@@ -9,6 +9,7 @@ services:
       - control-plane-db-data:/var/lib/postgresql/data
       - ./migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
       - ./migrations/002_invitations.sql:/docker-entrypoint-initdb.d/002_invitations.sql:ro
+      - ./migrations/003_gateway_tenants.sql:/docker-entrypoint-initdb.d/003_gateway_tenants.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sovereign_cp -d sovereign_control"]
       interval: 5s
@@ -26,6 +27,10 @@ services:
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:?Set OIDC_JWKS_URL}
       CONTROL_PLANE_DATABASE_URL: postgresql://sovereign_cp:${CP_DB_PASSWORD}@control-plane-db:5432/sovereign_control
       CONTROL_PLANE_STRICT_STARTUP: "true"
+      GATEWAY_URL: ${GATEWAY_URL:-}
+      GATEWAY_PROVISIONING_KEY: ${GATEWAY_PROVISIONING_KEY:-}
+      GATEWAY_CREDENTIAL_ENCRYPTION_KEY: ${GATEWAY_CREDENTIAL_ENCRYPTION_KEY:-}
+      GATEWAY_ALLOW_HTTP: "false"
     ports:
       - "127.0.0.1:8100:8100"
     depends_on:
