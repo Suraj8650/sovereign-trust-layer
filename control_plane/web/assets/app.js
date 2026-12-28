@@ -100,7 +100,9 @@ async function refreshOrganization() {
   $("agent-list").replaceChildren();
   (agents.agents || []).forEach((agent) => row($("agent-list"), agent.display_name, agent.agent_id + " · " + agent.status,
     agent.status === "active" && ["owner", "admin"].includes(selectedOrganization.role) ? "Revoke" : "",
-    async () => { await api(currentPath("/agents/" + encodeURIComponent(agent.agent_id) + "/revoke"), {method:"POST"}); status("Agent revoked."); await refreshOrganization(); }));
+    async () => { await api(currentPath("/agents/" + encodeURIComponent(agent.agent_id) + "/revoke"), {method:"POST"}); status("Agent revoked."); await refreshOrganization(); },
+    agent.status === "active" && ["owner", "admin"].includes(selectedOrganization.role) ? "Rotate key" : "",
+    async () => { const result = await api(currentPath("/agents/" + encodeURIComponent(agent.agent_id) + "/rotate"), {method:"POST"}); if (result.agent_credential) showSecret(result.agent_credential); status("Agent credential rotated."); await refreshOrganization(); }));
   $("permission-list").replaceChildren();
   (permissions.permissions || []).forEach((permission) => row($("permission-list"), permission.action, permission.agent_id + " → " + permission.resource + " · " + permission.status,
     permission.status === "active" && ["owner", "admin"].includes(selectedOrganization.role) ? "Revoke" : "",
@@ -108,7 +110,9 @@ async function refreshOrganization() {
   $("member-list").replaceChildren();
   (members.members || []).forEach((member) => row($("member-list"), member.email || member.subject, member.role + " · " + member.status));
   $("invitation-list").replaceChildren();
-  (invitations.invitations || []).forEach((invite) => row($("invitation-list"), invite.email, invite.role + " · " + invite.status));
+  (invitations.invitations || []).forEach((invite) => row($("invitation-list"), invite.email, invite.role + " · " + invite.status,
+    invite.status === "pending" ? "Revoke" : "",
+    async () => { await api(currentPath("/invitations/" + encodeURIComponent(invite.invitation_id)), {method:"DELETE"}); status("Invitation revoked."); await refreshOrganization(); }));
   $("event-list").replaceChildren();
   (events.events || []).forEach((event) => row($("event-list"), event.event_type, new Date(event.created_at).toLocaleString() + " · " + event.outcome));
 }
@@ -143,6 +147,10 @@ $("organization-form").addEventListener("submit", async (event) => {
 });
 $("provision-button").addEventListener("click", async () => {
   try { await api(currentPath("/provision"), {method:"POST"}); status("Trust Gateway provisioned."); await refreshOrganization(); }
+  catch (error) { status(error.message, true); }
+});
+$("gateway-rotate-button").addEventListener("click", async () => {
+  try { await api(currentPath("/gateway/rotate-credentials"), {method:"POST"}); status("Gateway tenant credentials rotated."); await refreshOrganization(); }
   catch (error) { status(error.message, true); }
 });
 $("agent-form").addEventListener("submit", async (event) => {
