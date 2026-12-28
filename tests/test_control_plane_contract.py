@@ -24,15 +24,20 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         for route in (
             '"/v1/me"',
             '"/v1/organizations"',
-            '"/v1/organizations/{organization_id}/members"',
+            '"/v1/organizations/{organization_id}/invitations"',
+            '"/v1/organizations/{organization_id}/invitations/{invitation_id}"',
+            '"/v1/invitations/accept"',
             '"/v1/organizations/{organization_id}/security-events"',
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
         self.assertIn("record_security_event(conn, org_id, identity, \"organization.created\")", source)
-        self.assertIn("organization.member_added", source)
-        self.assertIn("organization.member_removed", source)
-        self.assertIn("request.issuer != ISSUER", source)
+        self.assertIn("organization.invitation_created", source)
+        self.assertIn("organization.invitation_accepted", source)
+        self.assertIn("organization.invitation_revoked", source)
+        self.assertIn('identity.get("email_verified")', source)
+        self.assertIn('hashlib.sha256(request.token.encode("utf-8")).hexdigest()', source)
+        self.assertNotIn("def add_member(", source)
         self.assertIn('{"owner", "admin", "member", "viewer"}', source)
 
     def test_postgres_schema_enforces_org_membership_boundaries(self):
@@ -42,6 +47,10 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("PRIMARY KEY (organization_id, issuer, subject)", sql)
         self.assertIn("CHECK (role IN ('owner', 'admin', 'member', 'viewer'))", sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_security_events", sql)
+        invitation_sql = (ROOT / "control_plane" / "migrations" / "002_invitations.sql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_invitations", invitation_sql)
+        self.assertIn("token_hash TEXT NOT NULL UNIQUE", invitation_sql)
+        self.assertIn("expires_at TIMESTAMPTZ NOT NULL", invitation_sql)
 
     def test_secrets_and_gateway_keys_are_not_created_by_control_plane(self):
         source = APP.read_text(encoding="utf-8")
