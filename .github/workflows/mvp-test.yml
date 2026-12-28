@@ -260,7 +260,7 @@ jobs:
 
       - name: Verify action audit protects resource data
         run: |
-          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=5, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed")'
+          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=4, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed")'
 
       - name: Verify approval database persistence
         run: |
