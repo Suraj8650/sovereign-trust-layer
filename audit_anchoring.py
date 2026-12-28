@@ -101,6 +101,10 @@ def build_checkpoint():
             ORDER BY sequence_number DESC
             LIMIT 1
         """).fetchone()
+        if previous and verified["event_count"] <= previous["sequence_number"]:
+            raise AnchorVerificationError(
+                "No new audit events exist since the latest external checkpoint"
+            )
         checkpoint = {
             "format": "sovereign-audit-checkpoint-v1",
             "ledger_id": LEDGER_ID,
