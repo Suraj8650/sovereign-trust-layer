@@ -14,6 +14,7 @@ from functools import lru_cache
 from urllib.parse import urlparse
 
 import jwt
+from jwt.exceptions import PyJWKClientError
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -89,7 +90,9 @@ def verified_identity(credentials: HTTPAuthorizationCredentials | None = Depends
             "display_name": claims.get("name") if isinstance(claims.get("name"), str) else None,
             "email_verified": claims.get("email_verified") is True,
         }
-    except (jwt.PyJWTError, Exception) as exc:
+    except PyJWKClientError as exc:
+        raise HTTPException(status_code=503, detail="Identity provider key service is unavailable.") from exc
+    except jwt.PyJWTError as exc:
         # Never disclose token contents, key IDs, or provider internals to clients.
         raise HTTPException(status_code=401, detail="Invalid or expired identity token.", headers={"WWW-Authenticate": "Bearer"}) from exc
 
@@ -225,7 +228,7 @@ def list_members(organization_id: uuid.UUID, identity=Depends(verified_identity)
 @app.post("/v1/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, identity=Depends(verified_identity)):
     email = request.email.strip().lower()
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=422, detail="A valid invitation email address is required.")
     token = secrets.token_urlsafe(40)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -308,7 +311,7 @@ def accept_invitation(request: InvitationAccept, identity=Depends(verified_ident
 @app.delete("/v1/organizations/{organization_id}/invitations/{invitation_id}")
 def revoke_invitation(organization_id: uuid.UUID, invitation_id: uuid.UUID, identity=Depends(verified_identity)):
     with db_connection() as conn:
-        role = require_membership(conn, organization_id, identity, {"owner", "admin"})
+        require_membership(conn, organization_id, identity, {"owner", "admin"})
         cursor = conn.execute(
             """UPDATE cp_invitations SET status = 'revoked'
                WHERE invitation_id = %s AND organization_id = %s AND status = 'pending'""",
