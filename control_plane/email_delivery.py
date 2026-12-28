@@ -22,6 +22,7 @@ def smtp_configuration_ready():
     password = os.getenv("SMTP_PASSWORD", "")
     try:
         port = int(os.getenv("SMTP_PORT", "587"))
+        timeout = float(os.getenv("SMTP_TIMEOUT_SECONDS", "10"))
     except ValueError:
         return False
     parsed = urlparse(accept_url)
@@ -32,7 +33,9 @@ def smtp_configuration_ready():
         and parsed.hostname in {"localhost", "127.0.0.1"}
     )
     return bool(
-        host and 1 <= port <= 65535 and sender and "\n" not in sender and "\r" not in sender
+        host and 1 <= port <= 65535 and 1 <= timeout <= 60
+        and sender and "\n" not in sender and "\r" not in sender
+        and not parsed.query and not parsed.fragment
         and (secure_url or local_url) and username and password
     )
 
@@ -46,21 +49,22 @@ def send_invitation_email(recipient, organization_name, role, token):
     username = os.environ["SMTP_USERNAME"]
     password = os.environ["SMTP_PASSWORD"]
     accept_url = os.environ["INVITATION_ACCEPT_URL"].rstrip("/")
-    invitation_url = accept_url + "/#invite=" + quote(token, safe="")
-    message = EmailMessage()
-    message["From"] = sender
-    message["To"] = recipient
-    message["Subject"] = "Invitation to join " + organization_name
-    message.set_content(
-        "You have been invited to join " + organization_name + " as " + role + ".\n\n"
-        "Accept this invitation by signing in with the invited email address:\n"
-        + invitation_url + "\n\n"
-        "This link expires in seven days and can be used once. "
-        "If you were not expecting this invitation, you can ignore this email."
-    )
     timeout = float(os.getenv("SMTP_TIMEOUT_SECONDS", "10"))
     context = ssl.create_default_context()
     try:
+        safe_org_name = " ".join(str(organization_name).split())[:160]
+        invitation_url = accept_url + "/#invite=" + quote(token, safe="")
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = recipient
+        message["Subject"] = "Invitation to join " + safe_org_name
+        message.set_content(
+            "You have been invited to join " + safe_org_name + " as " + role + ".\\n\\n"
+            "Accept this invitation by signing in with the invited email address:\\n"
+            + invitation_url + "\\n\\n"
+            "This link expires in seven days and can be used once. "
+            "If you were not expecting this invitation, you can ignore this email."
+        )
         if port == 465:
             with smtplib.SMTP_SSL(host, port, timeout=timeout, context=context) as server:
                 server.login(username, password)
