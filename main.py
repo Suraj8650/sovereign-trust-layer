@@ -26,6 +26,12 @@ from tenant_credential_admin import (
 
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
+from audit_anchoring import (
+    AnchorConfigurationError,
+    AnchorVerificationError,
+    anchor_current_checkpoint,
+    verify_remote_anchor,
+)
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
     version="0.5.0"
@@ -93,6 +99,44 @@ def verify_audit_endpoint(
             detail={"message": "Audit integrity verification failed.", **result},
         )
     return {"status": "verified", **result}
+
+
+@app.post("/v1/audit/checkpoints/anchor")
+def create_external_audit_checkpoint(
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    authenticate_master(x_master_key)
+    try:
+        result = anchor_current_checkpoint()
+        return {"status": "anchored", **result}
+    except AnchorConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AnchorVerificationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="External audit anchor service is unavailable.",
+        ) from exc
+
+
+@app.get("/v1/audit/checkpoints/{anchor_id}/verify")
+def verify_external_audit_checkpoint(
+    anchor_id: str,
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    authenticate_master(x_master_key)
+    try:
+        return {"status": "verified", **verify_remote_anchor(anchor_id)}
+    except AnchorConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AnchorVerificationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="External audit anchor service is unavailable.",
+        ) from exc
 
 
 @app.get("/health")

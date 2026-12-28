@@ -1,0 +1,67 @@
+name: External Trust Anchoring Tests
+
+on:
+  push:
+    branches:
+      - mission-004-external-trust-anchoring
+  workflow_dispatch:
+
+jobs:
+  external-anchor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run complete unit suite including Ed25519 receipt verification
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -v
+
+      - name: Validate Compose configuration
+        run: docker compose config
+
+      - name: Build and start gateway stack
+        run: docker compose up --build -d
+
+      - name: Wait for gateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Check external anchor endpoints fail closed when not configured
+        run: |
+          CODE=$(curl -s -o /tmp/anchor-unauthorized.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/audit/checkpoints/anchor \
+            -H "X-Master-Key: wrong-master-key")
+          test "$CODE" = "401"
+
+          CODE=$(curl -s -o /tmp/anchor-unconfigured.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/audit/checkpoints/anchor \
+            -H "X-Master-Key: ci-master-key")
+          test "$CODE" = "503"
+          grep -q "not configured" /tmp/anchor-unconfigured.json
+
+          CODE=$(curl -s -o /tmp/anchor-verify-unconfigured.json -w "%{http_code}" \
+            http://localhost:8000/v1/audit/checkpoints/anchor-001/verify \
+            -H "X-Master-Key: ci-master-key")
+          test "$CODE" = "503"
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
