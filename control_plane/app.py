@@ -437,6 +437,18 @@ def customer_console():
     return FileResponse(Path(__file__).parent / "web" / "index.html")
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    q = chr(39)
+    response.headers["Content-Security-Policy"] = f"default-src {q}self{q}; script-src {q}self{q}; style-src {q}self{q}; img-src {q}self{q} data:; connect-src {q}self{q}; object-src {q}none{q}; base-uri {q}self{q}; frame-ancestors {q}none{q}; form-action {q}self{q}"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "customer-control-plane", "version": APP_VERSION}
@@ -857,5 +869,8 @@ def revoke_organization_permission(organization_id: uuid.UUID, permission_id: st
 @app.on_event("startup")
 def validate_configuration():
     # Missing identity configuration must never silently fall back to demo credentials.
-    if os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true" and not configuration_ready():
-        raise RuntimeError("OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL and CONTROL_PLANE_DATABASE_URL are required.")
+    if os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true":
+        if not configuration_ready():
+            raise RuntimeError("OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL and CONTROL_PLANE_DATABASE_URL are required.")
+        if not browser_login_configuration_ready():
+            raise RuntimeError("OIDC client ID/secret, authorization/token endpoints and redirect URI are required.")
