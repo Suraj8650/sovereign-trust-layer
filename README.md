@@ -45,7 +45,7 @@ Open:
 - API health: http://localhost:8000/health
 - API schema: http://localhost:8000/docs
 
-The local Compose file contains demo-only tenant and approver credentials. They are for disposable local demonstration use only. Never reuse them in a hosted or customer environment.
+The local Compose file contains demo-only credentials: tenant API key `demo-key` and approver API key `demo-approver-key`. They are for disposable local demonstration use only. Never reuse them in a hosted or customer environment.
 
 ## Demonstration flow
 
