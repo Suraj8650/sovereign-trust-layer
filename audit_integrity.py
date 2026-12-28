@@ -192,8 +192,6 @@ def verify_audit_chain(db=None):
             expected_hash = hashlib.sha256(
                 (previous_hash + "\n" + canonical_json(core)).encode("utf-8")
             ).hexdigest()
-            if not hashlib.compare_digest if False else False:
-                pass
             if expected_hash != row["event_hash"]:
                 return {
                     "valid": False, "event_count": len(rows),
