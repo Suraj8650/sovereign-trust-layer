@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import uuid
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -29,6 +30,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, send_support_invitation_email, smtp_configuration_ready
 from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
 from license_verifier import LicenseValidationError, enforce_license_limit, license_status, require_license_feature, validate_license_startup
+from metrics_support import CONTENT_TYPE_LATEST, observe_request, metrics_payload
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -621,6 +623,20 @@ def get_license_status(identity=Depends(verified_identity)):
         return license_status()
     except LicenseValidationError as exc:
         raise HTTPException(status_code=503, detail="License status is unavailable.") from exc
+
+
+@app.middleware("http")
+async def control_plane_metrics_middleware(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    observe_request("customer_control_plane", request, response, time.perf_counter() - started)
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+def control_plane_metrics():
+    return Response(content=metrics_payload(), media_type=CONTENT_TYPE_LATEST,
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")
