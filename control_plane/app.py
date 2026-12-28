@@ -400,6 +400,15 @@ def require_support_scope(conn, organization_id, identity, required_scope):
         scopes = json.loads(scopes)
     if required_scope not in scopes:
         raise HTTPException(status_code=403, detail="This support grant does not include the requested read scope.")
+    recent_reads = conn.execute(
+        """SELECT COUNT(*) AS total FROM cp_security_events
+           WHERE organization_id = %s AND actor_issuer = %s AND actor_subject = %s
+             AND event_type LIKE 'support.read.%%'
+             AND created_at > NOW() - INTERVAL '1 minute'""",
+        (organization_id, identity["issuer"], identity["subject"]),
+    ).fetchone()["total"]
+    if recent_reads >= 60:
+        raise HTTPException(status_code=429, detail="Support read rate limit reached.")
     record_security_event(conn, organization_id, identity, "support.read." + required_scope)
     return grant["grant_id"]
 
@@ -726,6 +735,10 @@ def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate
         ).fetchone()
         if organization is None or organization["status"] != "active":
             raise HTTPException(status_code=404, detail="Active organization not found.")
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (str(organization_id) + ":support-grants",),
+        )
         existing_grant = conn.execute(
             """SELECT grant_id FROM cp_support_grants
                WHERE organization_id = %s AND email = %s
