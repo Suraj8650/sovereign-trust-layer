@@ -1191,9 +1191,11 @@ def create_billing_checkout(organization_id: uuid.UUID, request: CheckoutRequest
                 raise HTTPException(status_code=409, detail="Checkout request identifier was already used for a different plan.")
             return {"checkout_url": existing["checkout_url"], "session_id": existing["stripe_session_id"]}
         sub = conn.execute(
-            "SELECT stripe_customer_id FROM cp_subscriptions WHERE organization_id = %s",
+            "SELECT stripe_customer_id, stripe_subscription_id, status FROM cp_subscriptions WHERE organization_id = %s",
             (organization_id,),
         ).fetchone()
+        if sub and sub["stripe_subscription_id"] and sub["status"] != "canceled":
+            raise HTTPException(status_code=409, detail="An existing subscription must be managed through the billing portal.")
     payload = {
         "mode": "subscription",
         "line_items[0][price]": price_id,
