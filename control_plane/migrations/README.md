@@ -14,3 +14,6 @@ Migration 002 adds expiring one-time organization invitations. Existing
 installations must apply it using the deployment's controlled migration job;
 PostgreSQL's `docker-entrypoint-initdb.d` directory is only processed when the
 database volume is first initialized.
+
+
+Migration 003 adds the organization-to-gateway tenant link and encrypted gateway credential columns. Apply it to existing PostgreSQL databases using the controlled migration job.
