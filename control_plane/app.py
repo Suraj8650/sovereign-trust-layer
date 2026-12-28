@@ -13,6 +13,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 import httpx
@@ -136,7 +137,7 @@ def verified_identity(
     session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
     with db_connection() as conn:
         row = conn.execute(
-            """SELECT s.issuer, s.subject, s.csrf_hash, u.email, u.display_name
+            """SELECT s.issuer, s.subject, s.csrf_hash, u.email, u.display_name, u.email_verified
                FROM cp_sessions s JOIN cp_users u
                  ON u.issuer = s.issuer AND u.subject = s.subject
                WHERE s.session_hash = %s AND s.revoked_at IS NULL
@@ -162,7 +163,7 @@ def verified_identity(
         "subject": row["subject"],
         "email": row["email"],
         "display_name": row["display_name"],
-        "email_verified": False,
+        "email_verified": row["email_verified"] is True,
         "session_hash": session_hash,
     }
 
@@ -235,13 +236,14 @@ def organization_gateway_credentials(conn, organization_id):
 
 def ensure_user(conn, identity):
     conn.execute(
-        """INSERT INTO cp_users (issuer, subject, email, display_name)
-           VALUES (%s, %s, %s, %s)
+        """INSERT INTO cp_users (issuer, subject, email, display_name, email_verified)
+           VALUES (%s, %s, %s, %s, %s)
            ON CONFLICT (issuer, subject) DO UPDATE SET
              email = COALESCE(EXCLUDED.email, cp_users.email),
              display_name = COALESCE(EXCLUDED.display_name, cp_users.display_name),
+             email_verified = EXCLUDED.email_verified,
              last_seen_at = NOW()""",
-        (identity["issuer"], identity["subject"], identity["email"], identity["display_name"]),
+        (identity["issuer"], identity["subject"], identity["email"], identity["display_name"], identity.get("email_verified") is True),
     )
 
 
@@ -776,7 +778,9 @@ def get_gateway_status(organization_id: uuid.UUID, identity=Depends(verified_ide
         ).fetchone()
     if row is None:
         return {"organization_id": str(organization_id), "status": "not_provisioned"}
-    return {"organization_id": str(organization_id), **row}
+    return {"organization_id": str(organization_id), "tenant_id": row["tenant_id"],
+            "status": "provisioned" if row["status"] == "active" else row["status"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
 
 @app.post("/v1/organizations/{organization_id}/agents", status_code=status.HTTP_201_CREATED)
