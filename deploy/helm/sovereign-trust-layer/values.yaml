@@ -131,3 +131,8 @@ monitoring:
     interval: 30s
     labels: {}
     tokenSecretName: sovereign-trust-metrics
+
+  prometheusRule:
+    enabled: false
+    namespace: monitoring
+    labels: {}
