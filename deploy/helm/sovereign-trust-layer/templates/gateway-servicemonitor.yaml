@@ -19,4 +19,9 @@ spec:
     - port: http
       path: /metrics
       interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ .Values.monitoring.serviceMonitor.tokenSecretName }}
+          key: token
 {{- end }}
