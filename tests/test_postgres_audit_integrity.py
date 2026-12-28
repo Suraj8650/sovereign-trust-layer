@@ -1,9 +1,9 @@
 """Real PostgreSQL tests for the hash-chained audit ledger."""
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 
 from gateway_database import connect_gateway_db
 from postgres_audit_integrity import (
-    append_postgres_audit_event,
     initialize_postgres_audit_store,
     verify_postgres_audit_chain,
 )
@@ -43,6 +43,27 @@ class LivePostgresAuditTests(unittest.TestCase):
         restored = verify_postgres_audit_chain()
         self.assertTrue(restored["valid"], restored)
 
+    def test_concurrent_appends_preserve_sequence_and_hash_chain(self):
+        worker_count = 12
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            results = list(pool.map(
+                lambda index: append_event(
+                    "test.audit.concurrent",
+                    {"worker": index},
+                ),
+                range(worker_count),
+            ))
+
+        sequences = [item["event_seq"] for item in results]
+        self.assertEqual(len(set(sequences)), worker_count)
+        self.assertEqual(
+            sorted(sequences),
+            list(range(min(sequences), max(sequences) + 1)),
+        )
+
+        verified = verify_postgres_audit_chain()
+        self.assertTrue(verified["valid"], verified)
+        self.assertEqual(verified["event_count"], max(sequences))
 
 def append_event(event_type, payload):
     from postgres_audit_integrity import record_postgres_audit_event
