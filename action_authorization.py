@@ -19,6 +19,7 @@ router = APIRouter()
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 from license_verifier import require_license_feature
+from metrics_support import ACTION_EXECUTIONS, USAGE_METERING_FAILURES
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
@@ -914,6 +915,9 @@ async def execute_authorized_action(
             tenant_id, authorization_id, idempotency_key
         )
     except HTTPException as exc:
+        ACTION_EXECUTIONS.labels(outcome="blocked").inc()
+        if exc.status_code in (429, 503):
+            USAGE_METERING_FAILURES.inc()
         blocked_at = utc_now()
         blocked_result = {
             "mode": "blocked",
@@ -992,6 +996,7 @@ async def execute_authorized_action(
             detail="Execution result could not be recorded."
         )
 
+    ACTION_EXECUTIONS.labels(outcome="succeeded").inc()
     return {
         "execution_id": execution_id,
         "authorization_id": authorization_id,
