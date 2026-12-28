@@ -16,6 +16,10 @@ on:
       - "tests/test_usage_metering_contract.py"
       - "tests/test_gateway_usage_metering.py"
       - "tests/test_license_verifier.py"
+      - "tests/test_support_access_contract.py"
+      - "control_plane/email_delivery.py"
+      - "control_plane/migrations/006_support_access.sql"
+      - "control_plane/web/**"
       - "license_verifier.py"
       - "operator_tools/**"
       - "action_authorization.py"
@@ -35,6 +39,7 @@ on:
       - mission-012-stripe-billing-and-usage
       - mission-013-gateway-usage-enforcement
       - mission-014-offline-self-hosted-licensing
+      - mission-015-customer-controlled-support-access
 
 jobs:
   control-plane-contract:
@@ -75,3 +80,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_gateway_usage_metering.py" -v
       - name: Run offline license verification tests
         run: python -m unittest discover -s tests -p "test_license_verifier.py" -v
+      - name: Run customer support access contract tests
+        run: python -m unittest discover -s tests -p "test_support_access_contract.py" -v
