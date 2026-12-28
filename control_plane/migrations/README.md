@@ -23,3 +23,6 @@ Migration 004 adds OAuth state/PKCE storage and revocable browser sessions, and 
 
 
 Migration 005 adds subscription and Stripe webhook idempotency records, checkout request keys, usage events and expiring quota reservations. Apply it to existing PostgreSQL databases through the controlled migration process.
+
+
+Migration 006 adds separate customer-approved support grants with expiry, scope, acceptance identity and revocation state. Apply it to existing PostgreSQL databases through the controlled migration process.
