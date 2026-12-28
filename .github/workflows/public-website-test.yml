@@ -23,4 +23,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Validate public website
-        run: python -m unittest tests.test_public_website -v
+        run: python -m unittest discover -s tests -p 'test_public_website.py' -v
