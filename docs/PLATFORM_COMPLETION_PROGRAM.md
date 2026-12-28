@@ -78,3 +78,12 @@ PR #21 (Mission 018 — PostgreSQL audit ledger foundation) is documented as inc
 
 ## Definition of done
 A capability is complete only when code, migrations, tests, threat-model updates, operational documentation, and evidence exist in a reviewed PR and the relevant release gates pass. A roadmap, passing unit test, or demo is not production readiness.
+
+
+## Initial repository inventory (2026-12-28)
+- `main` is at `fab1d28d3b3a91f2bbfcc42b5796a1e7b28d4119` (Mission 017).
+- The open Mission 018 PR (#21) head branch `mission-018-postgresql-audit-ledger` compares to `main` as **diverged**, with 264 commits ahead and 1 behind; the compare reports a broad product surface (gateway, control plane, billing, identity, audit, migrations, deployment, and tests), not an isolated audit-only change.
+- The open Mission 016 PostgreSQL runtime PR branch also compares to `main` as **diverged**, with 254 commits ahead and 1 behind.
+- The repository currently has numerous open mission PRs (#2–#21 plus this programme PR #22); multiple PRs overlap in control-plane, licensing, billing, identity, PostgreSQL, audit, and operations files.
+- Therefore, do not merge PR #21, PR #16, or stack/retarget the remaining PRs mechanically. First map commit ancestry and file overlap, identify the intended integration line, then consolidate in dependency order with CI after each integration.
+- The compare endpoint's ahead count is commit ancestry, not a count of unique safe features; every changed file and commit must be reviewed before integration.
