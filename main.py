@@ -82,6 +82,11 @@ def verify_audit_endpoint(
 ):
     authenticate_master(x_master_key)
     result = verify_audit_chain()
+    if result["reason"] == "audit_storage_unavailable":
+        raise HTTPException(
+            status_code=503,
+            detail="Audit storage unavailable. Verification cannot complete.",
+        )
     if not result["valid"]:
         raise HTTPException(
             status_code=409,
