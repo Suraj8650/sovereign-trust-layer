@@ -110,13 +110,20 @@ class UsageIngestRequest(BaseModel):
     metric: str = Field(pattern=r"^(agent_actions|api_requests|agents_registered)$")
     quantity: int = Field(gt=0, le=1000000)
     source: str = Field(default="gateway", min_length=1, max_length=64)
+    reservation_id: uuid.UUID | None = None
 
 
 class UsageAuthorizeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     organization_id: uuid.UUID
+    reservation_id: uuid.UUID
     metric: str = Field(pattern=r"^(agent_actions|api_requests|agents_registered)$")
     quantity: int = Field(default=1, gt=0, le=1000000)
+
+
+class UsageReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reservation_id: uuid.UUID
 
 
 PLAN_LIMITS = {
