@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import hmac
 import sqlite3
 import sys
 import tempfile
@@ -64,8 +65,8 @@ def backup_database(source, destination):
     if not source.is_file() or source.is_symlink():
         raise BackupError("Source database is missing or is not a regular file.")
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if destination.exists():
-        raise BackupError("Backup destination already exists; refusing to overwrite.")
+    if destination.exists() or manifest_path(destination).exists():
+        raise BackupError("Backup destination or manifest already exists; refusing to overwrite.")
 
     fd, temporary_name = tempfile.mkstemp(prefix=".gateway-backup-", suffix=".sqlite3", dir=destination.parent)
     os.close(fd)
@@ -111,7 +112,7 @@ def verify_backup(backup, manifest_file=None):
         raise BackupError("Backup manifest version is unsupported.")
     if manifest.get("file") != backup.name or manifest.get("size_bytes") != backup.stat().st_size:
         raise BackupError("Backup file metadata does not match its manifest.")
-    if not isinstance(manifest.get("sha256"), str) or not hashlib.compare_digest(sha256_file(backup), manifest["sha256"]):
+    if not isinstance(manifest.get("sha256"), str) or not hmac.compare_digest(sha256_file(backup), manifest["sha256"]):
         raise BackupError("Backup SHA-256 verification failed.")
     validation = validate_database(backup)
     if manifest.get("audit_head_hash") != validation["audit_head_hash"] or manifest.get("audit_event_count") != validation["audit_event_count"]:
