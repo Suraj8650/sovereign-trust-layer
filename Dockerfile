@@ -16,6 +16,7 @@ COPY tenant_control_plane.py .
 COPY tenant_credential_admin.py .
 COPY identity_auth.py .
 COPY audit_integrity.py .
+COPY audit_anchoring.py .
 
 RUN python -c "import main; print('Gateway imports validated')"
 
