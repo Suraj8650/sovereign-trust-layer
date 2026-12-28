@@ -79,3 +79,47 @@ def send_invitation_email(recipient, organization_name, role, token):
     except (OSError, smtplib.SMTPException, ValueError) as exc:
         # Deliberately do not include SMTP response bodies or invitation tokens.
         raise EmailDeliveryError("Invitation email could not be delivered.") from exc
+
+
+def send_support_invitation_email(recipient, organization_name, scopes, expires_at, token):
+    if not smtp_configuration_ready():
+        raise EmailDeliveryError("Support invitation email delivery is not configured.")
+    host = os.environ["SMTP_HOST"].strip()
+    port = int(os.getenv("SMTP_PORT", "587"))
+    sender = os.environ["SMTP_FROM"].strip()
+    username = os.environ["SMTP_USERNAME"]
+    password = os.environ["SMTP_PASSWORD"]
+    accept_url = os.environ["INVITATION_ACCEPT_URL"].rstrip("/")
+    timeout = float(os.getenv("SMTP_TIMEOUT_SECONDS", "10"))
+    context = ssl.create_default_context()
+    try:
+        safe_org_name = " ".join(str(organization_name).split())[:160]
+        invitation_url = accept_url + "/#support=" + quote(token, safe="")
+        scope_text = ", ".join(scopes)
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = recipient
+        message["Subject"] = "Time-limited support access for " + safe_org_name
+        message.set_content(
+            "A customer administrator approved time-limited support access for "
+            + safe_org_name + ".\\n\\n"
+            "Approved read-only scopes: " + scope_text + ".\\n"
+            "Access expires: " + expires_at + ".\\n\\n"
+            "Accept this grant by signing in with the invited email address:\\n"
+            + invitation_url + "\\n\\n"
+            "This grant cannot change organization settings, permissions, agents "
+            "or credentials. If you were not expecting this access, ignore this email."
+        )
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=context) as server:
+                server.login(username, password)
+                server.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=timeout) as server:
+                server.ehlo()
+                server.starttls(context=context)
+                server.ehlo()
+                server.login(username, password)
+                server.send_message(message)
+    except (OSError, smtplib.SMTPException, ValueError) as exc:
+        raise EmailDeliveryError("Support invitation email could not be delivered.") from exc
