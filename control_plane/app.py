@@ -712,6 +712,8 @@ def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate
     mode = invitation_delivery_mode()
     if mode not in {"smtp", "manual"}:
         raise HTTPException(status_code=503, detail="Support invitation delivery mode is invalid.")
+    if mode == "manual" and os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true":
+        raise HTTPException(status_code=503, detail="Manual support invitations are disabled in strict mode.")
     grant_id = uuid.uuid4()
     token = secrets.token_urlsafe(40)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -747,8 +749,6 @@ def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate
             raise HTTPException(status_code=502, detail="Support invitation email failed; the grant was revoked.") from exc
         return {"grant_id": str(grant_id), "email": email, "scopes": scopes,
                 "status": "pending", "delivery": "email", "expires_at": expires_at.isoformat()}
-    if os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true":
-        raise HTTPException(status_code=503, detail="Manual support invitations are disabled in strict mode.")
     return {"grant_id": str(grant_id), "email": email, "scopes": scopes,
             "status": "pending", "delivery": "manual", "expires_at": expires_at.isoformat(),
             "support_token": token}
