@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - mission-007-customer-control-plane
+      - mission-008-customer-invitations-and-security
 
 jobs:
   control-plane-contract:
