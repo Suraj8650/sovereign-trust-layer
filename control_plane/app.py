@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
 APP_VERSION = "0.1.0"
-ISSUER = os.getenv("OIDC_ISSUER", "").rstrip("/")
+ISSUER = os.getenv("OIDC_ISSUER", "")
 AUDIENCE = os.getenv("OIDC_AUDIENCE", "")
 JWKS_URL = os.getenv("OIDC_JWKS_URL", "")
 DATABASE_URL = os.getenv("CONTROL_PLANE_DATABASE_URL", "")
@@ -305,6 +305,8 @@ def browser_login():
         hashlib.sha256(verifier.encode("ascii")).digest()
     ).rstrip(b"=").decode("ascii")
     with db_connection() as conn:
+        conn.execute("DELETE FROM cp_oauth_states WHERE expires_at <= NOW()")
+        conn.execute("DELETE FROM cp_sessions WHERE expires_at <= NOW() OR revoked_at IS NOT NULL")
         conn.execute(
             """INSERT INTO cp_oauth_states (state_hash, nonce, pkce_verifier, expires_at)
                VALUES (%s, %s, %s, NOW() + INTERVAL '5 minutes')""",
@@ -351,6 +353,8 @@ def browser_login_callback(code: str, state: str):
             )
             token_response.raise_for_status()
             token_body = token_response.json()
+        if not isinstance(token_body, dict):
+            raise ValueError("Invalid token response")
         id_token = token_body.get("id_token")
         if not isinstance(id_token, str):
             raise ValueError("ID token missing")
@@ -366,6 +370,9 @@ def browser_login_callback(code: str, state: str):
         )
         if not secrets.compare_digest(str(claims.get("nonce", "")), oauth_state["nonce"]):
             raise jwt.InvalidTokenError("nonce mismatch")
+        audiences = claims.get("aud")
+        if isinstance(audiences, list) and len(audiences) > 1 and claims.get("azp") != OIDC_CLIENT_ID:
+            raise jwt.InvalidTokenError("authorized party mismatch")
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject or len(subject) > 512:
             raise jwt.InvalidTokenError("invalid subject")
@@ -447,6 +454,8 @@ async def security_headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Cache-Control"] = "no-store"
+    if SESSION_COOKIE_SECURE:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 @app.get("/health")
