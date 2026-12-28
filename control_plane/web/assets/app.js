@@ -14,7 +14,11 @@ async function api(path, options = {}) {
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) headers.set("X-CSRF-Token", cookie("st_csrf"));
   const response = await fetch(path, { ...options, method, headers, credentials: "same-origin" });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail?.message || body.detail || "Request failed (" + response.status + ")");
+  if (!response.ok) {
+    const error = new Error(body.detail?.message || body.detail || "Request failed (" + response.status + ")");
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 function status(message, error = false) {
@@ -26,7 +30,7 @@ function showSecret(value) {
   $("secret-value").textContent = value;
   $("one-time-secret").classList.remove("hidden");
 }
-function row(container, title, detail, actionLabel, action) {
+function row(container, title, detail, actionLabel, action, extraLabel, extraAction) {
   const item = document.createElement("div");
   item.className = "list-row";
   const info = document.createElement("div");
@@ -42,6 +46,13 @@ function row(container, title, detail, actionLabel, action) {
     button.textContent = actionLabel;
     button.addEventListener("click", action);
     item.append(button);
+  }
+  if (extraLabel) {
+    const extra = document.createElement("button");
+    extra.className = "button quiet";
+    extra.textContent = extraLabel;
+    extra.addEventListener("click", extraAction);
+    item.append(extra);
   }
   container.append(item);
 }
@@ -115,7 +126,7 @@ async function boot() {
     $("console").classList.add("hidden");
     $("login-link").classList.remove("hidden");
     $("identity-label").textContent = "Not signed in";
-    if (!String(error.message).includes("401")) status(error.message, true);
+    if (error.status !== 401) status(error.message, true);
   }
 }
 $("organization-form").addEventListener("submit", async (event) => {
