@@ -18,7 +18,7 @@ services:
       timeout: 3s
       retries: 20
     networks:
-      - trust-internal
+      - control-plane-private
     restart: unless-stopped
 
   customer-control-plane:
@@ -66,6 +66,7 @@ services:
         condition: service_healthy
     networks:
       - trust-internal
+      - control-plane-private
     restart: unless-stopped
 
 volumes:
@@ -75,3 +76,6 @@ networks:
   trust-internal:
     external: true
     name: sovereign-trust-internal
+  control-plane-private:
+    internal: true
+    driver: bridge
