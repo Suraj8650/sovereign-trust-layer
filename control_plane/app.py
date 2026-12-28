@@ -4,10 +4,9 @@ Authentication is delegated to an external OIDC provider. This service never
 accepts gateway master keys or tenant workload API keys as browser identities.
 """
 import os
-import re
 import uuid
 from contextlib import contextmanager
-from pathlib import Path
+from functools import lru_cache
 from urllib.parse import urlparse
 
 import jwt
@@ -47,6 +46,7 @@ def configuration_ready():
     return bool(ISSUER and AUDIENCE and JWKS_URL and DATABASE_URL)
 
 
+@lru_cache(maxsize=1)
 def get_jwks_client():
     if not JWKS_URL or urlparse(JWKS_URL).scheme != "https":
         raise HTTPException(status_code=503, detail="OIDC JWKS HTTPS endpoint is not configured.")
@@ -58,8 +58,9 @@ def verified_identity(credentials: HTTPAuthorizationCredentials | None = Depends
         raise HTTPException(status_code=503, detail="Customer identity service is not configured.")
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="OIDC access token required.", headers={"WWW-Authenticate": "Bearer"})
+    jwks_client = get_jwks_client()
     try:
-        signing_key = get_jwks_client().get_signing_key_from_jwt(credentials.credentials).key
+        signing_key = jwks_client.get_signing_key_from_jwt(credentials.credentials).key
         claims = jwt.decode(
             credentials.credentials,
             signing_key,
