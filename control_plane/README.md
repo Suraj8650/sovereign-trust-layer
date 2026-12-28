@@ -13,8 +13,7 @@ explicitly unfinished product capabilities.
 ## Local development
 
 Install dependencies from `requirements.txt`, configure the four required
-OIDC/PostgreSQL environment variables, apply
-`migrations/001_initial.sql`, then run:
+OIDC/PostgreSQL environment variables, apply all numbered SQL migrations in order, then run:
 
 ```sh
 uvicorn app:app --app-dir control_plane --host 127.0.0.1 --port 8100
