@@ -11,6 +11,7 @@ from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from identity_auth import authenticate_tenant
+from audit_integrity import append_audit_event, initialize_audit_schema
 router = APIRouter()
 
 DB_PATH = os.getenv(
@@ -79,6 +80,7 @@ def initialize_db():
             CREATE INDEX IF NOT EXISTS idx_agent_identity_events
             ON agent_identity_events (tenant_id, agent_id, event_id)
         """)
+        initialize_audit_schema(db)
 
 
 initialize_db()
@@ -150,6 +152,7 @@ def verify_agent_credential(tenant_id, agent_id, credential):
 
 
 def record_event(db, tenant_id, agent_id, event_type):
+    timestamp = now_utc()
     db.execute("""
         INSERT INTO agent_identity_events (
             tenant_id,
@@ -162,8 +165,12 @@ def record_event(db, tenant_id, agent_id, event_type):
         tenant_id,
         agent_id,
         event_type,
-        now_utc(),
+        timestamp,
     ))
+    append_audit_event(
+        db, "agent_identity." + event_type, tenant_id, agent_id,
+        {"agent_id": agent_id}, timestamp,
+    )
 
 
 def identity_response(row):
