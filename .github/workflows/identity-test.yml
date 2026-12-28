@@ -11,10 +11,8 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout identity development branch
+      - name: Checkout the exact commit that triggered this workflow
         uses: actions/checkout@v4
-        with:
-          ref: agent-identity-registry
 
       - name: Verify branch and required files
         run: |
@@ -73,6 +71,25 @@ jobs:
           echo "::add-mask::$AGENT_SECRET"
           echo "AGENT_SECRET=$AGENT_SECRET" >> "$GITHUB_ENV"
 
+      - name: Authorization rejects missing agent proof
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-no-agent-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "401"
+
+      - name: Authorization accepts the registered agent credential
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-with-agent-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "200"
+
       - name: Reject duplicate registration
         run: |
           CODE=$(curl -s -o /tmp/duplicate.json -w "%{http_code}" \
@@ -113,6 +130,7 @@ jobs:
           NEW_SECRET=$(jq -r '.agent_credential' /tmp/rotate.json)
           test "$NEW_SECRET" != "$AGENT_SECRET"
           echo "::add-mask::$NEW_SECRET"
+          echo "AGENT_SECRET=$NEW_SECRET" >> "$GITHUB_ENV"
 
       - name: Revoke agent
         run: |
@@ -122,6 +140,16 @@ jobs:
 
           test "$CODE" = "200"
           jq -e '.identity.status == "revoked" and .credential_revoked == true' /tmp/revoke.json
+
+      - name: Revoked agent credential cannot authorize actions
+        run: |
+          CODE=$(curl -s -o /tmp/authorize-revoked-agent.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_SECRET" \
+            -d '{"agent_id":"identity-test-agent","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
+          test "$CODE" = "401"
 
       - name: Block rotation after revocation
         run: |
