@@ -735,6 +735,14 @@ def create_support_grant(organization_id: uuid.UUID, request: SupportGrantCreate
         ).fetchone()
         if existing_grant:
             raise HTTPException(status_code=409, detail="An unexpired support grant already exists for this email.")
+        active_grants = conn.execute(
+            """SELECT COUNT(*) AS total FROM cp_support_grants
+               WHERE organization_id = %s AND status IN ('pending', 'active')
+                 AND expires_at > NOW()""",
+            (organization_id,),
+        ).fetchone()["total"]
+        if active_grants >= 5:
+            raise HTTPException(status_code=429, detail="Organization support grant limit reached.")
         try:
             conn.execute(
                 """INSERT INTO cp_support_grants
