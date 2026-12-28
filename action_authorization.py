@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 router = APIRouter()
 
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
+from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
@@ -193,6 +194,7 @@ def initialize_database():
                 details_json TEXT NOT NULL
             )
         """)
+        initialize_audit_schema(db)
 
 
 initialize_database()
@@ -249,13 +251,20 @@ def create_pending_approval(tenant_id, request, reasons, policy_version):
             )
             VALUES (?, ?, 'created', 'system', NULL, ?)
         """, (approval_id, tenant_id, created_at))
+        append_audit_event(
+            db, "approval.created", tenant_id, "system",
+            {"approval_id": approval_id, "agent_id": request.agent_id,
+             "action": request.action, "risk_level": request.risk_level,
+             "resource_hash": resource_digest(request.resource)},
+            created_at,
+        )
 
     return approval_id
 
 
 def store_authorization(
     authorization_id, tenant_id, request, decision,
-    approval_id, policy_version
+    approval_id, policy_version, reasons
 ):
     created_at = datetime.now(timezone.utc)
     expires_at = (
@@ -278,6 +287,14 @@ def store_authorization(
             approval_id, policy_version, created_at.isoformat(),
             expires_at
         ))
+        append_audit_event(
+            db, "action.authorization_stored", tenant_id, request.agent_id,
+            {"authorization_id": authorization_id, "agent_id": request.agent_id,
+             "action": request.action, "risk_level": request.risk_level,
+             "decision": decision, "reasons": reasons,
+             "approval_id": approval_id, "policy_version": policy_version},
+            created_at.isoformat(),
+        )
 
     return expires_at
 
@@ -442,7 +459,7 @@ async def authorize_action(
 
         expires_at = store_authorization(
             authorization_id, tenant_id, request, decision,
-            approval_id, result["policy_version"]
+            approval_id, result["policy_version"], reasons
         )
     except sqlite3.Error:
         raise HTTPException(
@@ -456,7 +473,7 @@ async def authorize_action(
             resource_digest(request.resource), request.risk_level,
             decision, reasons, result["policy_version"]
         )
-    except OSError:
+    except (OSError, sqlite3.Error):
         raise HTTPException(
             status_code=503,
             detail="Audit storage unavailable. Action blocked."
@@ -558,6 +575,11 @@ async def decide_approval(
                 approval_id, tenant_id, approver_id,
                 new_status, decided_at
             ))
+            append_audit_event(
+                db, "approval.decision", tenant_id, approver_id,
+                {"approval_id": approval_id, "decision": new_status},
+                decided_at,
+            )
 
             row = db.execute("""
                 SELECT * FROM approvals
@@ -778,6 +800,13 @@ async def execute_authorized_action(
                 )
                 VALUES (?, ?, ?, 'execution_started', ?, '{}')
             """, (execution_id, authorization_id, tenant_id, created_at))
+            append_audit_event(
+                db, "action.execution_started", tenant_id,
+                authorization["agent_id"],
+                {"execution_id": execution_id,
+                 "authorization_id": authorization_id},
+                created_at,
+            )
 
     except HTTPException:
         raise
@@ -818,6 +847,14 @@ async def execute_authorized_action(
                 execution_id, authorization_id, tenant_id,
                 completed_at, json.dumps(result)
             ))
+            append_audit_event(
+                db, "action.execution_succeeded", tenant_id,
+                authorization["agent_id"],
+                {"execution_id": execution_id,
+                 "authorization_id": authorization_id,
+                 "mode": "simulation", "side_effect_performed": False},
+                completed_at,
+            )
     except sqlite3.Error:
         raise HTTPException(
             status_code=503,

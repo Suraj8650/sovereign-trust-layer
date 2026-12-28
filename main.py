@@ -2,6 +2,7 @@
 import json
 import os
 import secrets
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,12 +18,14 @@ from agent_identity import (
 )
 from tenant_control_plane import (
     router as tenant_control_plane_router,
+    authenticate_master,
 )
 from tenant_credential_admin import (
     router as tenant_credential_admin_router,
 )
 
 from identity_auth import authenticate_tenant
+from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
     version="0.5.0"
@@ -36,6 +39,9 @@ app.include_router(tenant_credential_admin_router)
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
+
+# Initialize the authoritative hash-chained ledger before serving requests.
+initialize_audit_store()
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
@@ -56,11 +62,37 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
         "reason": reason
     }
 
-    path = Path(AUDIT_FILE)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # The SQLite hash chain is authoritative; JSONL remains a convenience export.
+    try:
+        record_audit_event("chat.decision", tenant_id, "gateway", record)
+        path = Path(AUDIT_FILE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(record) + "\n")
+    except (sqlite3.Error, OSError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Audit storage unavailable. Request blocked.",
+        ) from exc
 
-    with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\n")
+
+@app.get("/v1/audit/verify")
+def verify_audit_endpoint(
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    authenticate_master(x_master_key)
+    result = verify_audit_chain()
+    if result["reason"] == "audit_storage_unavailable":
+        raise HTTPException(
+            status_code=503,
+            detail="Audit storage unavailable. Verification cannot complete.",
+        )
+    if not result["valid"]:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Audit integrity verification failed.", **result},
+        )
+    return {"status": "verified", **result}
 
 
 @app.get("/health")
@@ -148,6 +180,14 @@ async def chat(
             }
         )
 
+    # Persist the allow decision before forwarding any prompt to the AI service.
+    write_audit(
+        tenant_id,
+        request.jurisdiction,
+        "allowed",
+        "policy_approved"
+    )
+
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             ai_response = await client.post(
@@ -183,13 +223,6 @@ async def chat(
             status_code=502,
             detail="Invalid AI response."
         )
-
-    write_audit(
-        tenant_id,
-        request.jurisdiction,
-        "allowed",
-        "policy_approved"
-    )
 
     return {
         "status": "allowed",
