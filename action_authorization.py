@@ -221,7 +221,7 @@ async def meter_action_execution(tenant_id, authorization_id, idempotency_key):
     parsed = httpx.URL(USAGE_API_URL)
     if parsed.scheme != "https" and not (
         USAGE_ALLOW_HTTP and parsed.scheme == "http"
-        and parsed.host in {"localhost", "127.0.0.1"}
+        and parsed.host in {"localhost", "127.0.0.1", "customer-control-plane"}
     ):
         raise HTTPException(
             status_code=503,
