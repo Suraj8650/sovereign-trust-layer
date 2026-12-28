@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from identity_auth import authenticate_tenant
 from audit_integrity import append_audit_event, initialize_audit_schema
+from license_verifier import enforce_license_limit, require_license_feature
 router = APIRouter()
 
 DB_PATH = os.getenv(
