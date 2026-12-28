@@ -759,7 +759,10 @@ def list_support_grants(organization_id: uuid.UUID, identity=Depends(verified_id
     with db_connection() as conn:
         require_membership(conn, organization_id, identity, {"owner", "admin"})
         rows = conn.execute(
-            """SELECT grant_id, email, scopes, status, expires_at, accepted_at, revoked_at, created_at
+            """SELECT grant_id, email, scopes,
+                      CASE WHEN status IN ('pending', 'active') AND expires_at <= NOW()
+                           THEN 'expired' ELSE status END AS status,
+                      expires_at, accepted_at, revoked_at, created_at
                FROM cp_support_grants WHERE organization_id = %s
                ORDER BY created_at DESC LIMIT 100""",
             (organization_id,),
