@@ -5,6 +5,8 @@ on:
     paths:
       - "control_plane/**"
       - "docs/MISSION_010_BROWSER_LOGIN_AND_CONSOLE.md"
+      - "docs/MISSION_011_EMAIL_INVITATIONS.md"
+      - "tests/test_email_delivery.py"
       - "tenant_control_plane.py"
       - "agent_identity.py"
       - "tests/test_control_plane_contract.py"
@@ -15,6 +17,7 @@ on:
       - mission-008-customer-invitations-and-security
       - mission-009-gateway-provisioning-integration
       - mission-010-browser-login-and-console
+      - mission-011-email-invitations
 
 jobs:
   control-plane-contract:
@@ -33,7 +36,11 @@ jobs:
           OIDC_AUDIENCE: sovereign-control-plane
           OIDC_JWKS_URL: https://identity.example.invalid/.well-known/jwks.json
         run: docker compose -f control_plane/docker-compose.yml config --quiet
+      - name: Validate email delivery module syntax
+        run: python -m py_compile control_plane/email_delivery.py
       - name: Validate customer console JavaScript
         run: node --check control_plane/web/assets/app.js
       - name: Run control-plane contract tests
         run: python -m unittest discover -s tests -p "test_control_plane_contract.py" -v
+      - name: Run SMTP delivery tests
+        run: python -m unittest discover -s tests -p "test_email_delivery.py" -v

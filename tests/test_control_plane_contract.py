@@ -82,7 +82,10 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn('src="/assets/app.js"', html)
         self.assertIn('href="/assets/styles.css"', html)
         self.assertNotIn("localStorage", script)
-        self.assertNotIn("sessionStorage", script)
+        self.assertIn('sessionStorage.setItem("st_pending_invitation"', script)
+        self.assertIn('sessionStorage.removeItem("st_pending_invitation")', script)
+        self.assertNotIn("access_token", script)
+        self.assertNotIn("refresh_token", script)
         self.assertIn('credentials: "same-origin"', script)
         self.assertIn('X-CSRF-Token', script)
 
@@ -106,6 +109,9 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("pg_advisory_xact_lock", source)
         self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
         self.assertIn('"/v1/internal/provisioning/tenants"', source)
+        self.assertIn("send_invitation_email", source)
+        self.assertIn('invitation_delivery_mode() != "smtp"', source)
+        self.assertIn("smtp_configuration_ready()", source)
 
 
 if __name__ == "__main__":

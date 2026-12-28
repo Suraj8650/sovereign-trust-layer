@@ -128,3 +128,8 @@ Mission 009 adds secure organization tenant provisioning and customer-managed ag
 ## Browser customer console
 
 Mission 010 adds a PKCE-based OIDC browser login, server-side HttpOnly sessions, CSRF protection and a same-origin customer console. See [Mission 010 implementation and release gates](docs/MISSION_010_BROWSER_LOGIN_AND_CONSOLE.md).
+
+
+## Email invitations
+
+Mission 011 adds TLS-only SMTP invitation delivery and secure invitation-link acceptance after OIDC sign-in. See [Mission 011 email delivery](docs/MISSION_011_EMAIL_INVITATIONS.md).

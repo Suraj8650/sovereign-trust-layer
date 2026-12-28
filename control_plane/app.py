@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from cryptography.fernet import Fernet, InvalidToken
+from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, smtp_configuration_ready
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -247,12 +248,12 @@ def ensure_user(conn, identity):
     )
 
 
-def record_security_event(conn, organization_id, identity, event_type):
+def record_security_event(conn, organization_id, identity, event_type, outcome="success"):
     conn.execute(
         """INSERT INTO cp_security_events
            (event_id, organization_id, actor_issuer, actor_subject, event_type, outcome)
-           VALUES (%s, %s, %s, %s, %s, 'success')""",
-        (uuid.uuid4(), organization_id, identity["issuer"], identity["subject"], event_type),
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (uuid.uuid4(), organization_id, identity["issuer"], identity["subject"], event_type, outcome),
     )
 
 
@@ -543,12 +544,21 @@ def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, ide
     email = request.email.strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=422, detail="A valid invitation email address is required.")
+    mode = invitation_delivery_mode()
+    if mode not in {"smtp", "manual"}:
+        raise HTTPException(status_code=503, detail="Invitation delivery mode is invalid.")
     invitation_id = uuid.uuid4()
     expires_at = datetime.now(timezone.utc) + timedelta(days=7)
     token = secrets.token_urlsafe(40)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     with db_connection() as conn:
         inviter_role = require_membership(conn, organization_id, identity, {"owner", "admin"})
+        organization = conn.execute(
+            "SELECT name, status FROM cp_organizations WHERE organization_id = %s",
+            (organization_id,),
+        ).fetchone()
+        if organization is None or organization["status"] != "active":
+            raise HTTPException(status_code=404, detail="Active organization not found.")
         if request.role == "admin" and inviter_role != "owner":
             raise HTTPException(status_code=403, detail="Only the organization owner can invite an administrator.")
         recent = conn.execute(
@@ -568,14 +578,37 @@ def create_invitation(organization_id: uuid.UUID, request: InvitationCreate, ide
              identity["issuer"], identity["subject"], expires_at),
         )
         record_security_event(conn, organization_id, identity, "organization.invitation_created")
+        organization_name = organization["name"]
+    if mode == "smtp":
+        try:
+            send_invitation_email(email, organization_name, request.role, token)
+        except EmailDeliveryError as exc:
+            with db_connection() as conn:
+                conn.execute(
+                    "UPDATE cp_invitations SET status = 'revoked' WHERE invitation_id = %s AND status = 'pending'",
+                    (invitation_id,),
+                )
+                record_security_event(conn, organization_id, identity, "organization.invitation_delivery_failed", "failure")
+            raise HTTPException(status_code=502, detail="Invitation email delivery failed; the invitation was revoked.") from exc
+        return {
+            "invitation_id": str(invitation_id),
+            "email": email,
+            "role": request.role,
+            "status": "pending",
+            "delivery": "email",
+            "expires_at": expires_at.isoformat(),
+        }
+    if os.getenv("CONTROL_PLANE_STRICT_STARTUP", "false").lower() == "true":
+        raise HTTPException(status_code=503, detail="Manual invitation delivery is disabled in strict mode.")
     return {
         "invitation_id": str(invitation_id),
         "email": email,
         "role": request.role,
         "status": "pending",
+        "delivery": "manual",
         "expires_at": expires_at.isoformat(),
         "invitation_token": token,
-        "warning": "This token is displayed once. Deliver it through a verified invitation channel and never log it.",
+        "warning": "Development only: deliver this one-time token securely. Production requires SMTP delivery.",
     }
 
 
@@ -883,3 +916,5 @@ def validate_configuration():
             raise RuntimeError("OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL and CONTROL_PLANE_DATABASE_URL are required.")
         if not browser_login_configuration_ready():
             raise RuntimeError("OIDC client ID/secret, authorization/token endpoints and redirect URI are required.")
+        if invitation_delivery_mode() != "smtp" or not smtp_configuration_ready():
+            raise RuntimeError("Strict mode requires fully configured TLS SMTP invitation delivery.")

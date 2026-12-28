@@ -118,8 +118,24 @@ async function refreshOrganization() {
   (events.events || []).forEach((event) => row($("event-list"), event.event_type, new Date(event.created_at).toLocaleString() + " · " + event.outcome));
 }
 async function boot() {
+  const invitationFromLink = new URLSearchParams(location.hash.slice(1)).get("invite");
+  if (invitationFromLink) {
+    sessionStorage.setItem("st_pending_invitation", invitationFromLink);
+    history.replaceState(null, "", location.pathname);
+  }
   try {
     const session = await api("/auth/session");
+    const pendingInvitation = sessionStorage.getItem("st_pending_invitation");
+    if (pendingInvitation) {
+      try {
+        await api("/v1/invitations/accept", {method:"POST", body:JSON.stringify({token:pendingInvitation})});
+        status("Your organization invitation was accepted.");
+      } catch (error) {
+        status(error.message, true);
+      } finally {
+        sessionStorage.removeItem("st_pending_invitation");
+      }
+    }
     $("signed-out").classList.add("hidden");
     $("console").classList.remove("hidden");
     $("login-link").classList.add("hidden");
@@ -178,8 +194,12 @@ $("invite-form").addEventListener("submit", async (event) => {
   const data = Object.fromEntries(new FormData(event.currentTarget));
   try {
     const result = await api(currentPath("/invitations"), {method:"POST", body:JSON.stringify(data)});
-    if (result.invitation_token) showSecret(result.invitation_token);
-    status("Invitation created. Deliver the token through your approved channel.");
+    if (result.invitation_token) {
+      showSecret(result.invitation_token);
+      status("Development invitation created. Store and deliver the one-time token securely.");
+    } else {
+      status("Invitation email sent. The link expires in seven days.");
+    }
     event.currentTarget.reset();
     await refreshOrganization();
   } catch (error) { status(error.message, true); }
