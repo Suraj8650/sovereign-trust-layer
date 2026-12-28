@@ -1,0 +1,35 @@
+name: Self-Hosted License Verification Tests
+
+on:
+  push:
+    branches:
+      - mission-013-self-hosted-license-enforcement
+  pull_request:
+    paths:
+      - "license_verification.py"
+      - "agent_identity.py"
+      - "main.py"
+      - "tests/test_license_verification.py"
+      - "tools/issue_license.py"
+      - "Dockerfile"
+      - ".github/workflows/license-verification-test.yml"
+  workflow_dispatch:
+
+jobs:
+  license-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gateway dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run signed-license security tests
+        run: python -m unittest discover -s tests -p "test_license_verification.py" -v
+      - name: Compile gateway and issuance code
+        run: python -m py_compile license_verification.py agent_identity.py main.py tools/issue_license.py
+      - name: Build gateway image
+        run: docker build -t sovereign-trust-license-ci .
