@@ -48,6 +48,18 @@
           </section>
 
           <section class="panel">
+            <div class="section-heading"><div><p class="eyebrow">SUBSCRIPTION</p><h2>Plan and billing</h2><p id="billing-status" class="muted">Free plan</p></div></div>
+            <form id="billing-form" class="inline-form">
+              <select name="plan"><option value="starter">Starter</option><option value="growth">Growth</option><option value="enterprise">Enterprise</option></select>
+              <button class="button primary" type="submit">Choose plan</button>
+              <button id="billing-portal-button" class="button quiet" type="button">Manage billing</button>
+            </form>
+            <h3>Current month usage</h3>
+            <div id="usage-list" class="stack-list"></div>
+            <p class="fine">Paid plan access is updated only from verified Stripe webhooks. Returning from checkout does not activate a subscription by itself.</p>
+          </section>
+
+          <section class="panel">
             <div class="section-heading"><div><p class="eyebrow">IDENTITIES</p><h2>AI agents</h2></div></div>
             <form id="agent-form" class="inline-form">
               <input name="agent_id" placeholder="agent-id" maxlength="128" required>
