@@ -32,6 +32,24 @@ class GatewayPostgresMigrationTests(unittest.TestCase):
                 "INSERT INTO tenants (tenant_id, display_name, status, created_at) VALUES (?, ?, ?, ?)",
                 ("tenant-test", "Migration Test", "active", "2026-12-28T00:00:00+00:00"),
             )
+            db.execute(
+                """INSERT INTO agent_identities (
+                    identity_id, tenant_id, agent_id, display_name, description,
+                    credential_hash, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (7, "tenant-test", "agent-test", "Test Agent", None, "a" * 64,
+                 "active", "2026-12-28T00:00:00+00:00", "2026-12-28T00:00:00+00:00"),
+            )
+            db.execute(
+                """INSERT INTO action_authorizations (
+                    authorization_id, tenant_id, agent_id, action, resource,
+                    resource_hash, jurisdiction, risk_level, decision, approval_id,
+                    policy_version, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("auth-test", "tenant-test", "agent-test", "send_email", "invoice-1",
+                 "b" * 64, "IN-DPDP", "low", "allow", None, "v1",
+                 "2026-12-28T00:00:00+00:00", "2026-12-28T00:15:00+00:00"),
+            )
             db.row_factory = sqlite3.Row
             append_audit_event(
                 db, "migration.test", "tenant-test", "test-runner",
@@ -46,6 +64,8 @@ class GatewayPostgresMigrationTests(unittest.TestCase):
         result = migrate(self.source, DATABASE_URL, POSTGRES_SCHEMA)
         self.assertEqual(result["status"], "migrated_and_verified")
         self.assertEqual(result["table_counts"]["tenants"], 1)
+        self.assertEqual(result["table_counts"]["agent_identities"], 1)
+        self.assertEqual(result["table_counts"]["action_authorizations"], 1)
         self.assertEqual(result["audit_event_count"], 1)
         self.assertFalse(result["source_modified"])
 
@@ -55,6 +75,24 @@ class GatewayPostgresMigrationTests(unittest.TestCase):
                 ("tenant-test",),
             ).fetchone()
             self.assertEqual(tenant, ("tenant-test", "Migration Test", "active"))
+            agent = pg.execute(
+                "SELECT identity_id, agent_id, status FROM agent_identities WHERE tenant_id = %s",
+                ("tenant-test",),
+            ).fetchone()
+            self.assertEqual(agent, (7, "agent-test", "active"))
+            next_id = pg.execute(
+                """INSERT INTO agent_identities (
+                    tenant_id, agent_id, display_name, credential_hash, status, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING identity_id""",
+                ("tenant-test", "agent-next", "Next Agent", "c" * 64, "active",
+                 "2026-12-28T00:00:02+00:00", "2026-12-28T00:00:02+00:00"),
+            ).fetchone()[0]
+            self.assertEqual(next_id, 8)
+            authorization = pg.execute(
+                "SELECT resource, decision FROM action_authorizations WHERE authorization_id = %s",
+                ("auth-test",),
+            ).fetchone()
+            self.assertEqual(authorization, ("invoice-1", "allow"))
             event = pg.execute(
                 "SELECT event_seq, event_type, event_hash FROM audit_events ORDER BY event_seq"
             ).fetchone()
