@@ -127,9 +127,14 @@ async function boot() {
     const session = await api("/auth/session");
     const pendingInvitation = sessionStorage.getItem("st_pending_invitation");
     if (pendingInvitation) {
-      await api("/v1/invitations/accept", {method:"POST", body:JSON.stringify({token:pendingInvitation})});
-      sessionStorage.removeItem("st_pending_invitation");
-      status("Your organization invitation was accepted.");
+      try {
+        await api("/v1/invitations/accept", {method:"POST", body:JSON.stringify({token:pendingInvitation})});
+        status("Your organization invitation was accepted.");
+      } catch (error) {
+        status(error.message, true);
+      } finally {
+        sessionStorage.removeItem("st_pending_invitation");
+      }
     }
     $("signed-out").classList.add("hidden");
     $("console").classList.remove("hidden");
@@ -189,8 +194,12 @@ $("invite-form").addEventListener("submit", async (event) => {
   const data = Object.fromEntries(new FormData(event.currentTarget));
   try {
     const result = await api(currentPath("/invitations"), {method:"POST", body:JSON.stringify(data)});
-    if (result.invitation_token) showSecret(result.invitation_token);
-    status("Invitation created. Deliver the token through your approved channel.");
+    if (result.invitation_token) {
+      showSecret(result.invitation_token);
+      status("Development invitation created. Store and deliver the one-time token securely.");
+    } else {
+      status("Invitation email sent. The link expires in seven days.");
+    }
     event.currentTarget.reset();
     await refreshOrganization();
   } catch (error) { status(error.message, true); }
