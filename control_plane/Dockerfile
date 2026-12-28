@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py .
 COPY email_delivery.py .
 COPY billing.py .
+COPY ../license_verifier.py ./license_verifier.py
 COPY migrations ./migrations
 COPY web ./web
 EXPOSE 8100
