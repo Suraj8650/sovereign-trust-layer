@@ -1,0 +1,104 @@
+name: Audit Integrity and Resilience Tests
+
+on:
+  push:
+    branches:
+      - mission-003-audit-integrity
+  workflow_dispatch:
+
+jobs:
+  audit-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test hash chain, append-only protections, tamper detection, and concurrency
+        run: python -m unittest discover -s tests -v
+
+      - name: Validate Compose configuration
+        run: docker compose config
+
+      - name: Build and start gateway stack
+        run: docker compose up --build -d
+
+      - name: Wait for gateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Verify authenticated audit endpoint and agent event integration
+        run: |
+          CODE=$(curl -s -o /tmp/audit-initial.json -w "%{http_code}" \
+            http://localhost:8000/v1/audit/verify \
+            -H "X-Master-Key: ci-master-key")
+          test "$CODE" = "200"
+          jq -e '.status == "verified" and .valid == true' /tmp/audit-initial.json
+
+          CODE=$(curl -s -o /tmp/audit-unauthorized.json -w "%{http_code}" \
+            http://localhost:8000/v1/audit/verify \
+            -H "X-Master-Key: wrong-master-key")
+          test "$CODE" = "401"
+
+          CODE=$(curl -s -o /tmp/audit-agent-register.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"audit-ci-agent","display_name":"Audit CI Agent"}')
+          test "$CODE" = "201"
+
+          CODE=$(curl -s -o /tmp/audit-after-agent.json -w "%{http_code}" \
+            http://localhost:8000/v1/audit/verify \
+            -H "X-Master-Key: ci-master-key")
+          test "$CODE" = "200"
+          jq -e '.valid == true and .event_count >= 1' /tmp/audit-after-agent.json
+
+      - name: Verify append-only database guard
+        run: |
+          docker compose exec -T gateway python - <<'PY'
+          import sqlite3
+          db = sqlite3.connect("/var/lib/trust/approvals.db")
+          try:
+              db.execute("UPDATE audit_events SET event_type = 'forged' WHERE event_seq = 1")
+              raise SystemExit("Audit update unexpectedly succeeded")
+          except sqlite3.IntegrityError:
+              print("Append-only update guard passed")
+          finally:
+              db.close()
+          PY
+
+      - name: Verify API detects a privileged database tamper
+        run: |
+          docker compose exec -T gateway python - <<'PY'
+          import sqlite3
+          db = sqlite3.connect("/var/lib/trust/approvals.db")
+          db.execute("DROP TRIGGER audit_events_no_update")
+          db.execute("UPDATE audit_events SET payload_json = '{}' WHERE event_seq = 1")
+          db.commit()
+          db.close()
+          PY
+
+          CODE=$(curl -s -o /tmp/audit-tampered.json -w "%{http_code}" \
+            http://localhost:8000/v1/audit/verify \
+            -H "X-Master-Key: ci-master-key")
+          test "$CODE" = "409"
+          grep -q "event_hash_mismatch" /tmp/audit-tampered.json
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
