@@ -1,0 +1,51 @@
+{{- if .Values.monitoring.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "sovereign.fullname" . }}-alerts
+  namespace: {{ .Values.monitoring.prometheusRule.namespace }}
+  labels:
+    {{- include "sovereign.labels" . | nindent 4 }}
+    {{- toYaml .Values.monitoring.prometheusRule.labels | nindent 4 }}
+spec:
+  groups:
+    - name: sovereign-trust-security
+      rules:
+        - alert: SovereignTrustUsageMeteringFailures
+          expr: increase(stl_usage_metering_failures_total[5m]) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: Gateway usage metering is failing
+            description: Approved actions are being blocked because the usage control plane is unavailable or rejecting metering.
+        - alert: SovereignTrustAuditChainVerificationFailed
+          expr: increase(stl_audit_chain_verifications_total{outcome="invalid"}[5m]) > 0
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: Audit chain verification failed
+            description: Investigate possible audit ledger corruption or integrity failure immediately.
+        - alert: SovereignTrustBillingWebhookSignatureFailures
+          expr: increase(stl_billing_webhooks_total{outcome="invalid_signature"}[5m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: Invalid billing webhook signatures received
+            description: Verify Stripe webhook configuration and investigate unexpected requests.
+        - alert: SovereignTrustHighHttp5xxRate
+          expr: |
+            (
+              sum(rate(stl_http_requests_total{status=~"5.."}[5m]))
+              /
+              clamp_min(sum(rate(stl_http_requests_total[5m])), 0.001)
+            ) > 0.02
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Sovereign Trust service 5xx rate is elevated
+            description: More than two percent of observed HTTP requests are returning server errors.
+{{- end }}
