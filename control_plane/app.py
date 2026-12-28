@@ -30,7 +30,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from email_delivery import EmailDeliveryError, invitation_delivery_mode, send_invitation_email, send_support_invitation_email, smtp_configuration_ready
 from billing import StripeIntegrationError, stripe_request, validated_stripe_redirect, verify_stripe_signature
 from license_verifier import LicenseValidationError, enforce_license_limit, license_status, require_license_feature, validate_license_startup
-from metrics_support import BILLING_WEBHOOKS, CONTENT_TYPE_LATEST, SUPPORT_READS, USAGE_RESERVATIONS, observe_request, metrics_payload
+from metrics_support import BILLING_WEBHOOKS, CONTENT_TYPE_LATEST, SUPPORT_READS, USAGE_RESERVATIONS, metrics_authorized, observe_request, metrics_payload
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 
@@ -635,7 +635,9 @@ async def control_plane_metrics_middleware(request: Request, call_next):
 
 
 @app.get("/metrics", include_in_schema=False)
-def control_plane_metrics():
+def control_plane_metrics(authorization: str | None = Header(default=None)):
+    if not metrics_authorized(authorization):
+        raise HTTPException(status_code=404, detail="Not found.")
     return Response(content=metrics_payload(), media_type=CONTENT_TYPE_LATEST,
                     headers={"Cache-Control": "no-store"})
 
