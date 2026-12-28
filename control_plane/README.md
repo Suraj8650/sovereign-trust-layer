@@ -138,3 +138,13 @@ Ed25519 private key and bound to the configured deployment ID. Only the
 public verification key is distributed. Strict startup rejects an invalid,
 missing, wrongly bound or fully expired license. See
 `docs/MISSION_014_OFFLINE_SELF_HOSTED_LICENSING.md` for issuance and renewal.
+
+
+## Customer-controlled support access
+
+Migration `006_support_access.sql` adds separate time-limited support grants.
+Organization owners invite a verified email with one or more fixed read-only
+scopes and an expiry of at most eight hours. Support identities do not become
+organization members and cannot mutate policies, agents, billing or credentials.
+Support access is audited and can be revoked by the owner. Apply migration 006
+to existing databases before enabling this feature.
