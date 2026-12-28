@@ -114,3 +114,7 @@ the same high-entropy token. Set
 and alerts for usage metering failures, audit-chain verification failures,
 invalid Stripe webhook signatures and elevated HTTP 5xx rates. Prometheus
 Operator CRDs must already be installed.
+
+
+See `docs/MISSION_017_OBSERVABILITY_AND_RECOVERY.md` and
+`ops/BACKUP_RESTORE_RUNBOOK.md` for metrics, alerting and restore procedures.
