@@ -36,6 +36,10 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
             '"/v1/organizations/{organization_id}/agents/{agent_id}/revoke"',
             '"/v1/organizations/{organization_id}/permissions"',
             '"/v1/organizations/{organization_id}/permissions/{permission_id}"',
+            '"/auth/login"',
+            '"/auth/callback"',
+            '"/auth/session"',
+            '"/auth/logout"',
         ):
             self.assertIn(route, source)
         self.assertIn('{"owner", "admin"}', source)
@@ -66,6 +70,21 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS cp_gateway_tenants", gateway_sql)
         self.assertIn("encrypted_tenant_key TEXT NOT NULL", gateway_sql)
         self.assertIn("encrypted_approver_key TEXT NOT NULL", gateway_sql)
+        session_sql = (ROOT / "control_plane" / "migrations" / "004_browser_sessions.sql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_oauth_states", session_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS cp_sessions", session_sql)
+        self.assertIn("csrf_hash TEXT NOT NULL", session_sql)
+        self.assertIn("email_verified BOOLEAN", session_sql)
+
+    def test_customer_console_is_same_origin_and_has_no_browser_token_storage(self):
+        html = (ROOT / "control_plane" / "web" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "control_plane" / "web" / "assets" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('src="/assets/app.js"', html)
+        self.assertIn('href="/assets/styles.css"', html)
+        self.assertNotIn("localStorage", script)
+        self.assertNotIn("sessionStorage", script)
+        self.assertIn('credentials: "same-origin"', script)
+        self.assertIn('X-CSRF-Token', script)
 
     def test_gateway_secrets_are_service_only_and_encrypted_at_rest(self):
         source = APP.read_text(encoding="utf-8")
@@ -79,6 +98,11 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("GATEWAY_PROVISIONING_KEY", source)
         self.assertIn("GATEWAY_CREDENTIAL_ENCRYPTION_KEY", source)
         self.assertIn("Fernet(", source)
+        self.assertIn('"code_challenge_method": "S256"', source)
+        self.assertIn('httponly=True', source)
+        self.assertIn('secure=SESSION_COOKIE_SECURE', source)
+        self.assertIn('X-CSRF-Token', source)
+        self.assertIn('frame-ancestors', source)
         self.assertIn("pg_advisory_xact_lock", source)
         self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
         self.assertIn('"/v1/internal/provisioning/tenants"', source)

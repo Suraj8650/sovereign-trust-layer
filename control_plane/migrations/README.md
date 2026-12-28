@@ -17,3 +17,6 @@ database volume is first initialized.
 
 
 Migration 003 adds the organization-to-gateway tenant link and encrypted gateway credential columns. Apply it to existing PostgreSQL databases using the controlled migration job.
+
+
+Migration 004 adds OAuth state/PKCE storage and revocable browser sessions, and persists the identity provider's verified-email claim. Apply it to existing databases with the controlled migration job.

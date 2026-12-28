@@ -123,3 +123,8 @@ Mission 007 adds a separate OIDC/PostgreSQL customer-account service under `cont
 ## Customer-to-gateway integration
 
 Mission 009 adds secure organization tenant provisioning and customer-managed agent and permission APIs. See [Mission 009 gateway integration](docs/MISSION_009_GATEWAY_PROVISIONING.md).
+
+
+## Browser customer console
+
+Mission 010 adds a PKCE-based OIDC browser login, server-side HttpOnly sessions, CSRF protection and a same-origin customer console. See [Mission 010 implementation and release gates](docs/MISSION_010_BROWSER_LOGIN_AND_CONSOLE.md).

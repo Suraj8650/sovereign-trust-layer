@@ -10,7 +10,7 @@ services:
       - ./migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
       - ./migrations/002_invitations.sql:/docker-entrypoint-initdb.d/002_invitations.sql:ro
       - ./migrations/003_gateway_tenants.sql:/docker-entrypoint-initdb.d/003_gateway_tenants.sql:ro
-      - ./migrations/003_gateway_tenants.sql:/docker-entrypoint-initdb.d/003_gateway_tenants.sql:ro
+      - ./migrations/004_browser_sessions.sql:/docker-entrypoint-initdb.d/004_browser_sessions.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sovereign_cp -d sovereign_control"]
       interval: 5s
@@ -26,6 +26,12 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE}
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:?Set OIDC_JWKS_URL}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_AUTHORIZATION_ENDPOINT: ${OIDC_AUTHORIZATION_ENDPOINT:-}
+      OIDC_TOKEN_ENDPOINT: ${OIDC_TOKEN_ENDPOINT:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      SESSION_COOKIE_SECURE: "true"
       CONTROL_PLANE_DATABASE_URL: postgresql://sovereign_cp:${CP_DB_PASSWORD}@control-plane-db:5432/sovereign_control
       CONTROL_PLANE_STRICT_STARTUP: "true"
       GATEWAY_URL: ${GATEWAY_URL:-}

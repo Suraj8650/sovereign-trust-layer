@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sovereign Trust customer security console">
+  <title>Sovereign Trust — Control Plane</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">SOVEREIGN <span>TRUST</span></a>
+    <div class="top-actions">
+      <span id="identity-label" class="muted"></span>
+      <a id="login-link" class="button primary" href="/auth/login">Sign in securely</a>
+      <button id="logout-button" class="button quiet hidden" type="button">Sign out</button>
+    </div>
+  </header>
+  <main class="shell">
+    <section id="signed-out" class="hero">
+      <p class="eyebrow">CUSTOMER CONTROL PLANE</p>
+      <h1>Let AI act.<br><span>Only when authorized.</span></h1>
+      <p class="lead">Manage organizations, teams, AI agents, permissions and trust activity from one secure control surface.</p>
+      <a class="button primary large" href="/auth/login">Continue with secure sign-in</a>
+      <p class="fine">Authentication is handled by your configured OpenID Connect identity provider. Sovereign Trust does not store your password.</p>
+    </section>
+
+    <section id="console" class="hidden">
+      <div class="page-heading">
+        <div><p class="eyebrow">WORKSPACE</p><h1>Your organizations</h1></div>
+        <form id="organization-form" class="inline-form">
+          <input name="name" placeholder="Organization name" minlength="2" maxlength="160" required>
+          <input name="slug" placeholder="unique-slug" minlength="3" maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" required>
+          <button class="button primary" type="submit">Create organization</button>
+        </form>
+      </div>
+      <p id="status" class="status" role="status"></p>
+      <div class="workspace-grid">
+        <aside class="panel sidebar">
+          <h2>Organizations</h2>
+          <div id="organization-list" class="stack-list"></div>
+        </aside>
+        <div class="content-column">
+          <section class="panel" id="organization-panel">
+            <div class="section-heading"><div><p class="eyebrow">SELECTED ORGANIZATION</p><h2 id="organization-name">Choose an organization</h2><p id="organization-meta" class="muted"></p></div><div class="inline-form"><button id="provision-button" class="button primary" type="button" disabled>Connect Trust Gateway</button><button id="gateway-rotate-button" class="button quiet" type="button">Rotate gateway keys</button></div></div>
+            <div id="gateway-status" class="notice">Gateway not provisioned.</div>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading"><div><p class="eyebrow">IDENTITIES</p><h2>AI agents</h2></div></div>
+            <form id="agent-form" class="inline-form">
+              <input name="agent_id" placeholder="agent-id" maxlength="128" required>
+              <input name="display_name" placeholder="Agent display name" maxlength="128" required>
+              <button class="button primary" type="submit">Register agent</button>
+            </form>
+            <div id="agent-list" class="stack-list"></div>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading"><div><p class="eyebrow">POLICY</p><h2>Action permissions</h2></div></div>
+            <form id="permission-form" class="inline-form">
+              <input name="agent_id" placeholder="Agent ID" required>
+              <input name="action" placeholder="Action, e.g. send_email" required>
+              <input name="resource" placeholder="Resource identifier" required>
+              <label class="check"><input name="allow_high_risk" type="checkbox"> Allow high risk</label>
+              <button class="button primary" type="submit">Save permission</button>
+            </form>
+            <div id="permission-list" class="stack-list"></div>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading"><div><p class="eyebrow">TEAM ACCESS</p><h2>Members and invitations</h2></div></div>
+            <form id="invite-form" class="inline-form">
+              <input name="email" type="email" placeholder="teammate@company.com" required>
+              <select name="role"><option value="member">Member</option><option value="viewer">Viewer</option><option value="admin">Admin (owner only)</option></select>
+              <button class="button primary" type="submit">Invite teammate</button>
+            </form>
+            <div class="two-col"><div><h3>Members</h3><div id="member-list" class="stack-list"></div></div><div><h3>Invitations</h3><div id="invitation-list" class="stack-list"></div></div></div>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading"><div><p class="eyebrow">AUDIT VISIBILITY</p><h2>Security activity</h2></div><button id="refresh-button" class="button quiet" type="button">Refresh</button></div>
+            <div id="event-list" class="stack-list"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+    <div id="one-time-secret" class="secret hidden" role="alert">
+      <div class="section-heading"><div><p class="eyebrow">DISPLAYED ONCE</p><h2>Secure credential</h2></div><button id="close-secret" class="button quiet" type="button">Close</button></div>
+      <p>Copy this value now and store it in your approved secrets manager. It will not be shown again.</p>
+      <code id="secret-value"></code>
+      <button id="copy-secret" class="button primary" type="button">Copy credential</button>
+    </div>
+  </main>
+  <footer><span>SOVEREIGN TRUST</span><span>Authorization before action · Audit by design</span></footer>
+</body>
+</html>

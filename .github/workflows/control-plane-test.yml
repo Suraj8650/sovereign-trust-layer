@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "control_plane/**"
+      - "docs/MISSION_010_BROWSER_LOGIN_AND_CONSOLE.md"
       - "tenant_control_plane.py"
       - "agent_identity.py"
       - "tests/test_control_plane_contract.py"
@@ -13,6 +14,7 @@ on:
       - mission-007-customer-control-plane
       - mission-008-customer-invitations-and-security
       - mission-009-gateway-provisioning-integration
+      - mission-010-browser-login-and-console
 
 jobs:
   control-plane-contract:
@@ -31,5 +33,7 @@ jobs:
           OIDC_AUDIENCE: sovereign-control-plane
           OIDC_JWKS_URL: https://identity.example.invalid/.well-known/jwks.json
         run: docker compose -f control_plane/docker-compose.yml config --quiet
+      - name: Validate customer console JavaScript
+        run: node --check control_plane/web/assets/app.js
       - name: Run control-plane contract tests
         run: python -m unittest discover -s tests -p "test_control_plane_contract.py" -v
