@@ -18,6 +18,7 @@ COPY identity_auth.py .
 COPY audit_integrity.py .
 COPY audit_anchoring.py .
 COPY license_verifier.py .
+COPY metrics_support.py .
 
 RUN python -c "import main; print('Gateway imports validated')"
 
