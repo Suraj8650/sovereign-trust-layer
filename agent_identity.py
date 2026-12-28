@@ -194,6 +194,7 @@ def register_agent(
     ),
 ):
     tenant_id = authenticate_tenant(x_api_key)
+    require_license_feature("agent_management", allow_grace=False)
     credential = create_credential()
     timestamp = now_utc()
 
@@ -215,6 +216,11 @@ def register_agent(
                     status_code=409,
                     detail="Agent identity already exists",
                 )
+            active_count = db.execute(
+                "SELECT COUNT(*) AS total FROM agent_identities WHERE tenant_id = ? AND status = 'active'",
+                (tenant_id,),
+            ).fetchone()["total"]
+            enforce_license_limit("max_agents", active_count, "agent_management", allow_grace=False)
 
             db.execute("""
                 INSERT INTO agent_identities (
@@ -314,6 +320,7 @@ def rotate_credential(
     ),
 ):
     tenant_id = authenticate_tenant(x_api_key)
+    require_license_feature("agent_management", allow_grace=False)
     credential = create_credential()
     timestamp = now_utc()
 
