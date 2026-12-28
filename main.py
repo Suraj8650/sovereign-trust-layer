@@ -7,6 +7,8 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from action_authorization import (
@@ -31,6 +33,17 @@ app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(tenant_credential_admin_router)
+
+# Serve the bundled customer control console from the same origin as the API.
+# This avoids a separate static-hosting dependency and cross-origin API setup.
+CONSOLE_DIR = Path(__file__).resolve().parent / "console"
+if CONSOLE_DIR.is_dir():
+    app.mount("/console", StaticFiles(directory=str(CONSOLE_DIR), html=True), name="console")
+
+
+@app.get("/", include_in_schema=False)
+async def console_home():
+    return RedirectResponse(url="/console/")
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
