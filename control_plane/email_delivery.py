@@ -102,11 +102,11 @@ def send_support_invitation_email(recipient, organization_name, scopes, expires_
         message["Subject"] = "Time-limited support access for " + safe_org_name
         message.set_content(
             "A customer administrator approved time-limited support access for "
-            + safe_org_name + ".\\n\\n"
-            "Approved read-only scopes: " + scope_text + ".\\n"
-            "Access expires: " + expires_at + ".\\n\\n"
-            "Accept this grant by signing in with the invited email address:\\n"
-            + invitation_url + "\\n\\n"
+            + safe_org_name + ".\n\n"
+            "Approved read-only scopes: " + scope_text + ".\n"
+            "Access expires: " + expires_at + ".\n\n"
+            "Accept this grant by signing in with the invited email address:\n"
+            + invitation_url + "\n\n"
             "This grant cannot change organization settings, permissions, agents "
             "or credentials. If you were not expecting this access, ignore this email."
         )
