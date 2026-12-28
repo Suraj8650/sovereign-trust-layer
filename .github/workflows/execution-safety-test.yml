@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - mission-002-unified-identity
+      - mission-003-audit-integrity
   workflow_dispatch:
 
 jobs:
