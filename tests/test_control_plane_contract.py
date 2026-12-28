@@ -109,6 +109,9 @@ class CustomerControlPlaneContractTests(unittest.TestCase):
         self.assertIn("pg_advisory_xact_lock", source)
         self.assertIn('require_membership(conn, organization_id, identity, {"owner"})', source)
         self.assertIn('"/v1/internal/provisioning/tenants"', source)
+        self.assertIn("send_invitation_email", source)
+        self.assertIn('invitation_delivery_mode() != "smtp"', source)
+        self.assertIn("smtp_configuration_ready()", source)
 
 
 if __name__ == "__main__":
