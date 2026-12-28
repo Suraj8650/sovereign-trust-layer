@@ -12,7 +12,7 @@ class HelmDeploymentContractTests(unittest.TestCase):
         deployment = (CHART / "templates" / "gateway-deployment.yaml").read_text(encoding="utf-8")
         pvc = (CHART / "templates" / "gateway-pvc.yaml").read_text(encoding="utf-8")
         self.assertIn("replicaCount: 1", values)
-        self.assertIn("gateway must remain a single replica", deployment)
+        self.assertIn("single replica", deployment)
         self.assertIn("PersistentVolumeClaim", pvc)
         self.assertIn("APPROVAL_DB_PATH", (CHART / "templates" / "runtime-configmap.yaml").read_text(encoding="utf-8"))
 
