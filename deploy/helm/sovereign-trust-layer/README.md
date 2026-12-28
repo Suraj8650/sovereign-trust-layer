@@ -34,6 +34,7 @@ runtime credentials, including:
 - `GATEWAY_PROVISIONING_KEY`
 - `USAGE_INGESTION_KEY`
 - any required tenant bootstrap/configuration values
+- `METRICS_BEARER_TOKEN` (high-entropy token shared by both services)
 - for self-hosted mode: `LICENSE_TOKEN`, `LICENSE_PUBLIC_KEY_PEM`,
   `LICENSE_PUBLIC_KEY_ID`, `LICENSE_DEPLOYMENT_ID`
 
@@ -96,3 +97,20 @@ Secrets.
 Run `helm lint` and `helm template` before deployment. Review the rendered
 manifests, secret references, ingress TLS, storage class, egress CIDRs and
 service mesh policy for the target cluster.
+
+
+## Prometheus monitoring
+
+Both services expose `/metrics`, protected by the `METRICS_BEARER_TOKEN`
+environment value in their existing Secrets. The endpoint returns 404 unless a
+valid Bearer token is supplied. Do not expose this endpoint without that
+credential.
+
+When using Prometheus Operator, create a Secret named
+`sovereign-trust-metrics` in the monitoring namespace with key `token` set to
+the same high-entropy token. Set
+`monitoring.serviceMonitor.enabled=true` and
+`monitoring.prometheusRule.enabled=true`. The chart creates ServiceMonitors
+and alerts for usage metering failures, audit-chain verification failures,
+invalid Stripe webhook signatures and elevated HTTP 5xx rates. Prometheus
+Operator CRDs must already be installed.
