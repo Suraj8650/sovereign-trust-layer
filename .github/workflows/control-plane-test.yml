@@ -7,6 +7,7 @@ on:
       - "docs/MISSION_010_BROWSER_LOGIN_AND_CONSOLE.md"
       - "docs/MISSION_011_EMAIL_INVITATIONS.md"
       - "docs/MISSION_012_STRIPE_BILLING_AND_USAGE.md"
+      - "docs/MISSION_013_GATEWAY_USAGE_ENFORCEMENT.md"
       - "tests/test_billing_security.py"
       - "tests/test_usage_metering_contract.py"
       - "action_authorization.py"
