@@ -14,6 +14,8 @@ import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from tenant_control_plane import get_action_permissions
+
 router = APIRouter()
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
@@ -196,6 +198,29 @@ def initialize_database():
 initialize_database()
 
 
+def permissions_for_tenant(tenant_id):
+    """Build OPA inputs from active tenant DB permissions plus scoped legacy config.
+
+    Database-managed permissions are the primary source. Legacy environment
+    permissions remain supported only when explicitly scoped to this tenant.
+    """
+    try:
+        managed = get_action_permissions(tenant_id)
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission storage unavailable. Action blocked.",
+        ) from exc
+
+    legacy = [
+        permission
+        for permission in ACTION_PERMISSIONS
+        if isinstance(permission, dict)
+        and permission.get("tenant_id") == tenant_id
+    ]
+    return legacy + managed
+
+
 def authenticate_tenant(api_key):
     if not api_key:
         raise HTTPException(status_code=401, detail="API key required")
@@ -341,7 +366,7 @@ async def evaluate_current_policy(row):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": permissions_for_tenant(tenant_id),
         }
     }
 
@@ -400,7 +425,7 @@ async def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": permissions_for_tenant(row["tenant_id"]),
         }
     }
 
