@@ -366,7 +366,7 @@ async def evaluate_current_policy(row):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
-            "permissions": permissions_for_tenant(tenant_id),
+            "permissions": permissions_for_tenant(row["tenant_id"]),
         }
     }
 
@@ -425,7 +425,7 @@ async def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
-            "permissions": permissions_for_tenant(row["tenant_id"]),
+            "permissions": permissions_for_tenant(tenant_id),
         }
     }
 
