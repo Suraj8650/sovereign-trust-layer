@@ -1,6 +1,11 @@
 import unittest
 
-from gateway_database import HybridRow, PostgresConnection, _POSTGRES_WRITE_LOCK
+from gateway_database import (
+    HybridRow,
+    PostgresConnection,
+    _POSTGRES_WRITE_LOCK,
+    translate_qmark_placeholders,
+)
 
 
 class FakeCursor:
@@ -54,6 +59,31 @@ class GatewayDatabaseCompatibilityTests(unittest.TestCase):
             ("tenant-a", "active"),
         ))
         self.assertEqual(cursor.fetchone()["value"], 7)
+
+    def test_question_marks_inside_sql_literals_and_identifiers_are_preserved(self):
+        statement = """SELECT '?' AS literal, "question?" FROM sample WHERE id = ? AND note = 'it''s ?'"""
+        self.assertEqual(
+            translate_qmark_placeholders(statement),
+            """SELECT '?' AS literal, "question?" FROM sample WHERE id = %s AND note = 'it''s ?'""",
+        )
+
+    def test_question_marks_inside_line_and_nested_block_comments_are_preserved(self):
+        statement = "SELECT ? -- ignore ?\n/* outer ? /* inner ? */ still ? */ WHERE id = ?"
+        self.assertEqual(
+            translate_qmark_placeholders(statement),
+            "SELECT %s -- ignore ?\n/* outer ? /* inner ? */ still ? */ WHERE id = %s",
+        )
+
+    def test_question_marks_inside_dollar_quoted_bodies_are_preserved(self):
+        statement = "SELECT $$ ? $$, $body$ ? $body$, ?"
+        self.assertEqual(
+            translate_qmark_placeholders(statement),
+            "SELECT $$ ? $$, $body$ ? $body$, %s",
+        )
+
+    def test_unterminated_block_comment_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unterminated SQL block comment"):
+            translate_qmark_placeholders("SELECT 1 /* unfinished ?")
 
     def test_begin_immediate_uses_transaction_scoped_advisory_lock(self):
         raw = FakeConnection()
