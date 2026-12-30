@@ -50,29 +50,9 @@ OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 
-# Initialize the legacy SQLite ledger only when SQLite is the selected runtime.
-# PostgreSQL mode remains closed to traffic until every gateway workflow and its
-# authoritative audit writes have been migrated together.
-if not postgres_enabled():
-    initialize_audit_store()
-
-
-@app.middleware("http")
-async def block_incomplete_postgres_runtime(request: Request, call_next):
-    """Do not serve API traffic against a partially migrated mixed database."""
-    if postgres_enabled() and request.url.path not in {"/health", "/ready"}:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "not_ready",
-                "error": "postgres_runtime_migration_incomplete",
-                "message": (
-                    "PostgreSQL is configured, but the complete gateway runtime "
-                    "and audit transaction path have not passed cutover verification."
-                ),
-            },
-        )
-    return await call_next(request)
+# Each domain module validates the reviewed PostgreSQL schema at startup.
+# SQLite keeps its additive legacy initialization path for local development.
+initialize_audit_store()
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
@@ -186,24 +166,16 @@ async def readiness():
         components["database"] = "unavailable"
         ready = False
 
-    # Audit integrity currently remains SQLite-backed. If PostgreSQL is selected
-    # for gateway data, report this explicitly and fail readiness instead of
-    # checking a legacy SQLite file and accidentally advertising a healthy
-    # PostgreSQL deployment with an unverified audit ledger.
-    if postgres_enabled():
-        components["audit_chain"] = "unsupported_for_postgresql_runtime"
-        ready = False
-    else:
-        try:
-            audit_result = verify_audit_chain()
-            components["audit_chain"] = (
-                "ready" if audit_result.get("valid") else "unhealthy"
-            )
-            if not audit_result.get("valid"):
-                ready = False
-        except (sqlite3.Error, OSError):
-            components["audit_chain"] = "unavailable"
+    try:
+        audit_result = verify_audit_chain()
+        components["audit_chain"] = (
+            "ready" if audit_result.get("valid") else "unhealthy"
+        )
+        if not audit_result.get("valid"):
             ready = False
+    except (sqlite3.Error, OSError, RuntimeError):
+        components["audit_chain"] = "unavailable"
+        ready = False
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0)) as client:
