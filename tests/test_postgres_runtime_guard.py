@@ -1,7 +1,8 @@
-"""The gateway must never serve API traffic on a partially migrated PostgreSQL runtime."""
+"""PostgreSQL mode routes business requests to the configured shared database."""
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import main
@@ -11,16 +12,19 @@ class PostgresRuntimeGuardTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(main.app)
 
-    def test_postgres_mode_blocks_business_api_requests(self):
-        with patch("main.postgres_enabled", return_value=True):
+    def test_postgres_mode_reaches_tenant_authentication_instead_of_blanket_block(self):
+        with patch("main.postgres_enabled", return_value=True), patch(
+            "main.authenticate_tenant",
+            side_effect=HTTPException(status_code=401, detail="API key required."),
+        ):
             response = self.client.post(
                 "/v1/chat",
                 json={"jurisdiction": "IN-DPDP", "prompt": "hello"},
             )
 
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(
-            response.json()["error"],
+        self.assertEqual(response.status_code, 401)
+        self.assertNotEqual(
+            response.json().get("error"),
             "postgres_runtime_migration_incomplete",
         )
 
