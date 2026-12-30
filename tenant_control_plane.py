@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
+from gateway_database import connect_gateway_db
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,11 +28,7 @@ def now_utc():
 
 
 def get_db():
-    path = Path(DB_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), timeout=10)
-    db.row_factory = sqlite3.Row
-    return db
+    return connect_gateway_db(path=DB_PATH, timeout=10)
 
 
 def digest(value):
