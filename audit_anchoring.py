@@ -19,6 +19,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from gateway_database import postgres_enabled
+
 from audit_integrity import (
     canonical_json,
     connect_audit_db,
@@ -129,16 +131,24 @@ def _save_receipt(receipt):
     db = connect_audit_db()
     try:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS audit_anchor_receipts (
-                anchor_id TEXT PRIMARY KEY,
-                sequence_number INTEGER NOT NULL,
-                checkpoint_hash TEXT NOT NULL,
-                receipt_json TEXT NOT NULL,
-                anchored_at TEXT NOT NULL,
-                key_id TEXT NOT NULL
-            )
-        """)
+        if postgres_enabled():
+            table = db.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_name = 'audit_anchor_receipts'"
+            ).fetchone()
+            if table is None:
+                raise RuntimeError("PostgreSQL audit anchor schema is missing; apply reviewed migrations")
+        else:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS audit_anchor_receipts (
+                    anchor_id TEXT PRIMARY KEY,
+                    sequence_number INTEGER NOT NULL,
+                    checkpoint_hash TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    anchored_at TEXT NOT NULL,
+                    key_id TEXT NOT NULL
+                )
+            """)
         db.execute("""
             INSERT INTO audit_anchor_receipts (
                 anchor_id, sequence_number, checkpoint_hash,
