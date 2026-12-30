@@ -4,13 +4,14 @@ import os
 import secrets
 import sqlite3
 from datetime import datetime, timezone
-from pathlib import Path
+from gateway_database import connect_gateway_db, postgres_enabled
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from identity_auth import authenticate_tenant
 from audit_integrity import append_audit_event, initialize_audit_schema
+from postgres_audit_integrity import append_postgres_audit_event
 from license_verification import enforce_agent_registration
 
 router = APIRouter()
@@ -29,14 +30,28 @@ def now_utc():
 
 
 def get_db():
-    path = Path(DB_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), timeout=10)
-    db.row_factory = sqlite3.Row
-    return db
+    return connect_gateway_db(path=DB_PATH, timeout=10)
 
 
 def initialize_db():
+    if postgres_enabled():
+        db = get_db()
+        try:
+            rows = db.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_name IN "
+                "('agent_identities', 'agent_identity_events', 'audit_events', "
+                "'audit_chain_state', 'audit_anchor_receipts')"
+            ).fetchall()
+            required = {
+                "agent_identities", "agent_identity_events", "audit_events",
+                "audit_chain_state", "audit_anchor_receipts",
+            }
+            if {row["table_name"] for row in rows} != required:
+                raise RuntimeError("PostgreSQL agent/audit schema is incomplete; apply reviewed migrations")
+        finally:
+            db.close()
+        return
     with get_db() as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS agent_identities (
@@ -101,7 +116,8 @@ def record_event(db, tenant_id, agent_id, event_type):
         "INSERT INTO agent_identity_events (tenant_id, agent_id, event_type, timestamp) VALUES (?, ?, ?, ?)",
         (tenant_id, agent_id, event_type, timestamp),
     )
-    append_audit_event(db, "agent_identity." + event_type, tenant_id, agent_id, {"agent_id": agent_id}, timestamp)
+    append_event = append_postgres_audit_event if postgres_enabled() else append_audit_event
+    append_event(db, "agent_identity." + event_type, tenant_id, agent_id, {"agent_id": agent_id}, timestamp)
 
 
 def identity_response(row):

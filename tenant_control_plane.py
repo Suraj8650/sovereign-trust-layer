@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
+from gateway_database import connect_gateway_db, postgres_enabled
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,11 +28,7 @@ def now_utc():
 
 
 def get_db():
-    path = Path(DB_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), timeout=10)
-    db.row_factory = sqlite3.Row
-    return db
+    return connect_gateway_db(path=DB_PATH, timeout=10)
 
 
 def digest(value):
@@ -44,6 +40,26 @@ def create_secret(prefix):
 
 
 def initialize_control_plane():
+    if postgres_enabled():
+        db = get_db()
+        try:
+            rows = db.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_name IN "
+                "('control_plane_org_links', 'tenants', 'tenant_api_keys', "
+                "'tenant_approver_keys', 'action_permissions')"
+            ).fetchall()
+            required = {
+                "control_plane_org_links", "tenants", "tenant_api_keys",
+                "tenant_approver_keys", "action_permissions",
+            }
+            if {row["table_name"] for row in rows} != required:
+                raise RuntimeError(
+                    "PostgreSQL tenant control-plane schema is incomplete; apply reviewed migrations"
+                )
+        finally:
+            db.close()
+        return
     with get_db() as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS control_plane_org_links (

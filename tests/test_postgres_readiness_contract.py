@@ -4,15 +4,16 @@ import unittest
 
 
 class PostgreSQLReadinessContractTests(unittest.TestCase):
-    def test_readiness_does_not_validate_legacy_sqlite_audit_for_postgres(self):
+    def test_readiness_uses_backend_aware_audit_verifier(self):
         source = Path("main.py").read_text(encoding="utf-8")
         ready_block = source.split('@app.get("/ready")', 1)[1].split(
             '@app.get("/health")', 1
         )[0]
+        audit_source = Path("audit_integrity.py").read_text(encoding="utf-8")
         self.assertIn("check_gateway_database()", ready_block)
-        self.assertIn("if postgres_enabled():", ready_block)
-        self.assertIn('"unsupported_for_postgresql_runtime"', ready_block)
-        self.assertIn("ready = False", ready_block)
+        self.assertIn("verify_audit_chain()", ready_block)
+        self.assertIn("postgres_audit_integrity", audit_source)
+        self.assertNotIn("unsupported_for_postgresql_runtime", ready_block)
         self.assertNotIn("sqlite3.connect(database_path", ready_block)
         self.assertNotIn("sqlite3.connect(audit_database_path", ready_block)
 
