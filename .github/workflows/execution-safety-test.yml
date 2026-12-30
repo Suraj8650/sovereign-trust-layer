@@ -32,12 +32,37 @@ jobs:
           docker compose logs
           exit 1
 
+      - name: Register the CI agent identity
+        run: |
+          CODE=$(curl -s -o /tmp/agent.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/agents \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","display_name":"CI Demo Agent","description":"CI authorization binding test"}')
+
+          cat /tmp/agent.json
+          test "$CODE" = "201"
+          AGENT_KEY=$(jq -r '.agent_credential' /tmp/agent.json)
+          test "$AGENT_KEY" != "null"
+          echo "::add-mask::$AGENT_KEY"
+          echo "AGENT_KEY=$AGENT_KEY" >> "$GITHUB_ENV"
+
+      - name: Reject authorization without agent credential
+        run: |
+          CODE=$(curl -s -o /tmp/no-agent-key.json -w "%{http_code}" \
+            -X POST http://localhost:8000/v1/authorize \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: demo-key" \
+            -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
+          test "$CODE" = "401"
+
       - name: Authorize low-risk action
         run: |
           CODE=$(curl -s -o /tmp/allow.json -w "%{http_code}" \
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"low"}')
 
           cat /tmp/allow.json
@@ -66,6 +91,7 @@ jobs:
           CODE=$(curl -s -o /tmp/executed.json -w "%{http_code}" \
             -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -H "Idempotency-Key: low-risk-execution-001")
 
           cat /tmp/executed.json
@@ -79,6 +105,7 @@ jobs:
           CODE=$(curl -s -o /tmp/replay.json -w "%{http_code}" \
             -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -H "Idempotency-Key: low-risk-execution-001")
 
           test "$CODE" = "200"
@@ -89,6 +116,7 @@ jobs:
           CODE=$(curl -s -o /tmp/duplicate-key.json -w "%{http_code}" \
             -X POST "http://localhost:8000/v1/execute/$ALLOW_ID" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -H "Idempotency-Key: low-risk-execution-002")
 
           test "$CODE" = "409"
@@ -99,6 +127,7 @@ jobs:
             -X POST http://localhost:8000/v1/authorize \
             -H "Content-Type: application/json" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -d '{"agent_id":"agent-demo","action":"send_email","resource":"invoice-123","jurisdiction":"IN-DPDP","risk_level":"high"}')
 
           test "$CODE" = "200"
@@ -114,6 +143,7 @@ jobs:
           CODE=$(curl -s -o /tmp/pending-execution.json -w "%{http_code}" \
             -X POST "http://localhost:8000/v1/execute/$HIGH_ID" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -H "Idempotency-Key: high-risk-pending-001")
           test "$CODE" = "409"
 
@@ -133,6 +163,7 @@ jobs:
           CODE=$(curl -s -o /tmp/approved-execution.json -w "%{http_code}" \
             -X POST "http://localhost:8000/v1/execute/$HIGH_ID" \
             -H "X-API-Key: demo-key" \
+            -H "X-Agent-Key: $AGENT_KEY" \
             -H "Idempotency-Key: high-risk-approved-001")
 
           cat /tmp/approved-execution.json
