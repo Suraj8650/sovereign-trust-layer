@@ -12,6 +12,7 @@ global lock with row-level locking after each workflow has dedicated tests.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from typing import Any
 
@@ -19,6 +20,105 @@ import psycopg
 from psycopg.rows import tuple_row
 
 _POSTGRES_WRITE_LOCK = 0x53544C4757540001
+_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$")
+
+
+def translate_qmark_placeholders(statement: str) -> str:
+    """Translate DB-API qmark placeholders without altering SQL literals/comments."""
+    output = []
+    index = 0
+    length = len(statement)
+    block_comment_depth = 0
+    dollar_delimiter = None
+
+    while index < length:
+        if dollar_delimiter is not None:
+            if statement.startswith(dollar_delimiter, index):
+                output.append(dollar_delimiter)
+                index += len(dollar_delimiter)
+                dollar_delimiter = None
+            else:
+                output.append(statement[index])
+                index += 1
+            continue
+
+        if block_comment_depth:
+            if statement.startswith("/*", index):
+                output.append("/*")
+                index += 2
+                block_comment_depth += 1
+            elif statement.startswith("*/", index):
+                output.append("*/")
+                index += 2
+                block_comment_depth -= 1
+            else:
+                output.append(statement[index])
+                index += 1
+            continue
+
+        char = statement[index]
+        if char == "'":
+            output.append(char)
+            index += 1
+            while index < length:
+                current = statement[index]
+                output.append(current)
+                index += 1
+                if current == "'" and index < length and statement[index] == "'":
+                    output.append(statement[index])
+                    index += 1
+                elif current == "'":
+                    break
+            continue
+
+        if char == '"':
+            output.append(char)
+            index += 1
+            while index < length:
+                current = statement[index]
+                output.append(current)
+                index += 1
+                if current == '"' and index < length and statement[index] == '"':
+                    output.append(statement[index])
+                    index += 1
+                elif current == '"':
+                    break
+            continue
+
+        if statement.startswith("--", index):
+            end = statement.find("\n", index)
+            if end == -1:
+                output.append(statement[index:])
+                break
+            output.append(statement[index:end + 1])
+            index = end + 1
+            continue
+
+        if statement.startswith("/*", index):
+            output.append("/*")
+            index += 2
+            block_comment_depth = 1
+            continue
+
+        if char == "$":
+            match = _DOLLAR_QUOTE.match(statement, index)
+            if match:
+                dollar_delimiter = match.group(0)
+                output.append(dollar_delimiter)
+                index = match.end()
+                continue
+
+        if char == "?":
+            output.append("%s")
+        else:
+            output.append(char)
+        index += 1
+
+    if block_comment_depth:
+        raise ValueError("Unterminated SQL block comment")
+    if dollar_delimiter is not None:
+        raise ValueError("Unterminated PostgreSQL dollar-quoted string")
+    return "".join(output)
 
 
 class HybridRow:
@@ -76,9 +176,6 @@ class PostgresConnection:
     def execute(self, statement: str, parameters=()):
         sql = statement.strip()
         if sql.upper() == "BEGIN IMMEDIATE":
-            # psycopg starts a transaction on the first statement. This
-            # transaction-scoped lock preserves the old serialized-write
-            # invariant until workflow-specific row locks are introduced.
             cursor = self._connection.execute(
                 "SELECT pg_advisory_xact_lock(%s)",
                 (_POSTGRES_WRITE_LOCK,),
@@ -87,7 +184,7 @@ class PostgresConnection:
         if sql.upper() == "BEGIN":
             cursor = self._connection.execute("SELECT 1")
             return PostgresCursor(cursor)
-        translated = sql.replace("?", "%s")
+        translated = translate_qmark_placeholders(sql)
         try:
             cursor = self._connection.execute(translated, tuple(parameters or ()))
             return PostgresCursor(cursor)
@@ -97,7 +194,7 @@ class PostgresConnection:
             raise sqlite3.DatabaseError(str(exc)) from exc
 
     def executemany(self, statement: str, parameter_rows):
-        translated = statement.replace("?", "%s")
+        translated = translate_qmark_placeholders(statement)
         try:
             cursor = self._connection.cursor()
             cursor.executemany(translated, parameter_rows)

@@ -10,7 +10,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime, timezone
-from pathlib import Path
+from gateway_database import connect_gateway_db, postgres_enabled
 
 AUDIT_DB_PATH = os.getenv(
     "AUDIT_DB_PATH",
@@ -26,15 +26,17 @@ def canonical_json(value):
 
 
 def connect_audit_db():
-    path = Path(AUDIT_DB_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), timeout=10)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA busy_timeout = 10000")
+    db = connect_gateway_db(path=AUDIT_DB_PATH, timeout=10)
+    if not postgres_enabled():
+        db.execute("PRAGMA busy_timeout = 10000")
     return db
 
 
 def initialize_audit_schema(db):
+    if postgres_enabled():
+        from postgres_audit_integrity import initialize_postgres_audit_schema
+        initialize_postgres_audit_schema(db)
+        return
     db.execute("""
         CREATE TABLE IF NOT EXISTS audit_events (
             event_seq INTEGER PRIMARY KEY,
@@ -94,6 +96,11 @@ def append_audit_event(
     timestamp=None,
 ):
     """Append one event using the caller's transaction."""
+    if postgres_enabled():
+        from postgres_audit_integrity import append_postgres_audit_event
+        return append_postgres_audit_event(
+            db, event_type, tenant_id, actor_id, payload, timestamp
+        )
     initialize_audit_schema(db)
     state = db.execute("""
         SELECT last_seq, head_hash
@@ -142,6 +149,11 @@ def record_audit_event(
     event_type, tenant_id=None, actor_id=None, payload=None, timestamp=None,
 ):
     """Append an event in its own serialized write transaction."""
+    if postgres_enabled():
+        from postgres_audit_integrity import record_postgres_audit_event
+        return record_postgres_audit_event(
+            event_type, tenant_id, actor_id, payload, timestamp
+        )
     db = connect_audit_db()
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -159,6 +171,9 @@ def record_audit_event(
 
 def verify_audit_chain(db=None):
     """Verify sequence, previous-hash links, event hashes, and stored head."""
+    if postgres_enabled():
+        from postgres_audit_integrity import verify_postgres_audit_chain
+        return verify_postgres_audit_chain(db)
     owns_connection = db is None
     if owns_connection:
         db = None
@@ -248,6 +263,9 @@ def verify_audit_chain(db=None):
 
 
 def initialize_audit_store():
+    if postgres_enabled():
+        from postgres_audit_integrity import initialize_postgres_audit_store
+        return initialize_postgres_audit_store()
     db = connect_audit_db()
     try:
         db.execute("BEGIN IMMEDIATE")
