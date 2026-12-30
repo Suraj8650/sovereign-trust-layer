@@ -37,8 +37,11 @@ app.include_router(tenant_credential_admin_router)
 # Serve the bundled customer control console from the same origin as the API.
 # This avoids a separate static-hosting dependency and cross-origin API setup.
 CONSOLE_DIR = Path(__file__).resolve().parent / "console"
+PRODUCT_DIR = Path(__file__).resolve().parent / "product"
 if CONSOLE_DIR.is_dir():
     app.mount("/console", StaticFiles(directory=str(CONSOLE_DIR), html=True), name="console")
+if PRODUCT_DIR.is_dir():
+    app.mount("/product", StaticFiles(directory=str(PRODUCT_DIR), html=True), name="product")
 
 
 @app.get("/", include_in_schema=False)
