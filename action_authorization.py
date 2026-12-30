@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
+from gateway_database import connect_gateway_db, postgres_enabled
 from typing import Literal
 
 import httpx
@@ -89,14 +89,36 @@ def utc_now():
 
 
 def get_database():
-    path = Path(APPROVAL_DB_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(path), timeout=10)
-    connection.row_factory = sqlite3.Row
-    return connection
+    return connect_gateway_db(path=APPROVAL_DB_PATH, timeout=10)
 
 
 def initialize_database():
+    if postgres_enabled():
+        db = get_database()
+        try:
+            rows = db.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public'"
+            ).fetchall()
+            required = {
+                "approvals", "approval_events", "action_authorizations",
+                "action_executions", "execution_events", "audit_events",
+                "audit_chain_state", "audit_anchor_receipts",
+            }
+            found = {row["table_name"] for row in rows}
+            if not required.issubset(found):
+                raise RuntimeError(
+                    "PostgreSQL authorization schema is incomplete; apply reviewed migrations"
+                )
+            columns = db.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'action_authorizations'"
+            ).fetchall()
+            if "resource" not in {row["column_name"] for row in columns}:
+                raise RuntimeError("PostgreSQL action_authorizations.resource is missing")
+        finally:
+            db.close()
+        return
     with get_database() as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS approvals (
