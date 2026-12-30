@@ -87,6 +87,10 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
         <label>Approver API key</label>
         <input id="approverKey" type="password" placeholder="apr_...">
       </div>
+      <div>
+        <label>Agent credential</label>
+        <input id="agentKey" type="password" placeholder="agt_... (issued at registration)">
+      </div>
     </div>
     <div class="actions">
       <button onclick="connect()">Connect & load data</button>
@@ -212,6 +216,7 @@ function headers(extra={}){
   const h={...extra};
   if(value("tenantKey")) h["X-API-Key"]=value("tenantKey");
   if(value("approverKey")) h["X-Approver-Key"]=value("approverKey");
+  if(value("agentKey")) h["X-Agent-Key"]=value("agentKey");
   return h;
 }
 function log(message,data){
@@ -257,6 +262,7 @@ function body(idFields){
 function clearKeys(){
   $("tenantKey").value="";
   $("approverKey").value="";
+  $("agentKey").value="";
   $("connection").textContent="Credentials cleared from this tab.";
   notice("Credentials cleared.");
 }
@@ -284,7 +290,8 @@ async function registerAgent(){
       })
     });
     show("agentResult",data);
-    notice("Agent registered. Copy its credential and store it securely.");
+    if(data.agent_credential) $("agentKey").value=data.agent_credential;
+    notice("Agent registered. Its credential was placed in this tab; store it securely.");
     await loadAgents();
   }catch(e){show("agentResult",e.message);}
 }
