@@ -14,7 +14,12 @@ import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from tenant_control_plane import get_action_permissions
+from tenant_control_plane import (
+    get_action_permissions,
+    authenticate_tenant as authenticate_managed_tenant,
+    authenticate_approver as authenticate_managed_approver,
+)
+from agent_identity import verify_agent_credential
 
 router = APIRouter()
 
@@ -224,19 +229,29 @@ def permissions_for_tenant(tenant_id):
 def authenticate_tenant(api_key):
     if not api_key:
         raise HTTPException(status_code=401, detail="API key required")
+    try:
+        return authenticate_managed_tenant(api_key)
+    except HTTPException as managed_error:
+        if managed_error.status_code != 401:
+            raise
     for stored_key, tenant_id in TENANT_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
             return tenant_id
-    raise HTTPException(status_code=401, detail="Invalid API key")
+    raise HTTPException(status_code=401, detail="Invalid or inactive API key")
 
 
 def authenticate_approver(api_key):
     if not api_key:
         raise HTTPException(status_code=401, detail="Approver API key required")
+    try:
+        return authenticate_managed_approver(api_key)
+    except HTTPException as managed_error:
+        if managed_error.status_code != 401:
+            raise
     for stored_key, identity in APPROVER_API_KEYS.items():
         if secrets.compare_digest(api_key, stored_key):
             return identity["tenant_id"], identity["approver_id"]
-    raise HTTPException(status_code=401, detail="Invalid approver API key")
+    raise HTTPException(status_code=401, detail="Invalid or inactive approver API key")
 
 
 def resource_digest(resource):
@@ -412,9 +427,11 @@ async def evaluate_current_policy(row):
 @router.post("/v1/authorize")
 async def authorize_action(
     request: ActionRequest,
-    x_api_key: str | None = Header(default=None, alias="X-API-Key")
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
 ):
     tenant_id = authenticate_tenant(x_api_key)
+    verify_agent_credential(tenant_id, request.agent_id, x_agent_key)
     request.validate_risk()
 
     policy_input = {
@@ -621,6 +638,7 @@ async def decide_approval(
 async def execute_authorized_action(
     authorization_id: str,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")
 ):
     tenant_id = authenticate_tenant(x_api_key)
@@ -644,6 +662,10 @@ async def execute_authorized_action(
 
     if authorization is None:
         raise HTTPException(status_code=404, detail="Authorization not found.")
+
+    # Re-authenticate the exact agent at execution time. Revoked or rotated
+    # credentials cannot use an older tenant-scoped authorization record.
+    verify_agent_credential(tenant_id, authorization["agent_id"], x_agent_key)
 
     if authorization["decision"] == "deny":
         raise HTTPException(status_code=403, detail="Denied actions cannot execute.")

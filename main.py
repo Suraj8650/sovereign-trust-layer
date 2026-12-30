@@ -34,6 +34,35 @@ app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(tenant_credential_admin_router)
 
+@app.middleware("http")
+async def security_headers(request, call_next):
+    """Apply browser security headers to API and hosted console responses."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()",
+    )
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; base-uri 'none'; object-src 'none'; "
+        "frame-ancestors 'none'; form-action 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'",
+    )
+    if request.url.scheme == "https":
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+    if request.url.path.startswith("/v1/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 # Serve the bundled customer control console from the same origin as the API.
 # This avoids a separate static-hosting dependency and cross-origin API setup.
 CONSOLE_DIR = Path(__file__).resolve().parent / "console"

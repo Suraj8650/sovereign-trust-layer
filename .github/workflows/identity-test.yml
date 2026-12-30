@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout identity development branch
+      - name: Checkout exact commit under test
         uses: actions/checkout@v4
         with:
-          ref: agent-identity-registry
+          ref: ${{ github.sha }}
 
       - name: Verify branch and required files
         run: |
