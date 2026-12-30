@@ -5,9 +5,11 @@ on:
     branches:
       - mission-016-postgresql-runtime-conversion
       - mission-018-postgresql-audit-ledger
+      - mission-019-postgres-sql-placeholder-safety
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
+      - mission-018-postgresql-audit-ledger
   workflow_dispatch:
 
 permissions:
