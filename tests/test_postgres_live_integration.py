@@ -86,6 +86,37 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertEqual(registered.status_code, 201, registered.text)
         agent_credential = registered.json()["agent_credential"]
 
+        # A second tenant must not be able to see or revoke the first tenant's agent.
+        other_tenant_id = "pg-other-" + suffix
+        other_api_key = "tnt_pg_other_" + uuid.uuid4().hex
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                "VALUES (?, ?, 'active', ?)",
+                (other_tenant_id, "Other PostgreSQL tenant", timestamp),
+            )
+            db.execute(
+                "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (str(uuid.uuid4()), other_tenant_id, hashlib.sha256(other_api_key.encode()).hexdigest(), timestamp),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        other_list = self.client.get(
+            "/v1/agents", headers={"X-API-Key": other_api_key}
+        )
+        self.assertEqual(other_list.status_code, 200, other_list.text)
+        self.assertFalse(any(item["agent_id"] == agent_id for item in other_list.json()["agents"]))
+        cross_tenant_revoke = self.client.post(
+            f"/v1/agents/{agent_id}/revoke",
+            headers={"X-API-Key": other_api_key},
+        )
+        self.assertEqual(cross_tenant_revoke.status_code, 404)
+
         permission = self.client.post(
             "/v1/control/permissions",
             headers={"X-API-Key": api_key},
