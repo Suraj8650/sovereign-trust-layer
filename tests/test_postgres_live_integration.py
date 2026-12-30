@@ -3,11 +3,38 @@ import hashlib
 import os
 import unittest
 import uuid
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from gateway_database import connect_gateway_db, postgres_enabled
 from postgres_audit_integrity import verify_postgres_audit_chain
+
+
+class FakePolicyResponse:
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {
+            "result": {
+                "decision": "require_approval",
+                "requires_approval": True,
+                "reasons": ["human_approval_required"],
+                "policy_version": "ci-postgres-v1",
+            }
+        }
+
+
+class FakePolicyClient:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def post(self, *args, **kwargs):
+        return FakePolicyResponse()
 
 
 class LivePostgresAdapterTests(unittest.TestCase):
@@ -128,6 +155,44 @@ class LivePostgresAdapterTests(unittest.TestCase):
             },
         )
         self.assertEqual(permission.status_code, 201, permission.text)
+
+        # Exercise the real authorization route with a deterministic policy
+        # response. The approval, authorization and audit rows must all land
+        # in the same configured PostgreSQL backend.
+        with patch("action_authorization.httpx.AsyncClient", FakePolicyClient):
+            authorization = self.client.post(
+                "/v1/authorize",
+                headers={
+                    "X-API-Key": api_key,
+                    "X-Agent-Key": agent_credential,
+                },
+                json={
+                    "agent_id": agent_id,
+                    "action": "document.export",
+                    "resource": "tenant://documents/report-1",
+                    "jurisdiction": "IN-DPDP",
+                    "risk_level": "high",
+                    "context": "PostgreSQL integration test",
+                },
+            )
+        self.assertEqual(authorization.status_code, 200, authorization.text)
+        self.assertEqual(authorization.json()["decision"], "require_approval")
+        self.assertTrue(authorization.json()["approval_id"])
+
+        db = connect_gateway_db(timeout=5)
+        try:
+            approval = db.execute(
+                "SELECT status FROM approvals WHERE approval_id = ? AND tenant_id = ?",
+                (authorization.json()["approval_id"], tenant_id),
+            ).fetchone()
+            stored_authorization = db.execute(
+                "SELECT decision FROM action_authorizations WHERE authorization_id = ? AND tenant_id = ?",
+                (authorization.json()["authorization_id"], tenant_id),
+            ).fetchone()
+        finally:
+            db.close()
+        self.assertEqual(approval["status"], "pending")
+        self.assertEqual(stored_authorization["decision"], "require_approval")
 
         listed = self.client.get("/v1/agents", headers={"X-API-Key": api_key})
         self.assertEqual(listed.status_code, 200, listed.text)
