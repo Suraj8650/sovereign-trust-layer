@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 from gateway_database import connect_gateway_db, postgres_enabled
 from typing import Literal
 
