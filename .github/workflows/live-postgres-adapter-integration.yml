@@ -109,6 +109,40 @@ jobs:
           python -m venv /tmp/mcp-venv
           /tmp/mcp-venv/bin/pip install -r examples/mcp-email-sandbox/requirements.txt
           /tmp/mcp-venv/bin/python tests/test_mcp_gateway_e2e.py
+      - name: Rehearse PostgreSQL backup and isolated restore
+        run: |
+          pg_dump "$GATEWAY_DATABASE_URL" --format=custom --no-owner --no-acl --file=/tmp/trust-staging.dump
+          PGPASSWORD=trust_test_password createdb -h localhost -U trust_test trust_restore_test
+          pg_restore --exit-on-error --no-owner --no-acl \
+            --dbname="postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test" \
+            /tmp/trust-staging.dump
+          GATEWAY_DATABASE_URL="postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test" python - <<'PY'
+          import os
+          os.environ["GATEWAY_DATABASE_URL"] = "postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test"
+          from gateway_database import connect_gateway_db
+          from postgres_audit_integrity import verify_postgres_audit_chain
+
+          db = connect_gateway_db(timeout=5)
+          try:
+              required = {
+                  "tenants", "agent_identities", "approvals",
+                  "action_authorizations", "audit_events",
+                  "audit_chain_state", "audit_anchor_receipts",
+              }
+              rows = db.execute(
+                  "SELECT table_name FROM information_schema.tables "
+                  "WHERE table_schema = 'public'"
+              ).fetchall()
+              present = {row["table_name"] for row in rows}
+              assert required.issubset(present), sorted(required - present)
+              tenant_count = db.execute("SELECT COUNT(*) FROM tenants").fetchone()[0]
+              assert tenant_count > 0, "restored tenant records are missing"
+              audit = verify_postgres_audit_chain(db)
+              assert audit["valid"], audit
+              print(f"Isolated restore passed: tenants={tenant_count}, audit_events={audit['event_count']}")
+          finally:
+              db.close()
+          PY
       - name: Stop gateway
         if: always()
         run: |
