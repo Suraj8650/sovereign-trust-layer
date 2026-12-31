@@ -1,5 +1,6 @@
 """Live PostgreSQL integration checks for the shared gateway DB adapter and API."""
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import os
 import unittest
 import uuid
@@ -219,6 +220,65 @@ class LivePostgresAdapterTests(unittest.TestCase):
         audit = verify_postgres_audit_chain()
         self.assertTrue(audit["valid"], audit)
         self.assertGreaterEqual(audit["event_count"], 2)
+
+
+    def test_licensed_agent_registration_limit_is_race_safe(self):
+        suffix = uuid.uuid4().hex[:12]
+        tenant_id = "pg-license-race-" + suffix
+        api_key = "tnt_pg_race_" + uuid.uuid4().hex
+        timestamp = "2026-12-31T00:00:00+00:00"
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN")
+            db.execute(
+                "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                "VALUES (?, ?, 'active', ?)",
+                (tenant_id, "PostgreSQL registration race tenant", timestamp),
+            )
+            db.execute(
+                "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (str(uuid.uuid4()), tenant_id, hashlib.sha256(api_key.encode()).hexdigest(), timestamp),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        license_claims = {
+            "status": "active",
+            "enforcement": True,
+            "features": ["agent_identity"],
+            "max_agents": 1,
+        }
+
+        def register(agent_id):
+            return self.client.post(
+                "/v1/agents",
+                headers={"X-API-Key": api_key},
+                json={
+                    "agent_id": agent_id,
+                    "display_name": "Concurrent licensed agent",
+                },
+            )
+
+        with patch("license_verification.license_status", return_value=license_claims):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(
+                    register,
+                    ["race-agent-a-" + suffix, "race-agent-b-" + suffix],
+                ))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [201, 409])
+        db = connect_gateway_db(timeout=5)
+        try:
+            count = db.execute(
+                "SELECT COUNT(*) AS total FROM agent_identities "
+                "WHERE tenant_id = ? AND status = 'active'",
+                (tenant_id,),
+            ).fetchone()["total"]
+        finally:
+            db.close()
+        self.assertEqual(count, 1, "Concurrent registrations exceeded the signed license cap")
 
 
 if __name__ == "__main__":
