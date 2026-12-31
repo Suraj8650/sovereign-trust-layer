@@ -39,4 +39,4 @@ This work does not certify production readiness. Still required:
 5. Configure production TLS, least-privilege roles, connection pooling, backups/PITR, monitoring, secret rotation and independently operated audit anchoring.
 6. Complete independent security review and customer acceptance before production claims.
 
-**Status:** PostgreSQL runtime and targeted concurrency hardening implemented in a draft PR; focused PostgreSQL 16 and SQLite CI runs have passed on a prior commit. The latest backend-neutral exception cleanup is awaiting its own CI confirmation. No production database was migrated and no deployment was changed.
+**Status:** PostgreSQL runtime and targeted concurrency hardening implemented in draft PR #32. PostgreSQL 16 live integration, agent identity, approval hardening, execution safety, migration, SQLite regression, licensing, customer control-plane and production-operations workflows all passed on commit a9692fc. No production database was migrated and no deployment was changed.
