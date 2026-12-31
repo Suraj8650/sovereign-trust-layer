@@ -15,7 +15,7 @@ class ActionDigestBindingTests(unittest.TestCase):
     def setUpClass(cls):
         from main import app
         cls.client = TestClient(app)
-        cls.agent_id = "digest-agent-" + uuid.uuid4().hex[:10]
+        cls.agent_id = "digest-agent"
         registered = cls.client.post(
             "/v1/agents",
             headers={"X-API-Key": "ci-tenant-key"},
