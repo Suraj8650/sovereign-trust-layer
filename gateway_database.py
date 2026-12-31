@@ -236,6 +236,20 @@ def postgres_enabled() -> bool:
     return bool(os.getenv("GATEWAY_DATABASE_URL", "").strip())
 
 
+def _postgres_isolation_level() -> str:
+    """Return a validated PostgreSQL default isolation level."""
+    raw_value = os.getenv(
+        "GATEWAY_DB_TRANSACTION_ISOLATION", "READ COMMITTED"
+    ).strip().upper()
+    allowed = {"READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"}
+    if raw_value not in allowed:
+        raise RuntimeError(
+            "GATEWAY_DB_TRANSACTION_ISOLATION must be READ COMMITTED, "
+            "REPEATABLE READ, or SERIALIZABLE"
+        )
+    return raw_value
+
+
 def _postgres_session_options() -> str:
     """Build safe, bounded PostgreSQL session timeouts from integer settings."""
     settings = (
@@ -267,6 +281,7 @@ def connect_gateway_db(path: str | None = None, timeout: float = 10):
     if database_url:
         if not database_url.startswith(("postgresql://", "postgres://")):
             raise RuntimeError("GATEWAY_DATABASE_URL must be a PostgreSQL URL")
+        isolation_level = _postgres_isolation_level()
         try:
             session_options = _postgres_session_options()
             connection = psycopg.connect(
@@ -276,6 +291,11 @@ def connect_gateway_db(path: str | None = None, timeout: float = 10):
                 application_name="sovereign-trust-gateway",
                 **({"options": session_options} if session_options else {}),
             )
+            connection.execute(
+                "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL "
+                + isolation_level
+            )
+            connection.commit()
         except psycopg.Error as exc:
             raise GatewayOperationalError("PostgreSQL gateway database unavailable") from exc
         return PostgresConnection(connection)
