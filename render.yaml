@@ -1,0 +1,39 @@
+# Isolated Sovereign Trust Layer staging stack.
+# This blueprint creates NEW staging resources and does not adopt or alter existing services.
+projects:
+  - name: Sovereign Trust Layer
+    environments:
+      - name: Staging
+        services:
+          - type: web
+            name: sovereign-staging-gateway
+            runtime: docker
+            region: singapore
+            plan: free
+            dockerfilePath: ./Dockerfile
+            dockerContext: .
+            healthCheckPath: /ready
+            autoDeployTrigger: commit
+            envVars:
+              - key: OPA_URL
+                value: http://sovereign-staging-opa:8181
+              - key: AI_URL
+                value: http://localhost:9000
+              - key: MASTER_ADMIN_KEY
+                sync: false
+              - key: GATEWAY_PROVISIONING_KEY
+                sync: false
+              - key: TENANT_API_KEYS
+                sync: false
+              - key: APPROVER_API_KEYS
+                sync: false
+              - key: ACTION_PERMISSIONS
+                sync: false
+          - type: pserv
+            name: sovereign-staging-opa
+            runtime: docker
+            region: singapore
+            plan: free
+            dockerfilePath: ./Dockerfile.opa
+            dockerContext: .
+            autoDeployTrigger: commit
