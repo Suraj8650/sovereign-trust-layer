@@ -309,7 +309,8 @@ def provision_organization_tenant(
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
             link = db.execute(
-                "SELECT tenant_id FROM control_plane_org_links WHERE organization_id = ?",
+                "SELECT tenant_id FROM control_plane_org_links WHERE organization_id = ?" +
+                (" FOR UPDATE" if postgres_enabled() else ""),
                 (organization_id,),
             ).fetchone()
             if link and link["tenant_id"] != request.tenant_id:
