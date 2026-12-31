@@ -47,6 +47,7 @@ jobs:
         run: |
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/001_gateway_schema.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/002_audit_append_only.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/003_action_digest_binding.sql
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
