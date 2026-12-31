@@ -145,16 +145,8 @@ def register_agent(request: AgentRegistration, x_api_key: str | None = Header(de
     try:
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
-            # The license limit is deployment-wide. PostgreSQL serializes only
-            # competing registrations on this dedicated singleton row; other
-            # tenants' unrelated writes remain concurrent.
-            if postgres_enabled():
-                guard = db.execute(
-                    "SELECT guard_id FROM agent_registration_guard "
-                    "WHERE guard_id = 1 FOR UPDATE"
-                ).fetchone()
-                if guard is None:
-                    raise RuntimeError("PostgreSQL agent registration guard is missing")
+            # License enforcement acquires its dedicated PostgreSQL
+            # registration-cap row lock only when a signed license is active.
             enforce_agent_registration(db)
             existing = db.execute(
                 "SELECT agent_id FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
