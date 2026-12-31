@@ -10,6 +10,10 @@ os.environ.setdefault(
     "APPROVAL_DB_PATH",
     os.path.join(tempfile.gettempdir(), f"sovereign-schema-contract-{os.getpid()}.db"),
 )
+os.environ.setdefault(
+    "AUDIT_DB_PATH",
+    os.path.join(tempfile.gettempdir(), "sovereign-schema-contract-audit.db"),
+)
 
 import main
 
