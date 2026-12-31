@@ -178,7 +178,7 @@ def register_agent(request: AgentRegistration, x_api_key: str | None = Header(de
             ).fetchone()
     except HTTPException:
         raise
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     return {
         "identity": identity_response(row),
@@ -196,7 +196,7 @@ def list_agents(x_api_key: str | None = Header(default=None, alias="X-API-Key"))
                 "SELECT * FROM agent_identities WHERE tenant_id = ? ORDER BY identity_id",
                 (tenant_id,),
             ).fetchall()
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     return {"agents": [identity_response(row) for row in rows]}
 
@@ -230,7 +230,7 @@ def rotate_credential(agent_id: str, x_api_key: str | None = Header(default=None
             ).fetchone()
     except HTTPException:
         raise
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     return {
         "identity": identity_response(updated),
@@ -265,6 +265,6 @@ def revoke_agent(agent_id: str, x_api_key: str | None = Header(default=None, ali
             ).fetchone()
     except HTTPException:
         raise
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     return {"identity": identity_response(updated), "credential_revoked": True}
