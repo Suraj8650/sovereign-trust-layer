@@ -69,6 +69,18 @@ class LivePostgresAdapterTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_postgres_transaction_isolation_is_explicit_and_configurable(self):
+        with patch.dict(
+            os.environ,
+            {"GATEWAY_DB_TRANSACTION_ISOLATION": "REPEATABLE READ"},
+        ):
+            db = connect_gateway_db(timeout=5)
+            try:
+                row = db.execute("SHOW transaction_isolation").fetchone()
+                self.assertEqual(row["transaction_isolation"], "repeatable read")
+            finally:
+                db.close()
+
     def test_postgres_lock_timeout_is_bounded(self):
         with patch.dict(os.environ, {"GATEWAY_DB_LOCK_TIMEOUT_MS": "200"}):
             blocker = connect_gateway_db(timeout=5)
