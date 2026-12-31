@@ -26,7 +26,7 @@ The PostgreSQL 16 integration workflow includes concurrent tests for:
 - Anchor receipt persistence: one receipt row per sequence.
 - Audit appends: multiple worker processes preserve contiguous sequence allocation and a valid hash chain.
 
-The agent-identity security workflow now starts PostgreSQL 16, applies migrations, and runs the API credential, tenant isolation, rotation, revocation and authorization checks against that database. SQLite audit and adapter regressions remain a separate CI job. A dedicated migration test verifies SQLite import, row-count parity, audit-chain preservation and sequence restoration.
+The agent-identity, approval-hardening and execution-safety API workflows now start PostgreSQL 16, apply migrations, and exercise tenant credentials, agent identity, approval, execution, revocation and audit persistence against that database. SQLite audit and adapter regressions remain a separate CI job. A dedicated migration test verifies SQLite import, row-count parity, audit-chain preservation and sequence restoration.
 
 ## Remaining acceptance gates
 
