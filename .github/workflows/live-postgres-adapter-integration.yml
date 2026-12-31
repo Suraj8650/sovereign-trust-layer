@@ -54,12 +54,34 @@ jobs:
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_runtime_boundary_contract.py
+        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_runtime_boundary_contract.py tests/test_postgres_schema_contract.py ops/migrate_gateway_sqlite_to_postgres.py
       - name: Test real PostgreSQL connection, transaction compatibility and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
         run: python -m unittest discover -s tests -p "test_postgres_audit_integrity.py" -v
       - name: Test PostgreSQL runtime SQLite boundary contract
         run: python -m unittest discover -s tests -p "test_postgres_runtime_boundary_contract.py" -v
+      - name: Test fail-closed PostgreSQL schema contract
+        run: python -m unittest discover -s tests -p "test_postgres_schema_contract.py" -v
       - name: Test fail-closed PostgreSQL runtime guard
         run: python -m unittest discover -s tests -p "test_postgres_runtime_guard.py" -v
+
+  sqlite-regression:
+    runs-on: ubuntu-latest
+    env:
+      APPROVAL_DB_PATH: /tmp/trust-sqlite-regression/approvals.db
+      AUDIT_DB_PATH: /tmp/trust-sqlite-regression/approvals.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install gateway dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile SQLite adapter and migration utilities
+        run: python -m py_compile gateway_database.py audit_integrity.py tenant_control_plane.py tenant_credential_admin.py agent_identity.py action_authorization.py audit_anchoring.py ops/migrate_gateway_sqlite_to_postgres.py
+      - name: Run SQLite audit and adapter regressions
+        run: |
+          python -m unittest discover -s tests -p "test_gateway_database.py" -v
+          python -m unittest discover -s tests -p "test_audit_integrity.py" -v
