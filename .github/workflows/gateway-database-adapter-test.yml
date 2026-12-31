@@ -3,6 +3,7 @@ name: Gateway Database Adapter Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-016-postgresql-runtime-conversion
       - mission-019-postgres-sql-placeholder-safety
   pull_request:
