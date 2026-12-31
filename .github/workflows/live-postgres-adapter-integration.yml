@@ -7,6 +7,7 @@ on:
       - mission-018-postgresql-audit-ledger
       - mission-019-postgres-sql-placeholder-safety
       - mission-020-action-digest-binding
+      - mission-020-mcp-payload-bound-demo
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
@@ -39,7 +40,9 @@ jobs:
       ALLOW_LEGACY_ENV_CREDENTIALS: "true"
       TENANT_API_KEYS: '{"ci-tenant-key":"ci-tenant"}'
       APPROVER_API_KEYS: '{"ci-approver-key":{"tenant_id":"ci-tenant","approver_id":"ci-approver"}}'
-      ACTION_PERMISSIONS: '[{"tenant_id":"ci-tenant","agent_id":"ci-postgres-agent","action":"send_email","resource":"*","allow_high_risk":false},{"tenant_id":"ci-tenant","agent_id":"digest-agent","action":"send_email","resource":"*","allow_high_risk":false}]'
+      ACTION_PERMISSIONS: '[{"tenant_id":"ci-tenant","agent_id":"ci-postgres-agent","action":"send_email","resource":"*","allow_high_risk":false},{"tenant_id":"ci-tenant","agent_id":"digest-agent","action":"send_email","resource":"*","allow_high_risk":false},{"tenant_id":"ci-tenant","agent_id":"mcp-demo-agent","action":"send_email","resource":"*","allow_high_risk":false}]'
+      TEST_TENANT_API_KEY: ci-tenant-key
+      TEST_APPROVER_API_KEY: ci-approver-key
       MASTER_ADMIN_KEY: ci-master-key
       OPA_URL: http://localhost:8181
       AUDIT_FILE: /tmp/trust-test/audit.jsonl
@@ -50,7 +53,9 @@ jobs:
           python-version: "3.12"
           cache: "pip"
       - name: Install gateway dependencies
-        run: python -m pip install -r requirements.txt
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r examples/mcp-email-sandbox/requirements.txt
       - name: Apply reviewed PostgreSQL gateway schema
         run: |
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/001_gateway_schema.sql
@@ -59,7 +64,7 @@ jobs:
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py tests/test_action_digest_binding.py
+        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py tests/test_action_digest_binding.py tests/test_mcp_gateway_e2e.py
       - name: Test real PostgreSQL connection, transaction lock and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
@@ -84,6 +89,24 @@ jobs:
         run: python -m unittest discover -s tests -p "test_postgres_gateway_api_integration.py" -v
       - name: Test canonical action digest and approval tamper resistance
         run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
+      - name: Start PostgreSQL-backed gateway for MCP test
+        run: |
+          uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning > /tmp/gateway.log 2>&1 &
+          echo $! > /tmp/gateway.pid
+      - name: Wait for PostgreSQL-backed gateway
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/gateway.log
+          exit 1
+      - name: Test payload-bound MCP actions against PostgreSQL
+        run: python tests/test_mcp_gateway_e2e.py
+      - name: Stop gateway
+        if: always()
+        run: |
+          if [ -f /tmp/gateway.pid ]; then kill "$(cat /tmp/gateway.pid)" || true; fi
       - name: Stop OPA
         if: always()
         run: docker rm -f sovereign-test-opa || true
