@@ -17,7 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter()
 
-from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
+from identity_auth import (
+    authenticate_tenant,
+    authenticate_approver,
+    verify_agent,
+    ALLOW_LEGACY_ENV_CREDENTIALS,
+)
+from tenant_control_plane import get_action_permissions, tenant_is_managed
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 
 OPA_URL = os.getenv("OPA_URL", "http://127.0.0.1:8181").rstrip("/")
@@ -63,6 +69,33 @@ if not {
     value["tenant_id"] for value in APPROVER_API_KEYS.values()
 }.issubset(set(TENANT_API_KEYS.values())):
     raise RuntimeError("Approver tenant must exist in TENANT_API_KEYS")
+
+
+def permissions_for_tenant(tenant_id):
+    """Resolve permissions from the tenant's database-backed control plane.
+
+    Environment permissions are retained only for explicitly enabled local
+    legacy tenants. A managed tenant with zero active permissions stays denied.
+    Database errors fail closed and never trigger the legacy fallback.
+    """
+    try:
+        if tenant_is_managed(tenant_id):
+            return get_action_permissions(tenant_id)
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission storage unavailable. Action blocked.",
+        ) from exc
+
+    if ALLOW_LEGACY_ENV_CREDENTIALS:
+        return [
+            permission
+            for permission in ACTION_PERMISSIONS
+            if isinstance(permission, dict)
+            and permission.get("tenant_id") == tenant_id
+        ]
+
+    return []
 
 
 class ActionRequest(BaseModel):
@@ -518,7 +551,7 @@ async def evaluate_current_policy(row):
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
             "action_arguments": json.loads(row["action_arguments_json"]),
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": permissions_for_tenant(row["tenant_id"]),
         }
     }
 
@@ -581,7 +614,7 @@ async def authorize_action(
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
             "action_arguments": request.action_arguments,
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": permissions_for_tenant(tenant_id),
         }
     }
 
