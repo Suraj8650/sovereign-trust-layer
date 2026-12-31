@@ -55,6 +55,8 @@ jobs:
           assert result["components"]["database_backend"] == "sqlite", result
           PY
           curl -fsS http://127.0.0.1:8000/health
+          docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=3)"
+          docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"
       - name: Show logs on failure
         if: failure()
         run: docker logs sovereign-staging-smoke || true
