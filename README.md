@@ -162,3 +162,10 @@ Mission 015 adds a PostgreSQL schema and a verified one-time migration utility f
 ## MCP integration demonstration
 
 A controlled MCP email sandbox is available in [examples/mcp-email-sandbox](examples/mcp-email-sandbox/README.md). It routes tool calls through agent identity and action authorization, binds canonical email arguments to the approval digest, verifies those arguments again at execution, supports human approval and execution-time revocation checks, and writes only to a local synthetic mailbox. No SMTP provider or real recipient is contacted. The gateway executor remains simulation-only; the MCP adapter writes to the fake mailbox only after the gateway execution endpoint succeeds. This is an integration demonstrator, not a production email delivery or production-readiness claim.
+
+
+## Customer pilot materials
+- [60-second customer pitch and 5-minute demo](docs/ONE_MINUTE_PITCH.md)
+- [Design-partner outreach email](docs/DESIGN_PARTNER_OUTREACH.md)
+- [Design-partner brief](docs/DESIGN_PARTNER_BRIEF.md)
+- [Zero-cost PostgreSQL staging provider decision](docs/STAGING_POSTGRES_PROVIDER.md)
