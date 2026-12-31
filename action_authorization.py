@@ -953,8 +953,11 @@ async def execute_authorized_action(
                     execution_id, authorization_id, tenant_id,
                     event_type, timestamp, details_json
                 )
-                VALUES (?, ?, ?, 'execution_started', ?, '{}')
-            """, (execution_id, authorization_id, tenant_id, created_at))
+                VALUES (?, ?, ?, 'execution_started', ?, ?)
+            """, (
+                execution_id, authorization_id, tenant_id, created_at,
+                json.dumps({"request_digest": authorization["request_digest"]}),
+            ))
             append_audit_event(
                 db, "action.execution_started", tenant_id,
                 authorization["agent_id"],
@@ -1001,7 +1004,10 @@ async def execute_authorized_action(
                 VALUES (?, ?, ?, 'execution_succeeded', ?, ?)
             """, (
                 execution_id, authorization_id, tenant_id,
-                completed_at, json.dumps(result)
+                completed_at, json.dumps({
+                    **result,
+                    "request_digest": authorization["request_digest"],
+                })
             ))
             append_audit_event(
                 db, "action.execution_succeeded", tenant_id,
