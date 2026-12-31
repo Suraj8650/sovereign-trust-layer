@@ -3,6 +3,7 @@ name: Production Operations Foundation
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-014-production-operations-foundation
   pull_request:
     paths:
