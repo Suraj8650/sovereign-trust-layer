@@ -17,8 +17,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 BASE = "http://127.0.0.1:8000"
-TENANT = "demo-key"
-APPROVER = "demo-approver-key"
+TENANT = os.getenv("TEST_TENANT_API_KEY", "demo-key")
+APPROVER = os.getenv("TEST_APPROVER_API_KEY", "demo-approver-key")
 AGENT_ID = "mcp-demo-agent"
 
 
