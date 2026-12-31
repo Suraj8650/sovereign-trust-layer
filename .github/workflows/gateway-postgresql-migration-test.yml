@@ -3,6 +3,7 @@ name: Gateway PostgreSQL Migration Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-015-gateway-postgresql-foundation
   pull_request:
     paths:
