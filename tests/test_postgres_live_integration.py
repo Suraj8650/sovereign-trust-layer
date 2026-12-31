@@ -9,6 +9,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from gateway_database import connect_gateway_db, postgres_enabled
+from audit_anchoring import _save_receipt
 from postgres_audit_integrity import verify_postgres_audit_chain
 
 
@@ -483,6 +484,42 @@ class LivePostgresAdapterTests(unittest.TestCase):
             self.assertEqual(executions, 0, "Execution must not start after revocation wins the row lock")
         else:
             self.assertEqual(executions, 1, "Execution may start once only if it wins the row lock before revocation")
+
+
+    def test_concurrent_anchor_receipt_saves_are_idempotent(self):
+        sequence_number = 1000000000 + (uuid.uuid4().int % 1000000000)
+        checkpoint = {
+            "format": "sovereign-audit-checkpoint-v1",
+            "ledger_id": "ci-concurrency-ledger",
+            "sequence_number": sequence_number,
+            "head_hash": hashlib.sha256(str(sequence_number).encode()).hexdigest(),
+            "previous_anchor_id": None,
+            "previous_checkpoint_hash": None,
+            "created_at": "2026-12-31T00:00:00+00:00",
+        }
+
+        def save(index):
+            return _save_receipt({
+                "anchor_id": "anchor-" + str(index) + "-" + uuid.uuid4().hex,
+                "checkpoint": checkpoint,
+                "anchored_at": "2026-12-31T00:00:00+00:00",
+                "key_id": "ci-ed25519-key",
+                "signature": "test-signature",
+            })
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(save, [1, 2]))
+
+        self.assertEqual(results[0]["anchor_id"], results[1]["anchor_id"])
+        db = connect_gateway_db(timeout=5)
+        try:
+            count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_anchor_receipts WHERE sequence_number = ?",
+                (sequence_number,),
+            ).fetchone()["total"]
+        finally:
+            db.close()
+        self.assertEqual(count, 1, "One audit sequence must map to exactly one stored anchor receipt")
 
 
     def test_licensed_agent_registration_limit_is_race_safe(self):
