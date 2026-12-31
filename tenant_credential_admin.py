@@ -37,7 +37,7 @@ def rotate_tenant_credentials(
                 SELECT tenant_id, status
                 FROM tenants
                 WHERE tenant_id = ?
-            """, (tenant_id,)).fetchone()
+            """ + (" FOR UPDATE" if __import__("gateway_database").postgres_enabled() else ""), (tenant_id,)).fetchone()
 
             if tenant is None:
                 raise HTTPException(
