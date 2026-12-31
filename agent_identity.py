@@ -41,7 +41,7 @@ def initialize_db():
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_schema = 'public' AND table_name IN "
                 "('agent_identities', 'agent_identity_events', 'audit_events', "
-                "'audit_chain_state', 'audit_anchor_receipts')"
+                "'audit_chain_state', 'audit_anchor_receipts', 'agent_registration_guard')"
             ).fetchall()
             required = {
                 "agent_identities", "agent_identity_events", "audit_events",
@@ -225,7 +225,8 @@ def rotate_credential(agent_id: str, x_api_key: str | None = Header(default=None
             )
             record_event(db, tenant_id, agent_id, "credential_rotated")
             updated = db.execute(
-                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?" +
+                (" FOR UPDATE" if postgres_enabled() else ""),
                 (tenant_id, agent_id),
             ).fetchone()
     except HTTPException:
