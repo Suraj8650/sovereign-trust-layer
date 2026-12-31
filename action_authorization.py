@@ -364,17 +364,6 @@ def write_action_audit(
 
 def audit_action_payload_mismatch(tenant_id, authorization, supplied_digest):
     timestamp = utc_now()
-    write_action_audit(
-        tenant_id,
-        authorization["agent_id"],
-        authorization["action"],
-        authorization["resource_hash"],
-        authorization["risk_level"],
-        "deny",
-        ["action_arguments_mismatch"],
-        authorization["policy_version"],
-        authorization["request_digest"],
-    )
     with get_database() as db:
         append_audit_event(
             db,
@@ -389,6 +378,17 @@ def audit_action_payload_mismatch(tenant_id, authorization, supplied_digest):
             },
             timestamp,
         )
+    write_action_audit(
+        tenant_id,
+        authorization["agent_id"],
+        authorization["action"],
+        authorization["resource_hash"],
+        authorization["risk_level"],
+        "deny",
+        ["action_arguments_mismatch"],
+        authorization["policy_version"],
+        authorization["request_digest"],
+    )
 
 
 def create_pending_approval(
