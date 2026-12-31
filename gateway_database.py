@@ -248,13 +248,61 @@ def connect_gateway_db(path: str | None = None, timeout: float = 10):
     return connection
 
 
+POSTGRES_REQUIRED_COLUMNS = {
+    "control_plane_org_links": {"organization_id", "tenant_id", "created_at"},
+    "tenants": {"tenant_id", "display_name", "status", "created_at"},
+    "tenant_api_keys": {"key_id", "tenant_id", "key_hash", "status", "created_at", "revoked_at"},
+    "tenant_approver_keys": {"key_id", "tenant_id", "approver_id", "key_hash", "status", "created_at", "revoked_at"},
+    "action_permissions": {"permission_id", "tenant_id", "agent_id", "action", "resource", "allow_high_risk", "status", "created_at", "updated_at"},
+    "agent_identities": {"identity_id", "tenant_id", "agent_id", "display_name", "description", "credential_hash", "status", "created_at", "updated_at"},
+    "agent_identity_events": {"event_id", "tenant_id", "agent_id", "event_type", "timestamp"},
+    "approvals": {"approval_id", "tenant_id", "agent_id", "action", "resource_hash", "jurisdiction", "risk_level", "status", "reasons_json", "policy_version", "created_at", "decided_at", "decided_by"},
+    "approval_events": {"event_id", "approval_id", "tenant_id", "event_type", "actor_id", "decision", "timestamp"},
+    "action_authorizations": {"authorization_id", "tenant_id", "agent_id", "action", "resource", "resource_hash", "jurisdiction", "risk_level", "decision", "approval_id", "policy_version", "created_at", "expires_at"},
+    "action_executions": {"execution_id", "authorization_id", "tenant_id", "idempotency_key", "status", "result_json", "created_at", "completed_at"},
+    "execution_events": {"event_id", "execution_id", "authorization_id", "tenant_id", "event_type", "timestamp", "details_json"},
+    "audit_events": {"event_seq", "timestamp", "event_type", "tenant_id", "actor_id", "payload_json", "previous_hash", "event_hash"},
+    "audit_chain_state": {"singleton_id", "last_seq", "head_hash"},
+    "audit_anchor_receipts": {"anchor_id", "sequence_number", "checkpoint_hash", "receipt_json", "anchored_at", "key_id"},
+    "agent_registration_guard": {"guard_id"},
+}
+
+
+def postgres_schema_gaps(db):
+    """Return missing required PostgreSQL tables/columns without mutating schema."""
+    rows = db.execute(
+        "SELECT table_name, column_name FROM information_schema.columns "
+        "WHERE table_schema = 'public'"
+    ).fetchall()
+    actual = {}
+    for row in rows:
+        actual.setdefault(row["table_name"], set()).add(row["column_name"])
+    gaps = {}
+    for table, required_columns in POSTGRES_REQUIRED_COLUMNS.items():
+        missing = sorted(required_columns - actual.get(table, set()))
+        if missing:
+            gaps[table] = missing
+    return gaps
+
+
 def check_gateway_database() -> dict:
-    """Backend-neutral liveness check; never reports schema integrity as verified."""
+    """Backend-aware liveness and schema readiness check."""
     db = connect_gateway_db(timeout=3)
     try:
         if postgres_enabled():
             row = db.execute("SELECT current_database(), current_user").fetchone()
-            return {"backend": "postgresql", "reachable": row is not None}
+            gaps = postgres_schema_gaps(db)
+            guard = db.execute(
+                "SELECT guard_id FROM agent_registration_guard WHERE guard_id = 1"
+            ).fetchone() if "agent_registration_guard" not in gaps else None
+            if guard is None:
+                gaps.setdefault("agent_registration_guard", []).append("seed_row_1")
+            return {
+                "backend": "postgresql",
+                "reachable": row is not None,
+                "schema_ready": not gaps,
+                "schema_gaps": gaps,
+            }
         row = db.execute("PRAGMA quick_check").fetchone()
         return {"backend": "sqlite", "reachable": bool(row and row[0] == "ok")}
     finally:
