@@ -53,9 +53,7 @@ jobs:
           python-version: "3.12"
           cache: "pip"
       - name: Install gateway dependencies
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip install -r examples/mcp-email-sandbox/requirements.txt
+        run: python -m pip install -r requirements.txt
       - name: Apply reviewed PostgreSQL gateway schema
         run: |
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/001_gateway_schema.sql
@@ -102,7 +100,10 @@ jobs:
           cat /tmp/gateway.log
           exit 1
       - name: Test payload-bound MCP actions against PostgreSQL
-        run: python tests/test_mcp_gateway_e2e.py
+        run: |
+          python -m venv /tmp/mcp-venv
+          /tmp/mcp-venv/bin/pip install -r examples/mcp-email-sandbox/requirements.txt
+          /tmp/mcp-venv/bin/python tests/test_mcp_gateway_e2e.py
       - name: Stop gateway
         if: always()
         run: |
