@@ -46,9 +46,17 @@ app.include_router(tenant_control_plane_router)
 app.include_router(tenant_credential_admin_router)
 app.include_router(license_verification_router)
 
-OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
-AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
-AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
+def _service_url(name: str, default: str) -> str:
+    """Accept either a full URL or Render's injected host:port service address."""
+    value = os.getenv(name, default).strip().rstrip("/")
+    if "://" not in value:
+        value = f"http://{value}"
+    return value
+
+
+OPA_URL = _service_url("OPA_URL", "http://localhost:8181")
+AI_URL = _service_url("AI_URL", "http://localhost:9000")
+AUDIT_FILE = os.getenv("AUDIT_FILE", "/var/log/trust/audit.jsonl")
 
 # Each domain module validates the reviewed PostgreSQL schema at startup.
 # SQLite keeps its additive legacy initialization path for local development.
