@@ -1,59 +1,48 @@
 # Mission 016 — PostgreSQL Runtime Conversion
 
-## Scope and status
+## Scope and current status
 
-This mission introduces the first shared gateway database connection boundary.
-It is a staged compatibility foundation, **not yet a completed PostgreSQL
-runtime cutover**.
+Mission 016 introduced the shared gateway database boundary. Mission 018 and Mission 019 extended it into the gateway domain modules and live PostgreSQL integration.
 
-Implemented in Phase A:
-- `gateway_database.py` selects PostgreSQL when `GATEWAY_DATABASE_URL` is
-  configured and otherwise retains the SQLite development/legacy path.
-- PostgreSQL connections use bounded connect timeouts and a stable application
-  name.
-- A small row/cursor compatibility layer preserves named and positional row
-  access and translates the gateway's existing qmark placeholders.
-- Legacy `BEGIN IMMEDIATE` critical sections acquire one transaction-scoped
-  PostgreSQL advisory lock. This deliberately preserves serialized write
-  behavior as a conservative bridge; it is not the final concurrency design.
-- A backend-aware reachability check is available for the next integration
-  phase.
+Implemented:
+- gateway_database.py selects PostgreSQL when GATEWAY_DATABASE_URL is configured and otherwise retains SQLite for local development/regression.
+- PostgreSQL connections use bounded connect timeouts and a stable application name.
+- The row/cursor compatibility layer preserves named and positional row access and translates qmark placeholders.
+- Legacy BEGIN IMMEDIATE compatibility calls map to normal PostgreSQL transactions. There is no deployment-wide PostgreSQL advisory lock.
+- Domain modules use backend-neutral gateway database errors and the shared connection boundary; SQLite driver imports and direct SQLite connections remain confined to the adapter and offline SQLite operations.
+- Targeted row locks protect agent revocation/rotation versus execution, tenant credential rotation, licensed agent registration and existing organization links.
+- Approval decisions use conditional updates; execution idempotency uses unique constraints; audit append locks the audit-chain state row; anchor receipts are unique and idempotent per sequence.
+- PostgreSQL readiness checks required tables, required columns and the seeded registration guard row. Missing schema state fails readiness closed.
+- Migration 003 adds the agent registration guard row and is included in the verified SQLite-to-PostgreSQL migration utility.
 
 ## Required deployment preconditions
 
-Before selecting PostgreSQL, operators must apply
-`migrations/postgresql/001_gateway_schema.sql` to a dedicated database and
-complete the verified SQLite importer where existing data must be preserved.
-The gateway must not silently create or mutate a production schema at startup.
-Set `GATEWAY_DATABASE_URL` only after the target schema and data are verified.
-Use TLS verification and a least-privilege database role in deployed
-environments; do not commit connection strings.
+Before selecting PostgreSQL, operators must apply the reviewed migrations in order:
+1. migrations/postgresql/001_gateway_schema.sql
+2. migrations/postgresql/002_audit_append_only.sql
+3. migrations/postgresql/003_agent_registration_guard.sql
 
-## Not yet switched
+Complete the verified SQLite importer where existing data must be preserved. The gateway must not silently create or mutate a production schema at startup. Set GATEWAY_DATABASE_URL only after the target schema and data are verified. Use TLS verification and a least-privilege database role in deployed environments; do not commit connection strings.
 
-Existing gateway modules still contain SQLite-specific schema initialization,
-metadata queries, and readiness logic. They are intentionally not switched by
-this foundation commit. Therefore **gateway API traffic remains on SQLite
-until the follow-on integration phases replace those call sites and pass the
-full PostgreSQL workflow suite**.
+## Validation evidence
+
+The PostgreSQL 16 CI path now runs:
+- Live gateway API integration, including approval-decision races, execution idempotency races, agent revoke-versus-execute races, licensed registration-limit races and concurrent anchor receipt saves.
+- Multi-process audit append and hash-chain verification.
+- PostgreSQL required-column and fail-closed readiness contract tests.
+- A separate SQLite adapter/audit regression job.
+- An isolated SQLite-to-PostgreSQL migration test.
+
+The agent-identity API security workflow also starts PostgreSQL 16, applies the three migrations and exercises tenant provisioning, managed credentials, agent registration, tenant isolation, rotation, revocation and rejection of execution using revoked credentials.
 
 ## Remaining phases
 
-1. Wire every gateway persistence module to the shared connection boundary.
-2. Move schema initialization and readiness checks to PostgreSQL-aware paths;
-   retain SQLite compatibility for local development.
-3. Replace global advisory serialization with targeted row locks for agent
-   revocation/execution, approval decisions, idempotency reservations, audit
-   append, license limits, and anchor receipts.
-4. Add PostgreSQL integration tests for every API workflow, including
-   simultaneous and multi-process race tests.
-5. Add pool sizing, TLS enforcement, connection lifecycle/timeout policy,
-   migration serialization, backup/PITR and failover drills.
-6. Only then consider PostgreSQL cutover. Multi-replica/HA claims require
-   separate load, soak, fault-injection, and recovery evidence.
+1. Complete the repository-wide API/security suite against PostgreSQL 16, including all approval/execution scenarios and tests not yet ported to the live PostgreSQL job.
+2. Define and test transaction isolation, lock timeout, deadlock retry and connection-pool limits.
+3. Run multi-replica tests against one PostgreSQL database and OPA service.
+4. Add staging install/upgrade/backup/restore/rollback drills, production TLS and least-privilege roles, PITR, monitoring and secret rotation.
+5. Complete independent security review, load/soak/fault-injection testing and customer acceptance before production claims.
 
 ## Validation boundary
 
-The Phase A tests exercise placeholder translation, row access compatibility,
-and transaction-lock mapping with a fake connection. They do not prove a live
-PostgreSQL server integration, gateway runtime compatibility, or HA.
+Focused PostgreSQL 16 and SQLite CI workflows have passed on prior commits. The latest backend-neutral exception cleanup and documentation updates are still awaiting their own CI confirmation. PostgreSQL runtime support is implemented, but production cutover, multi-replica/HA and production readiness are not certified.
