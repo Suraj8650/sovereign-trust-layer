@@ -96,3 +96,8 @@ These PRs form a dependency stack. Their existence is not a claim that the appli
 ## Product promise
 
 The product's core purpose is not to generate answers. It is to provide a consistent authorization boundary around intelligent systems: **who is acting, for which tenant, under what policy, with whose approval, against which resource, and with what recorded outcome.**
+
+
+## MCP integration demonstration
+
+A controlled MCP email sandbox is available in [examples/mcp-email-sandbox](examples/mcp-email-sandbox/README.md). It routes tool calls through agent identity and action authorization, supports human approval and execution-time revocation checks, and writes only to a local synthetic mailbox. No SMTP provider or real recipient is contacted. The gateway executor remains simulation-only; the MCP adapter writes to the fake mailbox only after the gateway execution endpoint succeeds. This is an integration demonstrator, not a production email delivery or production-readiness claim.
