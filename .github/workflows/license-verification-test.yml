@@ -3,6 +3,7 @@ name: Self-Hosted License Verification Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-013-self-hosted-license-enforcement
   pull_request:
     paths:
