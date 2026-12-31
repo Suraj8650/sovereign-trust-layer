@@ -25,8 +25,8 @@ jobs:
   permission-enforcement:
     runs-on: ubuntu-latest
     env:
-      APPROVAL_DB_PATH: ${{ runner.temp }}/stl-dynamic-permissions.db
-      AUDIT_DB_PATH: ${{ runner.temp }}/stl-dynamic-permissions.db
+      APPROVAL_DB_PATH: /tmp/stl-dynamic-permissions.db
+      AUDIT_DB_PATH: /tmp/stl-dynamic-permissions.db
       ALLOW_LEGACY_ENV_CREDENTIALS: "false"
     steps:
       - uses: actions/checkout@v4
