@@ -1,6 +1,7 @@
 """Live PostgreSQL integration checks for the shared gateway DB adapter and API."""
 import hashlib
 import os
+import threading
 import unittest
 import uuid
 from unittest.mock import patch
@@ -61,6 +62,27 @@ class LivePostgresAdapterTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
+
+    def test_bounded_concurrent_connections(self):
+        barrier = threading.Barrier(8)
+
+        def probe(_):
+            db = connect_gateway_db(timeout=5)
+            try:
+                barrier.wait(timeout=8)
+                row = db.execute(
+                    "SELECT pg_backend_pid() AS backend_pid, 1 AS probe"
+                ).fetchone()
+                return row["backend_pid"], row["probe"]
+            finally:
+                db.close()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(probe, range(8)))
+
+        self.assertEqual(len(results), 8)
+        self.assertTrue(all(probe == 1 for _, probe in results))
+        self.assertEqual(len({pid for pid, _ in results}), 8)
 
     def test_gateway_schema_tables_exist(self):
         db = connect_gateway_db(timeout=5)
