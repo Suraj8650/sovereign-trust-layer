@@ -1,8 +1,15 @@
 """PostgreSQL schema readiness contract tests; no live DB required."""
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+
+os.environ.setdefault(
+    "APPROVAL_DB_PATH",
+    os.path.join(tempfile.gettempdir(), f"sovereign-schema-contract-{os.getpid()}.db"),
+)
 
 import main
 
