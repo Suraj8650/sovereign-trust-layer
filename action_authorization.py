@@ -456,7 +456,7 @@ async def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": get_effective_action_permissions(tenant_id),
         }
     }
 
