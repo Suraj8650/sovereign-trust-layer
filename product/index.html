@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sovereign Trust — AI Agent Control Plane</title>
-<meta name="description" content="Control what AI agents can do. Identity, policy, human approval and audit in one gateway.">
+<title>Sovereign Trust — AI Agent Authorization & Execution Security</title>
+<meta name="description" content="An independent authorization and execution-control plane for AI agents. Identity, policy, human approval and auditable tool actions.">
 <style>
 :root{color-scheme:dark;--bg:#080c16;--panel:#101827;--line:#26364b;--txt:#eef5ff;--muted:#a0b0c7;--cyan:#6ce3f4;--green:#63e6b2}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% 0,#12304b 0,transparent 42%),var(--bg);color:var(--txt);font:16px Inter,system-ui,sans-serif;line-height:1.55}
@@ -14,21 +14,14 @@ header,main,footer{max-width:1120px;margin:auto;padding-left:24px;padding-right:
 <body>
 <header><div class="logo">SOVEREIGN <span>TRUST</span></div><a href="/console/">Open Trust Console ↗</a></header>
 <main>
-<section class="hero"><div class="eyebrow">AI agent security & control plane</div><h1>Let AI act.<br><span style="color:var(--cyan)">Keep control.</span></h1><p>Sovereign Trust sits between your AI agents and the tools they use. Verify who is acting, enforce scoped permissions, require human approval for risky actions, and keep an audit trail of decisions.</p><a class="button" href="/console/">Explore the gateway console</a><p class="small">Currently a controlled-pilot foundation. Not production-certified; live external actions and paid subscriptions are not yet enabled.</p></section>
+<section class="hero"><div class="eyebrow">AI agent authorization & execution security</div><h1>Give agents authority.<br><span style="color:var(--cyan)">Keep execution accountable.</span></h1><p>Sovereign is an independent control plane between AI agents and the business tools they use. It verifies the acting agent, checks tenant-scoped authority and action policy, pauses risky operations for human approval, and records execution decisions.</p><a class="button" href="/console/">Explore the Trust Console</a><p class="small">Controlled demonstrator only. The gateway executor is simulation-only; the MCP example uses a local synthetic inbox. Not production-certified.</p></section>
 <section class="cards">
 <div class="card"><div class="tag">01 · IDENTITY</div><h3>Know which agent acts</h3><p>Tenant-aware agent identities and credentials provide a defined starting point for access control.</p></div>
 <div class="card"><div class="tag">02 · POLICY</div><h3>Authorize every action</h3><p>Evaluate agent, action, resource and risk. Deny by default when policy cannot be evaluated safely.</p></div>
 <div class="card"><div class="tag">03 · HUMAN CONTROL</div><h3>Pause risky actions</h3><p>Separate approval decisions from execution so a human can review a high-risk request.</p></div>
 </section>
-<section class="flow"><h2>One governed path for agent actions</h2><div class="steps"><div class="step"><b>01</b>Agent identity</div><div class="step"><b>02</b>Tenant + permission</div><div class="step"><b>03</b>Risk & policy</div><div class="step"><b>04</b>Human approval</div><div class="step"><b>05</b>Controlled executor + audit</div></div></section>
-<h2>Proposed plans for pilot feedback</h2><p>Indicative pricing only—not a live checkout or purchasable subscription. Limits and value will be validated with design partners.</p>
-<section class="pricing">
-<div class="card"><h3>Developer</h3><div class="price">₹999 <span class="small">/ month</span></div><p>Single workspace · starter agent/action limits</p></div>
-<div class="card"><h3>Startup</h3><div class="price">₹4,999 <span class="small">/ month</span></div><p>Team workspace · approval workflow · audit export</p></div>
-<div class="card"><h3>Business</h3><div class="price">₹24,999 <span class="small">/ month</span></div><p>Expanded limits · team approvers · support</p></div>
-<div class="card"><h3>Enterprise</h3><div class="price">Custom</div><p>Security review · deployment and contract needs</p></div>
-</section>
-<section class="flow"><h2>Build with us as a design partner</h2><p>Use the console to explore the current gateway foundation. For a pilot, start with synthetic workflows and validate identity, authorization and approval behavior before connecting real business tools or data.</p><a class="button" href="/console/">Launch Trust Console</a></section>
+<section class="flow"><h2>One governed path from agent intent to tool execution</h2><div class="steps"><div class="step"><b>01</b>Agent identity</div><div class="step"><b>02</b>Tenant + permission</div><div class="step"><b>03</b>Risk & policy</div><div class="step"><b>04</b>Human approval</div><div class="step"><b>05</b>Controlled executor + audit</div></div></section>
+<section class="flow"><h2>Design-partner pilot — no charge</h2><p>We are seeking a small number of B2B AI and automation teams to test one agent, one tool integration and one synthetic workflow. We will validate integration effort, policy fit, approval experience and deployment requirements before setting prices. No production data or irreversible live actions in this phase.</p><p><a href="https://github.com/Suraj8650/sovereign-trust-layer/blob/mission-019-mcp-email-sandbox/docs/DESIGN_PARTNER_BRIEF.md">Read the design-partner brief ↗</a></p><a class="button" href="/console/">Explore the Trust Console</a></section>
 </main>
-<footer>Sovereign Trust · AI authorization gateway<br>Policy/jurisdiction settings are inputs, not legal compliance certification. Do not submit production secrets or sensitive personal data to this pilot build.</footer>
+<footer>Sovereign Trust · AI Agent Authorization & Execution Security<br>Current gateway execution is simulation-only. The MCP email example writes only to a local synthetic mailbox. PostgreSQL runtime, independent security review, production SLA and compliance certification are not complete. Do not submit production secrets or personal data.</footer>
 </body></html>
