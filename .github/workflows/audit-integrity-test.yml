@@ -14,9 +14,6 @@ jobs:
     env:
       APPROVAL_DB_PATH: /tmp/trust-test/approvals.db
       AUDIT_DB_PATH: /tmp/trust-test/approvals.db
-    env:
-      APPROVAL_DB_PATH: /tmp/trust-test/approvals.db
-      AUDIT_DB_PATH: /tmp/trust-test/approvals.db
     steps:
       - name: Checkout
         uses: actions/checkout@v4
