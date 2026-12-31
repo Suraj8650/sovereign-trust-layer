@@ -746,15 +746,16 @@ async def execute_authorized_action(
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
 
-            # Revalidate agent identity while holding the same SQLite write
-            # reservation used to create the execution record. Agent rotation
-            # or revocation uses BEGIN IMMEDIATE on this database too, so the
-            # two state transitions are serialized.
+            # Revalidate and lock the agent identity in this transaction.
+            # PostgreSQL revocation/rotation updates the same row, so execution
+            # and revocation serialize for this agent only. Unique constraints
+            # on authorization_id and (tenant_id, idempotency_key) arbitrate
+            # concurrent duplicate execution attempts.
             agent = db.execute("""
                 SELECT credential_hash, status
                 FROM agent_identities
                 WHERE tenant_id = ? AND agent_id = ?
-            """, (tenant_id, authorization["agent_id"])).fetchone()
+            """ + (" FOR UPDATE" if postgres_enabled() else ""), (tenant_id, authorization["agent_id"])).fetchone()
 
             if (
                 agent is None
