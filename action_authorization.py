@@ -309,6 +309,36 @@ def action_request_digest(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def validate_stored_action_digest(row):
+    stored_arguments_json = row["action_arguments_json"]
+    try:
+        decoded_arguments = json.loads(stored_arguments_json)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Stored action arguments are invalid. Execution blocked.",
+        ) from exc
+    canonical_stored_arguments = canonical_action_arguments(decoded_arguments)
+    if canonical_stored_arguments != stored_arguments_json:
+        raise HTTPException(
+            status_code=403,
+            detail="Stored action arguments are not canonical. Execution blocked.",
+        )
+    expected = action_request_digest(
+        row["tenant_id"], row["agent_id"], row["action"], row["resource"],
+        row["jurisdiction"], row["risk_level"], row["policy_version"],
+        canonical_stored_arguments,
+    )
+    if not row["request_digest"] or not secrets.compare_digest(
+        expected, row["request_digest"]
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Stored action digest verification failed. Execution blocked.",
+        )
+    return canonical_stored_arguments
+
+
 def write_action_audit(
     tenant_id, agent_id, action, resource_hash,
     risk_level, decision, reasons, policy_version, request_digest
@@ -761,18 +791,8 @@ async def execute_authorized_action(
 
     verify_agent(tenant_id, authorization["agent_id"], x_agent_key)
 
-    if not authorization["request_digest"]:
-        raise HTTPException(
-            status_code=403,
-            detail="Authorization has no action digest. Reauthorize before execution."
-        )
-    supplied_digest = action_request_digest(
-        tenant_id, authorization["agent_id"], authorization["action"],
-        authorization["resource"], authorization["jurisdiction"],
-        authorization["risk_level"], authorization["policy_version"],
-        action_arguments_json,
-    )
-    if not secrets.compare_digest(supplied_digest, authorization["request_digest"]):
+    stored_arguments_json = validate_stored_action_digest(authorization)
+    if not secrets.compare_digest(action_arguments_json, stored_arguments_json):
         raise HTTPException(
             status_code=403,
             detail="Action arguments do not match the authorized request."
