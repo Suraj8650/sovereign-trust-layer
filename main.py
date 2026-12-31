@@ -176,7 +176,7 @@ async def readiness():
         )
         if not audit_result.get("valid"):
             ready = False
-    except (sqlite3.Error, OSError, RuntimeError):
+    except DATABASE_ERRORS + (OSError, RuntimeError):
         components["audit_chain"] = "unavailable"
         ready = False
 
