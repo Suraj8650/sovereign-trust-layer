@@ -70,7 +70,7 @@ async def _gateway_post(path: str, payload: dict, idempotency_key: str | None = 
 async def _execute_authorized(authorization_id: str, key: str, email: dict):
     result = await _gateway_post(
         f"/v1/execute/{authorization_id}",
-        {},
+        {"action_arguments": email},
         key,
     )
     if result.get("error"):
@@ -123,6 +123,7 @@ async def send_email(
     if not idempotency_key or len(idempotency_key) > 200:
         raise ValueError("Provide a stable idempotency_key (1-200 chars)")
 
+    email = {"recipient": recipient, "subject": subject, "body": body}
     authorization = await _gateway_post(
         "/v1/authorize",
         {
@@ -132,6 +133,7 @@ async def send_email(
             "jurisdiction": JURISDICTION,
             "risk_level": risk_level,
             "context": "MCP sandbox email action; synthetic data only",
+            "action_arguments": email,
         },
     )
     if authorization.get("error"):
@@ -147,7 +149,6 @@ async def send_email(
             "side_effect_performed": False,
         }
 
-    email = {"recipient": recipient, "subject": subject, "body": body}
     if decision == "require_approval":
         save_pending_email(
             authorization_id,
