@@ -139,11 +139,14 @@ jobs:
           PY
       - name: Rehearse PostgreSQL backup and isolated restore
         run: |
-          pg_dump "$GATEWAY_DATABASE_URL" --format=custom --no-owner --no-acl --file=/tmp/trust-staging.dump
-          PGPASSWORD=trust_test_password createdb -h localhost -U trust_test trust_restore_test
-          pg_restore --exit-on-error --no-owner --no-acl \
-            --dbname="postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test" \
-            /tmp/trust-staging.dump
+          docker run --rm --network host -e PGPASSWORD=trust_test_password -v /tmp:/tmp postgres:16 \
+            pg_dump -h localhost -U trust_test -d trust_test --format=custom --no-owner --no-acl \
+            --file=/tmp/trust-staging.dump
+          docker run --rm --network host -e PGPASSWORD=trust_test_password postgres:16 \
+            createdb -h localhost -U trust_test trust_restore_test
+          docker run --rm --network host -e PGPASSWORD=trust_test_password -v /tmp:/tmp postgres:16 \
+            pg_restore --exit-on-error --no-owner --no-acl -h localhost -U trust_test \
+            -d trust_restore_test /tmp/trust-staging.dump
           GATEWAY_DATABASE_URL="postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test" python - <<'PY'
           import os
           os.environ["GATEWAY_DATABASE_URL"] = "postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test"
