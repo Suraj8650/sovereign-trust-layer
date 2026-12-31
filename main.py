@@ -27,7 +27,7 @@ from tenant_credential_admin import (
 
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
-from gateway_database import check_gateway_database, postgres_enabled
+from readiness_checks import check_readiness_storage
 from license_verification import router as license_verification_router
 from audit_anchoring import (
     AnchorConfigurationError,
@@ -154,39 +154,30 @@ def verify_external_audit_checkpoint(
 
 @app.get("/ready")
 async def readiness():
-    """Fail-closed dependency readiness; never claim PostgreSQL audit parity prematurely."""
+    """Bounded dependency readiness; full audit verification is a separate operation."""
     components = {
         "database": "unknown",
-        "audit_chain": "unknown",
+        "audit_storage": "unknown",
         "policy_engine": "unknown",
     }
     ready = True
 
     try:
-        database_result = check_gateway_database()
-        components["database"] = (
-            "ready" if database_result.get("reachable") else "unhealthy"
-        )
-        components["database_backend"] = database_result.get("backend", "unknown")
-        if not database_result.get("reachable"):
-            ready = False
-    except (sqlite3.Error, OSError, RuntimeError):
+        storage_result = check_readiness_storage()
+        components["database"] = storage_result["database"]
+        components["audit_storage"] = storage_result["audit_storage"]
+        components["database_backend"] = storage_result["backend"]
+    except Exception:
         components["database"] = "unavailable"
+        components["audit_storage"] = "unavailable"
         ready = False
 
+    # Keep the complete readiness probe comfortably below Render's 5s
+    # health-check timeout, even when an internal dependency is unhealthy.
     try:
-        audit_result = verify_audit_chain()
-        components["audit_chain"] = (
-            "ready" if audit_result.get("valid") else "unhealthy"
-        )
-        if not audit_result.get("valid"):
-            ready = False
-    except (sqlite3.Error, OSError, RuntimeError):
-        components["audit_chain"] = "unavailable"
-        ready = False
-
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(1.0, connect=0.5)
+        ) as client:
             response = await client.get(f"{OPA_URL}/health")
             response.raise_for_status()
         components["policy_engine"] = "ready"
