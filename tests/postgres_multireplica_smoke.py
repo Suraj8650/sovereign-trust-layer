@@ -1,8 +1,8 @@
 """Cross-replica PostgreSQL API race smoke test.
 
-The two gateway URLs are separate containers sharing one PostgreSQL 16 database.
-A single pending approval is decided concurrently through both replicas. Exactly
-one decision may win; the loser must observe the committed terminal state.
+Two separate gateway containers share one PostgreSQL 16 database. A single
+pending approval is decided concurrently through different API replicas.
+Exactly one decision must win and the other must receive a conflict.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -16,8 +16,7 @@ BASE_URLS = [
     os.environ.get("GATEWAY_A_URL", "http://127.0.0.1:8001"),
     os.environ.get("GATEWAY_B_URL", "http://127.0.0.1:8002"),
 ]
-TENANT_KEY = "demo-key"
-APPROVER_KEY = "demo-approver-key"
+MASTER_KEY = "ci-master-key"
 
 
 def request(base, path, method="GET", headers=None, payload=None):
@@ -59,13 +58,29 @@ def wait_ready():
 def main():
     wait_ready()
     suffix = uuid.uuid4().hex[:10]
-    agent_id = "replica-race-" + suffix
+    tenant_id = "replica-race-" + suffix
+    agent_id = "replica-race-agent-" + suffix
+
+    status, created = request(
+        BASE_URLS[0],
+        "/v1/control/tenants",
+        "POST",
+        {"X-Master-Key": MASTER_KEY},
+        {
+            "tenant_id": tenant_id,
+            "display_name": "Cross Replica Race Tenant",
+            "approver_id": "race-approver",
+        },
+    )
+    assert status == 201, (status, created)
+    tenant_key = created["credentials"]["tenant_api_key"]
+    approver_key = created["credentials"]["approver_api_key"]
 
     status, registered = request(
         BASE_URLS[0],
         "/v1/agents",
         "POST",
-        {"X-API-Key": TENANT_KEY},
+        {"X-API-Key": tenant_key},
         {"agent_id": agent_id, "display_name": "Cross replica race agent"},
     )
     assert status == 201, (status, registered)
@@ -75,7 +90,7 @@ def main():
         BASE_URLS[0],
         "/v1/control/permissions",
         "POST",
-        {"X-API-Key": TENANT_KEY},
+        {"X-API-Key": tenant_key},
         {
             "agent_id": agent_id,
             "action": "send_email",
@@ -89,7 +104,7 @@ def main():
         BASE_URLS[0],
         "/v1/authorize",
         "POST",
-        {"X-API-Key": TENANT_KEY, "X-Agent-Key": agent_credential},
+        {"X-API-Key": tenant_key, "X-Agent-Key": agent_credential},
         {
             "agent_id": agent_id,
             "action": "send_email",
@@ -108,7 +123,7 @@ def main():
             base,
             f"/v1/approvals/{approval_id}/decision",
             "POST",
-            {"X-Approver-Key": APPROVER_KEY},
+            {"X-Approver-Key": approver_key},
             {"decision": decision},
         )
 
@@ -125,7 +140,7 @@ def main():
     status, final_state = request(
         BASE_URLS[1],
         f"/v1/approvals/{approval_id}",
-        headers={"X-API-Key": TENANT_KEY},
+        headers={"X-API-Key": tenant_key},
     )
     assert status == 200, (status, final_state)
     assert final_state.get("status") in {"approved", "rejected"}, final_state
@@ -133,7 +148,7 @@ def main():
     status, audit = request(
         BASE_URLS[0],
         "/v1/audit/verify",
-        headers={"X-Master-Key": "ci-master-key"},
+        headers={"X-Master-Key": MASTER_KEY},
     )
     assert status == 200 and audit.get("status") == "verified", (status, audit)
 
