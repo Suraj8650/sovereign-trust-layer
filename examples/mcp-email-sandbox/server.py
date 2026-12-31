@@ -109,8 +109,8 @@ async def send_email(
     recipient: str,
     subject: str,
     body: str,
+    idempotency_key: str,
     risk_level: str = "low",
-    idempotency_key: str = "",
 ) -> dict:
     """Request an email action. It is delivered only to the local fake inbox.
 
