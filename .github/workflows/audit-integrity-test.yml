@@ -3,6 +3,7 @@ name: Audit Integrity and Resilience Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-003-audit-integrity
       - mission-004-external-trust-anchoring
   workflow_dispatch:
