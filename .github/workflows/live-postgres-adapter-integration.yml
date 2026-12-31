@@ -109,6 +109,34 @@ jobs:
           python -m venv /tmp/mcp-venv
           /tmp/mcp-venv/bin/pip install -r examples/mcp-email-sandbox/requirements.txt
           /tmp/mcp-venv/bin/python tests/test_mcp_gateway_e2e.py
+      - name: Verify gateway restart recovers PostgreSQL-backed state
+        run: |
+          kill "$(cat /tmp/gateway.pid)" || true
+          sleep 2
+          uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning > /tmp/gateway-restarted.log 2>&1 &
+          echo $! > /tmp/gateway-restarted.pid
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/ready >/tmp/restarted-ready.json; then break; fi
+            sleep 2
+          done
+          python - <<'PY'
+          import json
+          with open("/tmp/restarted-ready.json", encoding="utf-8") as handle:
+              ready = json.load(handle)
+          assert ready["status"] == "ready", ready
+          assert ready["components"]["database_backend"] == "postgresql", ready
+          from gateway_database import connect_gateway_db
+          from postgres_audit_integrity import verify_postgres_audit_chain
+          db = connect_gateway_db(timeout=5)
+          try:
+              tenants = db.execute("SELECT COUNT(*) FROM tenants").fetchone()[0]
+              assert tenants > 0, "tenant records disappeared after gateway restart"
+              audit = verify_postgres_audit_chain(db)
+              assert audit["valid"], audit
+              print(f"Restart recovery passed: tenants={tenants}, audit_events={audit['event_count']}")
+          finally:
+              db.close()
+          PY
       - name: Rehearse PostgreSQL backup and isolated restore
         run: |
           pg_dump "$GATEWAY_DATABASE_URL" --format=custom --no-owner --no-acl --file=/tmp/trust-staging.dump
@@ -146,7 +174,9 @@ jobs:
       - name: Stop gateway
         if: always()
         run: |
-          if [ -f /tmp/gateway.pid ]; then kill "$(cat /tmp/gateway.pid)" || true; fi
+          for pidfile in /tmp/gateway.pid /tmp/gateway-restarted.pid; do
+            if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; fi
+          done
       - name: Stop OPA
         if: always()
         run: docker rm -f sovereign-test-opa || true
