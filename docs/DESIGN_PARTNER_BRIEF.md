@@ -52,7 +52,7 @@ The currently deployed primary Render gateway is a demonstrator, not a productio
 
 We are seeking a small number of technical teams that already run AI agents with permission to change business state.
 
-A proposed two-week pilot would use one agent, one tool integration and one customer-approved sandbox workflow. We would begin in observe/simulate mode and test allow, deny, approval-required, approval/rejection, replay resistance and audit evidence before considering any live action.
+A proposed two-week, no-charge design-partner pilot would use one agent, one tool integration and one customer-approved sandbox workflow. We would begin in observe/simulate mode and test allow, deny, approval-required, approval/rejection, replay resistance, revocation and audit evidence before considering any live action. No feature is priced until the partner confirms which outcome is valuable and which deployment model they would adopt.
 
 Together, we would measure:
 
