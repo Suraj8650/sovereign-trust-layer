@@ -362,6 +362,35 @@ def write_action_audit(
         file.write(json.dumps(record) + "\n")
 
 
+def audit_action_payload_mismatch(tenant_id, authorization, supplied_digest):
+    timestamp = utc_now()
+    write_action_audit(
+        tenant_id,
+        authorization["agent_id"],
+        authorization["action"],
+        authorization["resource_hash"],
+        authorization["risk_level"],
+        "deny",
+        ["action_arguments_mismatch"],
+        authorization["policy_version"],
+        authorization["request_digest"],
+    )
+    with get_database() as db:
+        append_audit_event(
+            db,
+            "action.payload_mismatch",
+            tenant_id,
+            authorization["agent_id"],
+            {
+                "authorization_id": authorization["authorization_id"],
+                "expected_request_digest": authorization["request_digest"],
+                "supplied_request_digest": supplied_digest,
+                "reason": "action_arguments_mismatch",
+            },
+            timestamp,
+        )
+
+
 def create_pending_approval(
     tenant_id, request, reasons, policy_version,
     request_digest, action_arguments_json,
@@ -792,7 +821,19 @@ async def execute_authorized_action(
     verify_agent(tenant_id, authorization["agent_id"], x_agent_key)
 
     stored_arguments_json = validate_stored_action_digest(authorization)
-    if not secrets.compare_digest(action_arguments_json, stored_arguments_json):
+    supplied_digest = action_request_digest(
+        tenant_id, authorization["agent_id"], authorization["action"],
+        authorization["resource"], authorization["jurisdiction"],
+        authorization["risk_level"], authorization["policy_version"],
+        action_arguments_json,
+    )
+    if (
+        not secrets.compare_digest(action_arguments_json, stored_arguments_json)
+        or not secrets.compare_digest(
+            supplied_digest, authorization["request_digest"]
+        )
+    ):
+        audit_action_payload_mismatch(tenant_id, authorization, supplied_digest)
         raise HTTPException(
             status_code=403,
             detail="Action arguments do not match the authorized request."
