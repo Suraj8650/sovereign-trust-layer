@@ -8,6 +8,7 @@ on:
       - mission-002-unified-identity
       - mission-003-audit-integrity
       - mission-004-external-trust-anchoring
+      - mission-018-targeted-postgres-locks
   workflow_dispatch:
 
 jobs:
@@ -19,10 +20,28 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate Docker Compose
-        run: docker compose config
+        run: docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml config
 
-      - name: Build and start services
-        run: docker compose up --build -d
+      - name: Start PostgreSQL 16 for API security tests
+        run: docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml up -d postgres
+
+      - name: Apply reviewed PostgreSQL gateway migrations
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml exec -T postgres pg_isready -U trust_test -d trust_test; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml exec -T postgres psql -U trust_test -d trust_test -v ON_ERROR_STOP=1 -f /migrations/001_gateway_schema.sql
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml exec -T postgres psql -U trust_test -d trust_test -v ON_ERROR_STOP=1 -f /migrations/002_audit_append_only.sql
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml exec -T postgres psql -U trust_test -d trust_test -v ON_ERROR_STOP=1 -f /migrations/003_agent_registration_guard.sql
+
+      - name: Build gateway
+        run: docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml build --no-cache gateway
+
+      - name: Start services
+        run: docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml up -d
 
       - name: Wait for gateway
         run: |
@@ -32,7 +51,7 @@ jobs:
             fi
             sleep 2
           done
-          docker compose logs
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml logs
           exit 1
 
       - name: Register the demo action agent and capture its one-time credential
@@ -166,28 +185,28 @@ jobs:
 
       - name: Verify execution records and audit events
         run: |
-          docker compose exec -T gateway python -c '
-          import sqlite3
-          db = sqlite3.connect("/var/lib/trust/approvals.db")
-          rows = db.execute(
-              "SELECT status FROM action_executions ORDER BY created_at"
-          ).fetchall()
-          assert len(rows) == 2, rows
-          assert all(row[0] == "succeeded" for row in rows), rows
-
-          events = db.execute(
-              "SELECT event_type FROM execution_events ORDER BY event_id"
-          ).fetchall()
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml exec -T gateway python -c '
+          import os
+          import psycopg
+          with psycopg.connect(os.environ["GATEWAY_DATABASE_URL"]) as db:
+              rows = db.execute(
+                  "SELECT status FROM action_executions ORDER BY created_at"
+              ).fetchall()
+              assert len(rows) == 2, rows
+              assert all(row[0] == "succeeded" for row in rows), rows
+              events = db.execute(
+                  "SELECT event_type FROM execution_events ORDER BY event_id"
+              ).fetchall()
           names = [row[0] for row in events]
           assert names.count("execution_started") == 2, names
           assert names.count("execution_succeeded") == 2, names
-          print("Execution persistence and audit checks passed")
+          print("PostgreSQL execution persistence and audit checks passed")
           '
 
       - name: Show logs if failed
         if: failure()
-        run: docker compose logs
+        run: docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml logs
 
       - name: Stop services
         if: always()
-        run: docker compose down -v
+        run: docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml down -v
