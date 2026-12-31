@@ -5,6 +5,15 @@ services:
       service: gateway
     ports:
       - "127.0.0.1:8001:8000"
+    environment:
+      GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@postgres:5432/trust_test
+    depends_on:
+      opa:
+        condition: service_started
+      mock-ai:
+        condition: service_started
+      postgres:
+        condition: service_healthy
 
   gateway-b:
     extends:
@@ -12,3 +21,12 @@ services:
       service: gateway
     ports:
       - "127.0.0.1:8002:8000"
+    environment:
+      GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@postgres:5432/trust_test
+    depends_on:
+      opa:
+        condition: service_started
+      mock-ai:
+        condition: service_started
+      postgres:
+        condition: service_healthy
