@@ -110,7 +110,10 @@ class GatewayPostgresBackupRestoreTests(unittest.TestCase):
 
             refused = self.run_script(RESTORE_SCRIPT, [archive], nonempty_env)
             self.assertNotEqual(
-                refused.returncode, 0, refused.stdout + refused.stderr
+                refused.returncode,
+                0,
+                f"stdout={refused.stdout!r}; stderr={refused.stderr!r}; "
+                f"existing_objects={existing_objects}",
             )
             with psycopg.connect(self.nonempty_url) as target:
                 row = target.execute("SELECT marker FROM do_not_overwrite").fetchone()
