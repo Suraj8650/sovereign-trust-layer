@@ -84,6 +84,41 @@ jobs:
               raise SystemExit("gateway-b did not recover within 60 seconds")
           PY
 
+      - name: Verify PostgreSQL outage fails closed and recovers
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml stop postgres
+          python - <<'PY'
+          import time
+          import urllib.error
+          import urllib.request
+
+          for base in ("http://127.0.0.1:8001", "http://127.0.0.1:8002"):
+              try:
+                  with urllib.request.urlopen(base + "/ready", timeout=5) as response:
+                      raise AssertionError(f"{base} unexpectedly ready with PostgreSQL stopped: {response.status}")
+              except urllib.error.HTTPError as error:
+                  assert error.code == 503, (base, error.code)
+          PY
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml start postgres
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          bases = ("http://127.0.0.1:8001", "http://127.0.0.1:8002")
+          deadline = time.time() + 90
+          while time.time() < deadline:
+              try:
+                  for base in bases:
+                      with urllib.request.urlopen(base + "/ready", timeout=4) as response:
+                          assert response.status == 200
+                  print("Both replicas recovered after PostgreSQL restart")
+                  break
+              except Exception:
+                  time.sleep(2)
+          else:
+              raise SystemExit("Gateway replicas did not recover after PostgreSQL restart")
+          PY
+
       - name: Show service logs on failure
         if: failure()
         run: |
