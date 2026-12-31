@@ -1,4 +1,5 @@
 
+import asyncio
 import json
 import logging
 import os
@@ -167,7 +168,7 @@ async def readiness():
     ready = True
 
     try:
-        storage_result = check_readiness_storage()
+        storage_result = await asyncio.to_thread(check_readiness_storage)
         components["database"] = storage_result["database"]
         components["audit_storage"] = storage_result["audit_storage"]
         components["database_backend"] = storage_result["backend"]
