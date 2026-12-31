@@ -14,6 +14,14 @@ class PostgreSQLReadinessContractTests(unittest.TestCase):
         self.assertNotIn("verify_audit_chain()", ready_block)
         self.assertNotIn("check_gateway_database()", ready_block)
 
+    def test_postgres_startup_initializer_does_not_take_global_write_lock(self):
+        source = Path("postgres_audit_integrity.py").read_text(encoding="utf-8")
+        initializer = source.split("def initialize_postgres_audit_store():", 1)[1].split(
+            "def append_postgres_audit_event(", 1
+        )[0]
+        self.assertNotIn("BEGIN IMMEDIATE", initializer)
+        self.assertIn("ON CONFLICT (singleton_id) DO NOTHING", source)
+
     def test_full_audit_verification_remains_available_outside_readiness(self):
         source = Path("main.py").read_text(encoding="utf-8")
         self.assertIn('/v1/audit/verify', source)
