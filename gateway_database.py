@@ -236,6 +236,31 @@ def postgres_enabled() -> bool:
     return bool(os.getenv("GATEWAY_DATABASE_URL", "").strip())
 
 
+def _postgres_session_options() -> str:
+    """Build safe, bounded PostgreSQL session timeouts from integer settings."""
+    settings = (
+        ("GATEWAY_DB_LOCK_TIMEOUT_MS", "lock_timeout", 5000),
+        ("GATEWAY_DB_STATEMENT_TIMEOUT_MS", "statement_timeout", 30000),
+        (
+            "GATEWAY_DB_IDLE_TX_TIMEOUT_MS",
+            "idle_in_transaction_session_timeout",
+            30000,
+        ),
+    )
+    options = []
+    for env_name, postgres_name, default_ms in settings:
+        raw_value = os.getenv(env_name, str(default_ms)).strip()
+        try:
+            timeout_ms = int(raw_value)
+        except ValueError as exc:
+            raise RuntimeError(f"{env_name} must be an integer number of milliseconds") from exc
+        if timeout_ms < 0 or timeout_ms > 3600000:
+            raise RuntimeError(f"{env_name} must be between 0 and 3600000 milliseconds")
+        if timeout_ms:
+            options.extend(("-c", f"{postgres_name}={timeout_ms}ms"))
+    return " ".join(options)
+
+
 def connect_gateway_db(path: str | None = None, timeout: float = 10):
     """Return a gateway DB connection using the configured backend."""
     database_url = os.getenv("GATEWAY_DATABASE_URL", "").strip()
@@ -243,11 +268,13 @@ def connect_gateway_db(path: str | None = None, timeout: float = 10):
         if not database_url.startswith(("postgresql://", "postgres://")):
             raise RuntimeError("GATEWAY_DATABASE_URL must be a PostgreSQL URL")
         try:
+            session_options = _postgres_session_options()
             connection = psycopg.connect(
                 database_url,
                 connect_timeout=max(1, int(timeout)),
                 row_factory=tuple_row,
                 application_name="sovereign-trust-gateway",
+                **({"options": session_options} if session_options else {}),
             )
         except psycopg.Error as exc:
             raise GatewayOperationalError("PostgreSQL gateway database unavailable") from exc
