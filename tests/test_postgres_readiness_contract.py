@@ -9,7 +9,7 @@ class PostgreSQLReadinessContractTests(unittest.TestCase):
         ready_block = source.split('@app.get("/ready")', 1)[1].split(
             '@app.get("/health")', 1
         )[0]
-        self.assertIn("check_readiness_storage()", ready_block)
+        self.assertIn("await asyncio.to_thread(check_readiness_storage)", ready_block)
         self.assertIn("httpx.Timeout(1.0, connect=0.5)", ready_block)
         self.assertNotIn("verify_audit_chain()", ready_block)
         self.assertNotIn("check_gateway_database()", ready_block)
