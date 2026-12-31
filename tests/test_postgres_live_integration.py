@@ -385,6 +385,106 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertEqual(succeeded, 1)
 
 
+    def test_agent_revocation_and_execution_have_a_single_row_lock_order(self):
+        suffix = uuid.uuid4().hex[:12]
+        tenant_id = "pg-revoke-race-" + suffix
+        api_key = "tnt_pg_revoke_" + uuid.uuid4().hex
+        agent_id = "revoke-agent-" + suffix
+        agent_credential = "agt_pg_revoke_" + uuid.uuid4().hex
+        approval_id = str(uuid.uuid4())
+        authorization_id = str(uuid.uuid4())
+        resource = "tenant://mailbox/revoke-race"
+        resource_hash = hashlib.sha256(resource.encode()).hexdigest()
+        timestamp = "2026-12-31T00:00:00+00:00"
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN")
+            db.execute(
+                "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                "VALUES (?, ?, 'active', ?)",
+                (tenant_id, "Revocation race tenant", timestamp),
+            )
+            db.execute(
+                "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (str(uuid.uuid4()), tenant_id, hashlib.sha256(api_key.encode()).hexdigest(), timestamp),
+            )
+            db.execute(
+                """INSERT INTO agent_identities (
+                    tenant_id, agent_id, display_name, description, credential_hash,
+                    status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)""",
+                (tenant_id, agent_id, "Revocation race agent", None,
+                 hashlib.sha256(agent_credential.encode()).hexdigest(), timestamp, timestamp),
+            )
+            db.execute(
+                """INSERT INTO approvals (
+                    approval_id, tenant_id, agent_id, action, resource_hash,
+                    jurisdiction, risk_level, status, reasons_json,
+                    policy_version, created_at, decided_at, decided_by
+                ) VALUES (?, ?, ?, 'send_email', ?, 'IN-DPDP', 'high',
+                          'approved', '[]', 'ci-postgres-v1', ?, ?, 'race-approver')""",
+                (approval_id, tenant_id, agent_id, resource_hash, timestamp, timestamp),
+            )
+            db.execute(
+                """INSERT INTO action_authorizations (
+                    authorization_id, tenant_id, agent_id, action, resource,
+                    resource_hash, jurisdiction, risk_level, decision,
+                    approval_id, policy_version, created_at, expires_at
+                ) VALUES (?, ?, ?, 'send_email', ?, ?, 'IN-DPDP', 'high',
+                          'require_approval', ?, 'ci-postgres-v1', ?,
+                          '2099-01-01T00:00:00+00:00')""",
+                (authorization_id, tenant_id, agent_id, resource,
+                 resource_hash, approval_id, timestamp),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        def execute_action():
+            return self.client.post(
+                f"/v1/execute/{authorization_id}",
+                headers={
+                    "X-API-Key": api_key,
+                    "X-Agent-Key": agent_credential,
+                    "Idempotency-Key": "revoke-race-" + suffix,
+                },
+            )
+
+        def revoke_agent():
+            return self.client.post(
+                f"/v1/agents/{agent_id}/revoke",
+                headers={"X-API-Key": api_key},
+            )
+
+        with patch("action_authorization.httpx.AsyncClient", FakePolicyClient):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                execution_future = pool.submit(execute_action)
+                revoke_future = pool.submit(revoke_agent)
+                execution_response = execution_future.result()
+                revoke_response = revoke_future.result()
+
+        self.assertEqual(revoke_response.status_code, 200, revoke_response.text)
+        self.assertIn(execution_response.status_code, {200, 401}, execution_response.text)
+        db = connect_gateway_db(timeout=5)
+        try:
+            identity = db.execute(
+                "SELECT status FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchone()
+            executions = db.execute(
+                "SELECT COUNT(*) AS total FROM action_executions WHERE authorization_id = ?",
+                (authorization_id,),
+            ).fetchone()["total"]
+        finally:
+            db.close()
+        self.assertEqual(identity["status"], "revoked")
+        if execution_response.status_code == 401:
+            self.assertEqual(executions, 0, "Execution must not start after revocation wins the row lock")
+        else:
+            self.assertEqual(executions, 1, "Execution may start once only if it wins the row lock before revocation")
+
+
     def test_licensed_agent_registration_limit_is_race_safe(self):
         suffix = uuid.uuid4().hex[:12]
         tenant_id = "pg-license-race-" + suffix
