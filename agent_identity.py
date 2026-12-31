@@ -46,9 +46,15 @@ def initialize_db():
             required = {
                 "agent_identities", "agent_identity_events", "audit_events",
                 "audit_chain_state", "audit_anchor_receipts",
+                "agent_registration_guard",
             }
             if {row["table_name"] for row in rows} != required:
                 raise RuntimeError("PostgreSQL agent/audit schema is incomplete; apply reviewed migrations")
+            guard = db.execute(
+                "SELECT guard_id FROM agent_registration_guard WHERE guard_id = 1"
+            ).fetchone()
+            if guard is None:
+                raise RuntimeError("PostgreSQL agent registration guard is missing; apply reviewed migrations")
         finally:
             db.close()
         return
@@ -140,7 +146,16 @@ def register_agent(request: AgentRegistration, x_api_key: str | None = Header(de
     try:
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
-            # The deployment-wide count and insertion share SQLite's write lock.
+            # The license limit is deployment-wide. PostgreSQL serializes only
+            # competing registrations on this dedicated singleton row; other
+            # tenants' unrelated writes remain concurrent.
+            if postgres_enabled():
+                guard = db.execute(
+                    "SELECT guard_id FROM agent_registration_guard "
+                    "WHERE guard_id = 1 FOR UPDATE"
+                ).fetchone()
+                if guard is None:
+                    raise RuntimeError("PostgreSQL agent registration guard is missing")
             enforce_agent_registration(db)
             existing = db.execute(
                 "SELECT agent_id FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
@@ -196,7 +211,8 @@ def rotate_credential(agent_id: str, x_api_key: str | None = Header(default=None
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?" +
+                (" FOR UPDATE" if postgres_enabled() else ""),
                 (tenant_id, agent_id),
             ).fetchone()
             if row is None:
