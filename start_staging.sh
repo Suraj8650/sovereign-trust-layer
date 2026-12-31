@@ -1,9 +1,27 @@
 #!/bin/sh
 set -eu
 
-# Render injects PORT for the public web listener (default 10000).
 PORT="${PORT:-10000}"
+OPA_PID=""
+AI_PID=""
+GATEWAY_PID=""
 
+cleanup() {
+  for pid in "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+  for pid in "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
+    if [ -n "$pid" ]; then
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+}
+
+trap 'cleanup; exit 143' INT TERM
+
+echo "Starting bundled OPA on 127.0.0.1:8181"
 opa run --server --addr=127.0.0.1:8181 /policies &
 OPA_PID=$!
 
@@ -30,10 +48,16 @@ echo "Starting mock AI on 127.0.0.1:9000"
 python -m uvicorn mock_ai:app --host 127.0.0.1 --port 9000 --log-level warning > /var/log/trust/mock-ai.log 2>&1 &
 AI_PID=$!
 
-cleanup() {
-  kill "$OPA_PID" "$AI_PID" 2>/dev/null || true
-}
-trap cleanup INT TERM
-
 echo "Starting trust gateway on 0.0.0.0:$PORT"
-exec python -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --log-level info
+python -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --log-level info &
+GATEWAY_PID=$!
+
+# Keep this supervisor as PID 1 so OPA and mock AI remain managed children.
+if wait "$GATEWAY_PID"; then
+  status=0
+else
+  status=$?
+fi
+
+cleanup
+exit "$status"
