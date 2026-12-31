@@ -45,4 +45,4 @@ The agent-identity API security workflow also starts PostgreSQL 16, applies the 
 
 ## Validation boundary
 
-Focused PostgreSQL 16 and SQLite CI workflows have passed on prior commits. The latest backend-neutral exception cleanup and documentation updates are still awaiting their own CI confirmation. PostgreSQL runtime support is implemented, but production cutover, multi-replica/HA and production readiness are not certified.
+Focused PostgreSQL 16 live integration, agent identity, approval, execution, migration, SQLite regression, licensing, customer control-plane and production-operations CI workflows passed on commit a9692fc. PostgreSQL runtime support is implemented, but production cutover, multi-replica/HA and production readiness are not certified.
