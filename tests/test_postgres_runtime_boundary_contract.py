@@ -24,6 +24,21 @@ class PostgreSQLRuntimeBoundaryTests(unittest.TestCase):
                 offenders.append(filename)
         self.assertEqual(offenders, [])
 
+    def test_domain_modules_do_not_import_sqlite_driver(self):
+        offenders = []
+        for filename in CORE_MODULES:
+            path = ROOT / filename
+            if path.exists():
+                source = path.read_text(encoding="utf-8")
+                if "import sqlite3" in source or "from sqlite3" in source:
+                    offenders.append(filename)
+        self.assertEqual(
+            offenders,
+            [],
+            "Only gateway_database.py may depend on the SQLite driver; "
+            f"domain modules still import it: {offenders}",
+        )
+
     def test_domain_database_factories_use_shared_adapter(self):
         offenders = []
         for filename in CORE_MODULES:
