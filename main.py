@@ -186,7 +186,8 @@ async def readiness():
         components["policy_engine"] = "ready"
     except httpx.HTTPError as exc:
         logging.getLogger(__name__).warning(
-            "OPA readiness request failed type=%s detail=%s",
+            "OPA readiness request failed url=%s type=%s detail=%s",
+            OPA_URL,
             type(exc).__name__,
             str(exc),
         )
