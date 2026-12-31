@@ -311,7 +311,7 @@ def action_request_digest(
 
 def write_action_audit(
     tenant_id, agent_id, action, resource_hash,
-    risk_level, decision, reasons, policy_version
+    risk_level, decision, reasons, policy_version, request_digest
 ):
     record = {
         "timestamp": utc_now(),
@@ -324,6 +324,7 @@ def write_action_audit(
         "decision": decision,
         "reasons": reasons,
         "policy_version": policy_version,
+        "request_digest": request_digest,
     }
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -510,6 +511,7 @@ async def authorize_action(
     tenant_id = authenticate_tenant(x_api_key)
     verify_agent(tenant_id, request.agent_id, x_agent_key)
     request.validate_risk()
+    action_arguments_json = canonical_action_arguments(request.action_arguments)
 
     policy_input = {
         "input": {
@@ -555,7 +557,6 @@ async def authorize_action(
 
     decision = result["decision"]
     reasons = result["reasons"]
-    action_arguments_json = canonical_action_arguments(request.action_arguments)
     request_digest = action_request_digest(
         tenant_id, request.agent_id, request.action, request.resource,
         request.jurisdiction, request.risk_level, result["policy_version"],
