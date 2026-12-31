@@ -315,6 +315,11 @@ def main():
         "final_status": final_state.get("status"),
         "idempotency_race_http_statuses": execution_statuses,
         "idempotency_retry_replayed": replay_body.get("replayed"),
+        "burst_execution_count": len(burst_results),
+        "burst_all_succeeded": all(
+            status == 200 and body.get("execution_status") == "succeeded"
+            for status, body in burst_results
+        ),
         "revocation_race_execution_status": revoke_execution_result[0],
         "post_revocation_execution_status": post_revoke_status,
         "audit_verified": True,
