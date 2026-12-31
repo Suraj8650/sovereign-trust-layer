@@ -26,7 +26,7 @@ ACTUAL_DATABASE=$(psql -X -qAt --no-psqlrc --set=ON_ERROR_STOP=1 \
 
 PUBLIC_OBJECTS=$(psql -X -qAt --no-psqlrc --set=ON_ERROR_STOP=1 \
   "$GATEWAY_DATABASE_URL" -c \
-  "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
+  "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')")
 [ "$PUBLIC_OBJECTS" = "0" ] || {
   echo "Restore target is not empty; refusing to overwrite existing data." >&2
   exit 2
@@ -37,7 +37,7 @@ pg_restore --no-owner --no-acl --exit-on-error --single-transaction \
 
 RESTORED_TABLES=$(psql -X -qAt --no-psqlrc --set=ON_ERROR_STOP=1 \
   "$GATEWAY_DATABASE_URL" -c \
-  "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
+  "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')")
 [ "$RESTORED_TABLES" -gt 0 ] || {
   echo "Restore completed without restoring any public tables." >&2
   exit 2

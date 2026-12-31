@@ -98,8 +98,20 @@ class GatewayPostgresBackupRestoreTests(unittest.TestCase):
                 "GATEWAY_DATABASE_URL": self.nonempty_url,
                 "GATEWAY_RESTORE_EXPECTED_DATABASE": self.nonempty_name,
             }
+            with psycopg.connect(self.nonempty_url) as target:
+                existing_objects = target.execute(
+                    "SELECT count(*) FROM pg_class c JOIN pg_namespace n "
+                    "ON n.oid = c.relnamespace WHERE n.nspname NOT IN "
+                    "('pg_catalog', 'information_schema') "
+                    "AND n.nspname NOT LIKE 'pg_toast%' "
+                    "AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')"
+                ).fetchone()[0]
+            self.assertGreater(existing_objects, 0)
+
             refused = self.run_script(RESTORE_SCRIPT, [archive], nonempty_env)
-            self.assertNotEqual(refused.returncode, 0)
+            self.assertNotEqual(
+                refused.returncode, 0, refused.stdout + refused.stderr
+            )
             with psycopg.connect(self.nonempty_url) as target:
                 row = target.execute("SELECT marker FROM do_not_overwrite").fetchone()
             self.assertEqual(row, ("keep-me",))
