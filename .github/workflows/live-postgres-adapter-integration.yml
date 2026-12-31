@@ -67,17 +67,21 @@ jobs:
       - name: Test fail-closed PostgreSQL runtime guard
         run: python -m unittest discover -s tests -p "test_postgres_runtime_guard.py" -v
       - name: Start OPA policy engine
-        run: docker compose up -d opa
+        run: |
+          docker run -d --name sovereign-test-opa \
+            -p 127.0.0.1:8181:8181 \
+            -v "$PWD/trust.rego:/policies/trust.rego:ro" \
+            openpolicyagent/opa:1.0.0 run --server --addr=0.0.0.0:8181 /policies
       - name: Wait for OPA policy engine
         run: |
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8181/health >/dev/null; then exit 0; fi
             sleep 2
           done
-          docker compose logs opa
+          docker logs sovereign-test-opa
           exit 1
       - name: Test full gateway API on PostgreSQL
         run: python -m unittest discover -s tests -p "test_postgres_gateway_api_integration.py" -v
       - name: Stop OPA
         if: always()
-        run: docker compose down -v
+        run: docker rm -f sovereign-test-opa || true
