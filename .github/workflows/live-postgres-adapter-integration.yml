@@ -8,6 +8,7 @@ on:
       - mission-019-postgres-sql-placeholder-safety
       - mission-020-action-digest-binding
       - mission-020-mcp-payload-bound-demo
+      - mission-021-render-staging-infrastructure
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
