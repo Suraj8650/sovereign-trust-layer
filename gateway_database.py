@@ -211,9 +211,9 @@ class PostgresConnection:
             cursor.executemany(translated, parameter_rows)
             return PostgresCursor(cursor)
         except psycopg.IntegrityError as exc:
-            raise sqlite3.IntegrityError(str(exc)) from exc
+            raise GatewayIntegrityError(str(exc)) from exc
         except psycopg.Error as exc:
-            raise sqlite3.DatabaseError(str(exc)) from exc
+            raise GatewayDatabaseError(str(exc)) from exc
 
     def commit(self):
         self._connection.commit()
