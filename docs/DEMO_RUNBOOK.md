@@ -92,3 +92,30 @@ Rotate or revoke the agent credential, then try to use the previous credential f
 ## Before a real customer pilot
 
 The current public deployment is not the production pilot environment. Before connecting customer systems or data, complete the PostgreSQL runtime cutover on a dedicated database, durable backups and restore rehearsal, TLS/network restrictions, secrets management, monitoring, real tool-adapter isolation, multi-process concurrency tests, independent security review and customer-specific legal/security review.
+
+
+## MCP-connected synthetic email demonstration (MISSION 019)
+
+The separate MCP adapter example is in
+[examples/mcp-email-sandbox](../examples/mcp-email-sandbox/README.md). It
+exposes `send_email`, `execute_approved_email`, and
+`list_sandbox_inbox` to an MCP client.
+
+Important distinctions:
+- The tool adapter authenticates the registered agent and requests a gateway
+  decision before its local synthetic mailbox is changed.
+- Low-risk actions can be allowed; critical-risk actions are denied; high-risk
+  actions are held for a human approver.
+- The agent does not possess the approver credential.
+- Execution rechecks the active agent identity and approval through the
+  gateway's execution endpoint.
+- The gateway executor remains simulation-only. The adapter writes to a local
+  fake inbox only after the gateway records a successful simulation execution.
+- No SMTP server, real email address, or external CRM is contacted.
+- The demo's pending payload is immutably stored by the local adapter, but the
+  current gateway approval record is not yet cryptographically bound to a
+  canonical digest of every tool argument. That is a required follow-on
+  security milestone before real external actions.
+
+Run the complete setup from the example README. Do not deploy the adapter as a
+public internet-facing service or use production credentials.
