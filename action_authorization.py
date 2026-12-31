@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 router = APIRouter()
 
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
+from tenant_control_plane import get_action_permissions
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
@@ -222,6 +223,36 @@ def initialize_database():
 initialize_database()
 
 
+def get_effective_action_permissions(tenant_id):
+    """Combine tenant-scoped database permissions with explicit legacy config."""
+    try:
+        persisted = get_action_permissions(tenant_id)
+    except DATABASE_ERRORS as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission storage unavailable. Action blocked.",
+        ) from exc
+
+    # Environment permissions are a migration/legacy compatibility path.
+    # Never apply them to another tenant.
+    combined = {
+        (
+            item.get("agent_id"),
+            item.get("action"),
+            item.get("resource"),
+        ): item
+        for item in ACTION_PERMISSIONS
+        if isinstance(item, dict) and item.get("tenant_id") == tenant_id
+    }
+    for item in persisted:
+        combined[(
+            item.get("agent_id"),
+            item.get("action"),
+            item.get("resource"),
+        )] = item
+    return list(combined.values())
+
+
 def resource_digest(resource):
     return hashlib.sha256(resource.encode("utf-8")).hexdigest()
 
@@ -364,7 +395,7 @@ async def evaluate_current_policy(row):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": get_effective_action_permissions(row["tenant_id"]),
         }
     }
 
