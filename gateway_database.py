@@ -4,10 +4,9 @@ PostgreSQL is selected only when GATEWAY_DATABASE_URL is configured. The
 PostgreSQL schema must be provisioned by the reviewed migration before startup.
 SQLite remains the default development/legacy backend during staged cutover.
 
-This module deliberately serializes legacy BEGIN IMMEDIATE critical sections
-with a PostgreSQL transaction-scoped advisory lock. It is a correctness-first
-bridge, not a claim of high-throughput concurrency; later phases replace the
-global lock with row-level locking after each workflow has dedicated tests.
+This module maps SQLite's BEGIN IMMEDIATE compatibility marker to a normal
+PostgreSQL transaction. PostgreSQL workflows must acquire explicit row locks
+or rely on conditional writes and unique constraints; there is no global lock.
 """
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ from typing import Any
 import psycopg
 from psycopg.rows import tuple_row
 
-_POSTGRES_WRITE_LOCK = 0x53544C4757540001
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$")
 
 
@@ -175,13 +173,10 @@ class PostgresConnection:
 
     def execute(self, statement: str, parameters=()):
         sql = statement.strip()
-        if sql.upper() == "BEGIN IMMEDIATE":
-            cursor = self._connection.execute(
-                "SELECT pg_advisory_xact_lock(%s)",
-                (_POSTGRES_WRITE_LOCK,),
-            )
-            return PostgresCursor(cursor)
-        if sql.upper() == "BEGIN":
+        if sql.upper() in {"BEGIN IMMEDIATE", "BEGIN"}:
+            # SQLite callers use BEGIN IMMEDIATE to reserve the writer slot.
+            # PostgreSQL concurrency is controlled by workflow-specific
+            # SELECT ... FOR UPDATE, conditional UPDATEs and unique constraints.
             cursor = self._connection.execute("SELECT 1")
             return PostgresCursor(cursor)
         translated = translate_qmark_placeholders(sql)
