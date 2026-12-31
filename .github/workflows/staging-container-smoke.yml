@@ -65,8 +65,10 @@ jobs:
         env:
           STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
         run: |
-          for i in $(seq 1 90); do
-            if curl -fsS "$STAGING_BASE_URL/ready" -o /tmp/hosted-ready.json; then
+          READY=false
+          for i in $(seq 1 60); do
+            code=$(curl -sS --max-time 6 -o /tmp/hosted-ready.json -w "%{http_code}" "$STAGING_BASE_URL/ready" || true)
+            if [ "$code" = "200" ]; then
               if python - <<'PY'
           import json
           with open("/tmp/hosted-ready.json", encoding="utf-8") as handle:
@@ -79,16 +81,20 @@ jobs:
           assert components.get("policy_engine") == "ready", result
           PY
               then
+                READY=true
                 break
               fi
-            fi
-            if [ "$i" -eq 90 ]; then
+            elif [ "$((i % 5))" -eq 0 ]; then
+              echo "Hosted readiness attempt $i returned HTTP $code; response:"
               cat /tmp/hosted-ready.json || true
-              echo "Hosted staging did not become PostgreSQL-ready."
-              exit 1
             fi
             sleep 5
           done
+          if [ "$READY" != "true" ]; then
+            echo "Hosted staging did not become PostgreSQL-ready; last response:"
+            cat /tmp/hosted-ready.json || true
+            exit 1
+          fi
           curl -fsS "$STAGING_BASE_URL/openapi.json" -o /tmp/hosted-openapi.json
           python - <<'PY'
           import json
