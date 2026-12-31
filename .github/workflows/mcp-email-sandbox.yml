@@ -26,3 +26,10 @@ jobs:
         run: python -m py_compile examples/mcp-email-sandbox/server.py examples/mcp-email-sandbox/sandbox_store.py
       - name: Test sandbox idempotency and approval payload binding
         run: python -m unittest discover -s tests -p 'test_mcp_email_sandbox_store.py' -v
+      - name: Start disposable gateway and OPA stack
+        run: docker compose up -d --build
+      - name: Verify allow, deny, approval, replay and revocation end to end
+        run: python tests/test_mcp_gateway_e2e.py
+      - name: Stop disposable stack
+        if: always()
+        run: docker compose down -v
