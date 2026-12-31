@@ -122,7 +122,11 @@ class GatewayPostgresBackupRestoreTests(unittest.TestCase):
             # Corruption must be detected before a restore is attempted.
             corrupted = Path(directory) / "corrupted.dump"
             shutil.copy2(archive, corrupted)
-            shutil.copy2(Path(str(archive) + ".sha256"), Path(str(corrupted) + ".sha256"))
+            original_digest = Path(str(archive) + ".sha256").read_text().split()[0]
+            Path(str(corrupted) + ".sha256").write_text(
+                f"{original_digest}  {corrupted.name}\\n",
+                encoding="utf-8",
+            )
             with corrupted.open("ab") as stream:
                 stream.write(b"tampered")
             rejected = self.run_script(BACKUP_SCRIPT, ["verify", corrupted], {})
