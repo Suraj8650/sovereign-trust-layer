@@ -1,25 +1,32 @@
-"""Regression contract for backend-aware readiness behavior."""
+"""Regression contract for fast, backend-aware readiness behavior."""
 from pathlib import Path
 import unittest
 
 
 class PostgreSQLReadinessContractTests(unittest.TestCase):
-    def test_readiness_uses_backend_aware_audit_verifier(self):
+    def test_readiness_uses_bounded_storage_probe_not_full_chain_scan(self):
         source = Path("main.py").read_text(encoding="utf-8")
         ready_block = source.split('@app.get("/ready")', 1)[1].split(
             '@app.get("/health")', 1
         )[0]
-        audit_source = Path("audit_integrity.py").read_text(encoding="utf-8")
-        self.assertIn("check_gateway_database()", ready_block)
-        self.assertIn("verify_audit_chain()", ready_block)
-        self.assertIn("postgres_audit_integrity", audit_source)
-        self.assertNotIn("unsupported_for_postgresql_runtime", ready_block)
-        self.assertNotIn("sqlite3.connect(database_path", ready_block)
-        self.assertNotIn("sqlite3.connect(audit_database_path", ready_block)
+        self.assertIn("check_readiness_storage()", ready_block)
+        self.assertIn("httpx.Timeout(1.0, connect=0.5)", ready_block)
+        self.assertNotIn("verify_audit_chain()", ready_block)
+        self.assertNotIn("check_gateway_database()", ready_block)
 
-    def test_postgres_database_backend_is_reported(self):
+    def test_full_audit_verification_remains_available_outside_readiness(self):
         source = Path("main.py").read_text(encoding="utf-8")
-        self.assertIn('components["database_backend"] = database_result.get("backend"', source)
+        self.assertIn('/v1/audit/verify', source)
+        self.assertIn("verify_audit_chain()", source)
+
+    def test_postgres_runtime_flag_remains_importable(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        self.assertIn("from gateway_database import postgres_enabled", source)
+
+    def test_both_container_builds_include_readiness_module(self):
+        for filename in ("Dockerfile", "Dockerfile.staging"):
+            source = Path(filename).read_text(encoding="utf-8")
+            self.assertIn("readiness_checks.py", source)
 
 
 if __name__ == "__main__":
