@@ -2,13 +2,17 @@
 from concurrent.futures import ProcessPoolExecutor
 import unittest
 
-from gateway_database import connect_gateway_db
+from gateway_database import connect_gateway_db, postgres_enabled
 from postgres_audit_integrity import (
     initialize_postgres_audit_store,
     verify_postgres_audit_chain,
 )
 
 
+@unittest.skipUnless(
+    postgres_enabled(),
+    "GATEWAY_DATABASE_URL must point to live test PostgreSQL",
+)
 class LivePostgresAuditTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
