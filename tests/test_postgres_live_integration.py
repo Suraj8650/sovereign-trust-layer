@@ -2,13 +2,18 @@
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import os
+import time
 import unittest
 import uuid
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import (
+    GatewayDatabaseError,
+    connect_gateway_db,
+    postgres_enabled,
+)
 from audit_anchoring import _save_receipt
 from postgres_audit_integrity import verify_postgres_audit_chain
 
@@ -63,6 +68,46 @@ class LivePostgresAdapterTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
+
+    def test_postgres_lock_timeout_is_bounded(self):
+        with patch.dict(os.environ, {"GATEWAY_DB_LOCK_TIMEOUT_MS": "200"}):
+            blocker = connect_gateway_db(timeout=5)
+            waiter = connect_gateway_db(timeout=5)
+            try:
+                blocker.execute("BEGIN")
+                blocker.execute(
+                    "SELECT guard_id FROM agent_registration_guard "
+                    "WHERE guard_id = 1 FOR UPDATE"
+                )
+                waiter.execute("BEGIN")
+                started = time.monotonic()
+                with self.assertRaises(GatewayDatabaseError):
+                    waiter.execute(
+                        "SELECT guard_id FROM agent_registration_guard "
+                        "WHERE guard_id = 1 FOR UPDATE"
+                    )
+                elapsed = time.monotonic() - started
+                self.assertGreaterEqual(elapsed, 0.10)
+                self.assertLess(elapsed, 2.0)
+                waiter.rollback()
+            finally:
+                blocker.rollback()
+                blocker.close()
+                waiter.close()
+
+    def test_postgres_statement_timeout_is_bounded(self):
+        with patch.dict(os.environ, {"GATEWAY_DB_STATEMENT_TIMEOUT_MS": "200"}):
+            db = connect_gateway_db(timeout=5)
+            try:
+                started = time.monotonic()
+                with self.assertRaises(GatewayDatabaseError):
+                    db.execute("SELECT pg_sleep(1)")
+                elapsed = time.monotonic() - started
+                self.assertGreaterEqual(elapsed, 0.10)
+                self.assertLess(elapsed, 2.0)
+                db.rollback()
+            finally:
+                db.close()
 
     def test_gateway_schema_tables_exist(self):
         db = connect_gateway_db(timeout=5)
