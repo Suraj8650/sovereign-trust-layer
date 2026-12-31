@@ -1,9 +1,16 @@
 """PostgreSQL mode routes business requests to the configured shared database."""
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+
+os.environ.setdefault(
+    "APPROVAL_DB_PATH",
+    os.path.join(tempfile.gettempdir(), f"sovereign-runtime-guard-{os.getpid()}.db"),
+)
 
 import main
 
