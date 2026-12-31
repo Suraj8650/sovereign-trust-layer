@@ -56,8 +56,8 @@ def _service_url(name: str, default: str) -> str:
     return value
 
 
-OPA_URL = _service_url("OPA_URL", "http://localhost:8181")
-AI_URL = _service_url("AI_URL", "http://localhost:9000")
+OPA_URL = _service_url("OPA_URL", "http://127.0.0.1:8181")
+AI_URL = _service_url("AI_URL", "http://127.0.0.1:9000")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "/var/log/trust/audit.jsonl")
 
 # Each domain module validates the reviewed PostgreSQL schema at startup.
