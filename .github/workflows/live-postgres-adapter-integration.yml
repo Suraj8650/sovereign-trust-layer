@@ -6,10 +6,13 @@ on:
       - mission-016-postgresql-runtime-conversion
       - mission-018-postgresql-audit-ledger
       - mission-019-postgres-sql-placeholder-safety
+      - mission-018-targeted-postgres-locks
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
       - mission-018-postgresql-audit-ledger
+      - mission-019-postgres-sql-placeholder-safety
+      - mission-018-targeted-postgres-locks
   workflow_dispatch:
 
 permissions:
@@ -47,13 +50,16 @@ jobs:
         run: |
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/001_gateway_schema.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/002_audit_append_only.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/003_agent_registration_guard.sql
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py
-      - name: Test real PostgreSQL connection, transaction lock and schema
+        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_runtime_boundary_contract.py
+      - name: Test real PostgreSQL connection, transaction compatibility and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
         run: python -m unittest discover -s tests -p "test_postgres_audit_integrity.py" -v
+      - name: Test PostgreSQL runtime SQLite boundary contract
+        run: python -m unittest discover -s tests -p "test_postgres_runtime_boundary_contract.py" -v
       - name: Test fail-closed PostgreSQL runtime guard
         run: python -m unittest discover -s tests -p "test_postgres_runtime_guard.py" -v
