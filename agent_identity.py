@@ -2,9 +2,8 @@ import hashlib
 import json
 import os
 import secrets
-import sqlite3
 from datetime import datetime, timezone
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import DATABASE_ERRORS, connect_gateway_db, postgres_enabled
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -107,7 +106,7 @@ def verify_agent_credential(tenant_id, agent_id, credential):
                 "SELECT credential_hash, status FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
                 (tenant_id, agent_id),
             ).fetchone()
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Identity storage unavailable") from exc
     if row is None or row["status"] != "active":
         raise HTTPException(status_code=401, detail="Invalid or inactive agent identity")
