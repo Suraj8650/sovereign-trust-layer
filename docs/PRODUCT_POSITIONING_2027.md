@@ -90,7 +90,7 @@ Do not build billing or set final prices before a design partner confirms the bu
 
 ## What we must prove before claiming a moat
 
-- Approval digest covers canonical tool name, target, arguments, principal, delegation chain and policy version.
+- Approval digest covers tenant, agent, action, target resource, jurisdiction, risk, policy version and canonical action arguments. The current MISSION 020 implementation covers these fields; tool-server identity, human principal and delegation-chain binding remain follow-on work.
 - Approval cannot be replayed against a modified payload.
 - Revocation racing with execution has a deterministic safe outcome.
 - Duplicate and uncertain destination calls reconcile without duplicate side effects where the destination supports idempotency.
@@ -101,8 +101,8 @@ Do not build billing or set final prices before a design partner confirms the bu
 
 ## Current truth
 
-The current gateway has agent identity, tenant-scoped permissions, allow/deny/approval decisions, execution-time agent re-authentication, idempotency handling, a Trust Console, and a simulation executor. The MCP email sandbox PR demonstrates a controlled MCP integration against a synthetic local mailbox.
+The MISSION 020 branch adds canonical action-digest binding across tenant, agent, action, resource, jurisdiction, risk, policy version and canonical arguments. Authorization and approval records store the digest and immutable argument JSON; execution re-computes and verifies the supplied arguments before it can proceed. The payload-bound MCP demo passes the same email arguments at authorization and execution, and writes only to a synthetic local inbox after the gateway simulation executor succeeds.
 
-The primary hosted gateway is still SQLite-backed and runs on a free Render service. PostgreSQL runtime work remains in draft PRs. The MCP demo does not send real email. No production certification, independent security review, SLA, or paying customer is claimed.
+The primary hosted Render gateway remains SQLite-backed until the staged PostgreSQL PR chain is reviewed and deployed to a separate staging service. No persistent Neon staging database has been provisioned yet. The MCP demo does not send real email. Tool-server identity, principal/delegation binding, destination receipts, multi-process race proofs, independent security review, SLA, production certification and paying customers are not yet claimed.
 
 **Our goal is to earn a distinct position through verified execution integrity—not to pretend the market has no competitors.**
