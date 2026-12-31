@@ -11,6 +11,10 @@ os.environ.setdefault(
     "APPROVAL_DB_PATH",
     os.path.join(tempfile.gettempdir(), f"sovereign-runtime-guard-{os.getpid()}.db"),
 )
+os.environ.setdefault(
+    "AUDIT_DB_PATH",
+    os.path.join(tempfile.gettempdir(), f"sovereign-runtime-guard-audit.db"),
+)
 
 import main
 
