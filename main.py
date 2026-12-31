@@ -1,5 +1,6 @@
 
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -196,6 +197,9 @@ async def readiness():
             ready = False
 
     if not ready:
+        logging.getLogger(__name__).warning(
+            "readiness probe failed components=%s", components
+        )
         raise HTTPException(
             status_code=503,
             detail={"status": "not_ready", "components": components},
