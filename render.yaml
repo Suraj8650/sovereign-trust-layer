@@ -1,5 +1,5 @@
 # Isolated Sovereign Trust Layer staging stack.
-# This blueprint creates NEW staging resources and does not adopt or alter existing services.
+# Creates NEW resources only; existing production services remain untouched.
 projects:
   - name: Sovereign Trust Layer
     environments:
@@ -16,9 +16,17 @@ projects:
             autoDeployTrigger: commit
             envVars:
               - key: OPA_URL
-                value: http://sovereign-staging-opa:8181
+                fromService:
+                  name: sovereign-staging-opa
+                  type: pserv
+                  property: hostport
               - key: AI_URL
-                value: http://localhost:9000
+                fromService:
+                  name: sovereign-staging-mock-ai
+                  type: pserv
+                  property: hostport
+              - key: AUDIT_FILE
+                value: /var/log/trust/audit.jsonl
               - key: MASTER_ADMIN_KEY
                 sync: false
               - key: GATEWAY_PROVISIONING_KEY
@@ -35,5 +43,13 @@ projects:
             region: singapore
             plan: free
             dockerfilePath: ./Dockerfile.opa
+            dockerContext: .
+            autoDeployTrigger: commit
+          - type: pserv
+            name: sovereign-staging-mock-ai
+            runtime: docker
+            region: singapore
+            plan: free
+            dockerfilePath: ./Dockerfile.mock-ai
             dockerContext: .
             autoDeployTrigger: commit
