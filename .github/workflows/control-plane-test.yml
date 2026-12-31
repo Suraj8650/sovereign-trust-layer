@@ -15,6 +15,7 @@ on:
       - ".github/workflows/control-plane-test.yml"
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-007-customer-control-plane
       - mission-008-customer-invitations-and-security
       - mission-009-gateway-provisioning-integration
