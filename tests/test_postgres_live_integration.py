@@ -1,4 +1,5 @@
 """Live PostgreSQL integration checks for the shared gateway DB adapter and API."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 import threading
