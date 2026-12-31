@@ -1,8 +1,9 @@
 # Sovereign MCP Email Sandbox
 
-This example connects an MCP-compatible agent to Sovereign's existing action
+This example connects an MCP-compatible agent to Sovereign's action
 authorization API. It demonstrates allow, deny, human approval, agent
-revocation checks at execution, and idempotent delivery to a local fake inbox.
+revocation checks at execution, canonical action-argument digest binding, and
+idempotent delivery to a local fake inbox.
 
 **Safety boundary:** no SMTP server or external email provider is used. The
 gateway's current executor records a simulation; after that succeeds, this
