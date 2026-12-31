@@ -4,11 +4,10 @@ import hashlib
 import json
 import os
 import secrets
-import sqlite3
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import DATABASE_ERRORS, INTEGRITY_ERRORS, connect_gateway_db, postgres_enabled
 from typing import Literal
 
 import httpx
@@ -484,7 +483,7 @@ async def authorize_action(
             authorization_id, tenant_id, request, decision,
             approval_id, result["policy_version"], reasons
         )
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503,
             detail="Authorization storage unavailable. Action blocked."
@@ -834,7 +833,7 @@ async def execute_authorized_action(
 
     except HTTPException:
         raise
-    except sqlite3.IntegrityError:
+    except INTEGRITY_ERRORS:
         raise HTTPException(status_code=409, detail="Duplicate execution blocked.")
     except sqlite3.Error:
         raise HTTPException(
