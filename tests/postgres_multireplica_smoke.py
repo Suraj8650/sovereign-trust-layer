@@ -243,7 +243,7 @@ def main():
     assert revoke_execution_result[0] in {200, 401}, revoke_execution_result
 
     # A fresh request after revocation must not execute using the old proof.
-    status, post_revoke = request(
+    post_revoke_status, post_revoke = request(
         BASE_URLS[1],
         f"/v1/execute/{revoke_race_id}",
         "POST",
@@ -253,7 +253,7 @@ def main():
             "Idempotency-Key": "replica-post-revoke-" + suffix,
         },
     )
-    assert status == 401, (status, post_revoke)
+    assert post_revoke_status == 401, (post_revoke_status, post_revoke)
 
     status, audit = request(
         BASE_URLS[0],
@@ -270,7 +270,7 @@ def main():
         "idempotency_race_http_statuses": execution_statuses,
         "idempotency_retry_replayed": replay_body.get("replayed"),
         "revocation_race_execution_status": revoke_execution_result[0],
-        "post_revocation_execution_status": status,
+        "post_revocation_execution_status": post_revoke_status,
         "audit_verified": True,
     }, sort_keys=True))
 
