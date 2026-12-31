@@ -34,7 +34,7 @@ jobs:
       - name: Start staging container with test-only credentials
         run: |
           docker run -d --name sovereign-staging-smoke \
-            -p 127.0.0.1:8000:8000 \
+            -p 127.0.0.1:8000:10000 \
             -e MASTER_ADMIN_KEY=ci-only-master-key \
             -e GATEWAY_PROVISIONING_KEY=ci-only-provisioning-key \
             -e ALLOW_LEGACY_ENV_CREDENTIALS=false \
