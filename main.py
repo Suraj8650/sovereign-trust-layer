@@ -62,7 +62,9 @@ AUDIT_FILE = os.getenv("AUDIT_FILE", "/var/log/trust/audit.jsonl")
 
 # Each domain module validates the reviewed PostgreSQL schema at startup.
 # SQLite keeps its additive legacy initialization path for local development.
+logging.getLogger(__name__).info("Initializing gateway audit store")
 initialize_audit_store()
+logging.getLogger(__name__).info("Gateway audit store initialized")
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(
