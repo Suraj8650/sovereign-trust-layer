@@ -51,6 +51,39 @@ jobs:
       - name: Exercise cross-replica approval, idempotency, revocation races and shared audit
         run: python tests/postgres_multireplica_smoke.py
 
+      - name: Verify one-replica outage and recovery
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml stop gateway-b
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          # The surviving replica must remain available while its peer is down.
+          with urllib.request.urlopen("http://127.0.0.1:8001/ready", timeout=5) as response:
+              assert response.status == 200
+          with urllib.request.urlopen("http://127.0.0.1:8001/health", timeout=5) as response:
+              assert response.status == 200
+
+          PY
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml start gateway-b
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          deadline = time.time() + 60
+          while time.time() < deadline:
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:8002/ready", timeout=3) as response:
+                      if response.status == 200:
+                          print("gateway-b recovered and is ready")
+                          break
+              except Exception:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("gateway-b did not recover within 60 seconds")
+          PY
+
       - name: Show service logs on failure
         if: failure()
         run: |
