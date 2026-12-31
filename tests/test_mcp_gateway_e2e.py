@@ -283,7 +283,28 @@ def main():
     assert denied.status_code == 200, denied.text
     assert denied.json()["decision"] == "deny"
 
+    unauthorized = request(
+        "POST", "/v1/authorize", headers=headers,
+        json={
+            "agent_id": AGENT_ID,
+            "action": "send_email",
+            "resource": "email:unauthorized@example.test",
+            "jurisdiction": "IN-DPDP",
+            "risk_level": "low",
+            "context": "explicit permission boundary test",
+        },
+    )
+    assert unauthorized.status_code == 200, unauthorized.text
+    assert unauthorized.json()["decision"] == "deny", unauthorized.text
+
     asyncio.run(run_mcp_demo(agent_key))
+
+    audit = request(
+        "GET", "/v1/audit/verify",
+        headers={"X-Master-Key": "ci-master-key"},
+    )
+    assert audit.status_code == 200, audit.text
+    assert audit.json()["status"] == "verified", audit.text
     print(
         "PASS: API + MCP stdio allow/deny/approval/revocation/replay; "
         "synthetic inbox only"
