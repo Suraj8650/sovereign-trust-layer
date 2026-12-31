@@ -114,6 +114,12 @@ class ActionDigestBindingTests(unittest.TestCase):
                 ("ci-tenant", "action.payload_mismatch"),
             ).fetchone()
         self.assertGreaterEqual(mismatch_events["total"], 2)
+        verified = self.client.get(
+            "/v1/audit/verify",
+            headers={"X-Master-Key": "ci-master-key"},
+        )
+        self.assertEqual(verified.status_code, 200, verified.text)
+        self.assertEqual(verified.json()["status"], "verified")
 
         executed = self.client.post(
             f"/v1/execute/{auth['authorization_id']}",
