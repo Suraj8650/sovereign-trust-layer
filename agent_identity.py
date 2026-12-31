@@ -239,7 +239,8 @@ def revoke_agent(agent_id: str, x_api_key: str | None = Header(default=None, ali
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?" +
+                (" FOR UPDATE" if postgres_enabled() else ""),
                 (tenant_id, agent_id),
             ).fetchone()
             if row is None:
@@ -252,7 +253,8 @@ def revoke_agent(agent_id: str, x_api_key: str | None = Header(default=None, ali
             )
             record_event(db, tenant_id, agent_id, "revoked")
             updated = db.execute(
-                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?",
+                "SELECT * FROM agent_identities WHERE tenant_id = ? AND agent_id = ?" +
+                (" FOR UPDATE" if postgres_enabled() else ""),
                 (tenant_id, agent_id),
             ).fetchone()
     except HTTPException:
