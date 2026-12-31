@@ -222,6 +222,73 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertGreaterEqual(audit["event_count"], 2)
 
 
+    def test_competing_approval_decisions_are_atomic(self):
+        suffix = uuid.uuid4().hex[:12]
+        tenant_id = "pg-approval-race-" + suffix
+        api_key = "tnt_pg_approval_" + uuid.uuid4().hex
+        approver_key = "apr_pg_approval_" + uuid.uuid4().hex
+        approval_id = str(uuid.uuid4())
+        timestamp = "2026-12-31T00:00:00+00:00"
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN")
+            db.execute(
+                "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                "VALUES (?, ?, 'active', ?)",
+                (tenant_id, "Approval race tenant", timestamp),
+            )
+            db.execute(
+                "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (str(uuid.uuid4()), tenant_id, hashlib.sha256(api_key.encode()).hexdigest(), timestamp),
+            )
+            db.execute(
+                "INSERT INTO tenant_approver_keys "
+                "(key_id, tenant_id, approver_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, ?, 'active', ?)",
+                (str(uuid.uuid4()), tenant_id, "race-approver", hashlib.sha256(approver_key.encode()).hexdigest(), timestamp),
+            )
+            db.execute(
+                """INSERT INTO approvals (
+                    approval_id, tenant_id, agent_id, action, resource_hash,
+                    jurisdiction, risk_level, status, reasons_json,
+                    policy_version, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)""",
+                (approval_id, tenant_id, "race-agent", "send_email", "resource-hash",
+                 "IN-DPDP", "high", "[]", "ci-postgres-v1", timestamp),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        def decide(choice):
+            return self.client.post(
+                f"/v1/approvals/{approval_id}/decision",
+                headers={"X-Approver-Key": approver_key},
+                json={"decision": choice},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(decide, ["approve", "reject"]))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 409])
+        db = connect_gateway_db(timeout=5)
+        try:
+            approval = db.execute(
+                "SELECT status FROM approvals WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+            events = db.execute(
+                "SELECT COUNT(*) AS total FROM approval_events "
+                "WHERE approval_id = ? AND event_type = 'decision'",
+                (approval_id,),
+            ).fetchone()["total"]
+        finally:
+            db.close()
+        self.assertIn(approval["status"], {"approved", "rejected"})
+        self.assertEqual(events, 1, "A pending approval must have exactly one winning decision")
+
+
     def test_licensed_agent_registration_limit_is_race_safe(self):
         suffix = uuid.uuid4().hex[:12]
         tenant_id = "pg-license-race-" + suffix
