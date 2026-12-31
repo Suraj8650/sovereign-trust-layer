@@ -71,6 +71,20 @@ def main():
     assert status == 201, (status, registered)
     agent_credential = registered["agent_credential"]
 
+    status, permission = request(
+        BASE_URLS[0],
+        "/v1/control/permissions",
+        "POST",
+        {"X-API-Key": TENANT_KEY},
+        {
+            "agent_id": agent_id,
+            "action": "send_email",
+            "resource": "invoice-123",
+            "allow_high_risk": False,
+        },
+    )
+    assert status == 201, (status, permission)
+
     status, authorization = request(
         BASE_URLS[0],
         "/v1/authorize",
