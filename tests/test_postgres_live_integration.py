@@ -47,11 +47,13 @@ class FakePolicyClient:
         return FakePolicyResponse()
 
 
+@unittest.skipUnless(
+    postgres_enabled(),
+    "GATEWAY_DATABASE_URL must point to live test PostgreSQL",
+)
 class LivePostgresAdapterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not postgres_enabled():
-            raise RuntimeError("GATEWAY_DATABASE_URL must point to live test PostgreSQL")
         # Importing the app validates that every domain module binds to the
         # migrated PostgreSQL schema rather than opening its own SQLite file.
         import main
