@@ -5,6 +5,8 @@ import uuid
 
 from fastapi.testclient import TestClient
 
+from gateway_database import connect_gateway_db
+
 
 @unittest.skipUnless(
     os.getenv("GATEWAY_DATABASE_URL") and os.getenv("OPA_URL"),
@@ -104,6 +106,14 @@ class ActionDigestBindingTests(unittest.TestCase):
             json={"action_arguments": changed},
         )
         self.assertEqual(tampered_after_approval.status_code, 403)
+
+        with connect_gateway_db() as db:
+            mismatch_events = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE tenant_id = ? AND event_type = ?",
+                ("ci-tenant", "action.payload_mismatch"),
+            ).fetchone()
+        self.assertGreaterEqual(mismatch_events["total"], 2)
 
         executed = self.client.post(
             f"/v1/execute/{auth['authorization_id']}",
