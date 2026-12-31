@@ -8,7 +8,9 @@ from gateway_database import connect_gateway_db, postgres_enabled
 
 
 def check_readiness_storage():
-    db = connect_gateway_db(timeout=1)
+    # Neon cold starts and TLS handshakes can exceed one second; keep this
+    # bounded at two seconds so DB + OPA checks stay below Render's 5s probe.
+    db = connect_gateway_db(timeout=2)
     try:
         if postgres_enabled():
             rows = db.execute(
