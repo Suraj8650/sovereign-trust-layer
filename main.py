@@ -178,7 +178,7 @@ async def readiness():
     # health-check timeout, even when an internal dependency is unhealthy.
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(1.0, connect=0.5),
+            timeout=httpx.Timeout(2.0, connect=1.0),
             trust_env=False,
         ) as client:
             response = await client.get(f"{OPA_URL}/health")
