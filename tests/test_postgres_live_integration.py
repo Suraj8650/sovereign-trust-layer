@@ -51,7 +51,7 @@ class LivePostgresAdapterTests(unittest.TestCase):
         cls.app = main.app
         cls.client = TestClient(main.app)
 
-    def test_connection_and_transaction_lock(self):
+    def test_connection_and_transaction_compatibility(self):
         db = connect_gateway_db(timeout=5)
         try:
             row = db.execute("SELECT current_database() AS db_name").fetchone()
@@ -70,6 +70,7 @@ class LivePostgresAdapterTests(unittest.TestCase):
             "agent_identity_events", "approvals", "approval_events",
             "action_authorizations", "action_executions", "execution_events",
             "audit_events", "audit_chain_state", "audit_anchor_receipts",
+            "agent_registration_guard",
         }
         try:
             rows = db.execute(
