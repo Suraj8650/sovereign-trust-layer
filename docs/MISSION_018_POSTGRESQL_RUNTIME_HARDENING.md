@@ -29,15 +29,15 @@ The PostgreSQL 16 integration workflow includes concurrent tests for:
 - Anchor receipt persistence: one receipt row per sequence.
 - Audit appends: multiple worker processes preserve contiguous sequence allocation and a valid hash chain.
 
-The separate PostgreSQL multi-replica workflow starts two independent gateway containers against one PostgreSQL 16 database. It provisions a managed tenant, registers an agent, creates a tenant permission, and verifies: (a) approve/reject requests racing through different replicas produce exactly one winner and one conflict; (b) duplicate execution requests racing through different replicas produce one execution and one conflict, with a later retry replaying the completed result; (c) execution racing with agent revocation obeys the identity-row lock, and execution after revocation is rejected; and (d) the shared audit chain verifies. This complete cross-replica workflow passed on commit `347e55262fceb04fb7722ac98eb3d6c35f27d8cb`.
+The separate PostgreSQL multi-replica workflow starts two independent gateway containers against one PostgreSQL 16 database. It provisions a managed tenant, registers an agent, creates a tenant permission, and verifies: (a) approve/reject requests racing through different replicas produce exactly one winner and one conflict; (b) duplicate execution requests racing through different replicas produce one execution and one conflict, with a later retry replaying the completed result; (c) execution racing with agent revocation obeys the identity-row lock, and execution after revocation is rejected; and (d) the shared audit chain verifies. This complete cross-replica workflow passed on commit `347e55262fceb04fb7722ac98eb3d6c35f27d8cb`. The recorded run output showed approval `[200, 409]`, duplicate execution `[200, 409]` followed by `replayed=true`, revocation race execution `401`, post-revocation execution `401`, and `audit_verified=true`.
 
 The agent-identity, approval-hardening and execution-safety API workflows start PostgreSQL 16, apply migrations, and exercise tenant credentials, agent identity, approval, execution, revocation and audit persistence against that database. The live PostgreSQL workflow covers adapter behavior, schema readiness, audit integrity, runtime SQLite boundary and SQLite regression. A dedicated migration test verifies SQLite import, row-count parity, audit-chain preservation and sequence restoration.
 
 ## Verified CI on current code commit
 
-Commit: `347e55262fceb04fb7722ac98eb3d6c35f27d8cb`
+Previously verified code commit: `347e55262fceb04fb7722ac98eb3d6c35f27d8cb`.
 
-All of these latest workflow runs completed successfully:
+All of these workflow runs completed successfully on that commit:
 - Live PostgreSQL Adapter Integration — run `52905683121` (11 live PostgreSQL adapter/API tests, audit integrity, schema readiness, migration and SQLite regression jobs).
 - Agent Identity Security Tests — run `52905683056`.
 - Approval Security Hardening Tests — run `52905683071`.
@@ -48,11 +48,11 @@ All of these latest workflow runs completed successfully:
 
 This work does not certify production readiness. Still required:
 
-1. Add a narrowly scoped, bounded retry policy for verified idempotent database transactions on PostgreSQL deadlock/serialization SQLSTATEs. Do not blindly retry non-idempotent external side effects. Lock/statement/idle-transaction timeouts and explicit isolation selection are now implemented and tested.
-2. Extend cross-replica race coverage to revocation-versus-execution and execution idempotency, then run load, soak and fault-injection tests.
-3. Validate clean staging install, upgrade, backup, restore and rollback with an operator-controlled staging database.
+1. Add a narrowly scoped, bounded retry policy only for verified idempotent database transactions on PostgreSQL deadlock/serialization SQLSTATEs. Do not blindly retry non-idempotent external side effects.
+2. Run multi-replica load, soak and fault-injection tests beyond the deterministic approval, execution-idempotency and revocation race coverage already passing.
+3. Validate clean PostgreSQL staging install, upgrade, backup, restore and rollback with an operator-controlled staging database; current CI migration tests do not replace a customer-environment drill.
 4. Configure production TLS, least-privilege database roles, connection pooling, backups/PITR, monitoring, secret rotation and independently operated audit anchoring.
 5. Complete the remaining full-repository test review, independent security review and customer acceptance before production claims.
 6. Complete external OIDC, invitation/SMTP, billing/webhook, DNS/TLS, deployment and operator-approval integrations using customer-controlled staging credentials.
 
-**Status:** PostgreSQL runtime cutover, targeted locking, PostgreSQL 16 API security workflows, SQLite regressions and the first two-replica approval race are verified in CI. Draft PR #32 remains unmerged. No production database was migrated and no production deployment was changed.
+**Status:** PostgreSQL runtime cutover, targeted row locking, configurable PostgreSQL session timeouts/isolation, PostgreSQL 16 API security workflows, SQLite regressions, and cross-replica approval/execution/revocation races have passed CI on the commits listed above. A fresh full workflow matrix is running against the current PR head; its final result must be checked before review/merge. Draft PR #32 remains unmerged. No production database was migrated and no production deployment was changed.
