@@ -1,5 +1,5 @@
-# Isolated Sovereign Trust Layer staging stack.
-# Creates NEW resources only; existing production/demo services remain untouched.
+# Zero-cost isolated staging stack. OPA and mock AI run inside the gateway container.
+# Creates one new Free web service; existing production/demo services are untouched.
 projects:
   - name: Sovereign Trust Layer
     environments:
@@ -10,42 +10,14 @@ projects:
             runtime: docker
             region: singapore
             plan: free
-            dockerfilePath: ./Dockerfile
+            dockerfilePath: ./Dockerfile.staging
             dockerContext: .
             healthCheckPath: /ready
             autoDeployTrigger: commit
             envVars:
-              - key: OPA_URL
-                fromService:
-                  name: sovereign-staging-opa
-                  type: pserv
-                  property: hostport
-              - key: AI_URL
-                fromService:
-                  name: sovereign-staging-mock-ai
-                  type: pserv
-                  property: hostport
-              - key: AUDIT_FILE
-                value: /var/log/trust/audit.jsonl
               - key: MASTER_ADMIN_KEY
                 generateValue: true
               - key: GATEWAY_PROVISIONING_KEY
                 generateValue: true
               - key: ALLOW_LEGACY_ENV_CREDENTIALS
                 value: "false"
-          - type: pserv
-            name: sovereign-staging-opa
-            runtime: docker
-            region: singapore
-            plan: free
-            dockerfilePath: ./Dockerfile.opa
-            dockerContext: .
-            autoDeployTrigger: commit
-          - type: pserv
-            name: sovereign-staging-mock-ai
-            runtime: docker
-            region: singapore
-            plan: free
-            dockerfilePath: ./Dockerfile.mock-ai
-            dockerContext: .
-            autoDeployTrigger: commit
