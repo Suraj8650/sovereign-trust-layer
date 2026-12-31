@@ -29,7 +29,7 @@ class PostgreSQLRuntimeBoundaryTests(unittest.TestCase):
             if not path.exists():
                 continue
             source = path.read_text(encoding="utf-8")
-            if re.search(r"sqlite3\\.connect\\s*\\(", source):
+            if re.search(r"sqlite3\.connect\s*\(", source):
                 offenders.append(filename)
         self.assertEqual(
             offenders,
