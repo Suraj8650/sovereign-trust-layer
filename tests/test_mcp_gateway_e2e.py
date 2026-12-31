@@ -121,6 +121,16 @@ async def run_mcp_demo(agent_key: str):
                     json={"decision": "approve"},
                 )
                 assert decision.status_code == 200, decision.text
+                tampered = parse_tool_result(await session.call_tool(
+                    "execute_approved_email",
+                    arguments={
+                        "authorization_id": held["authorization_id"],
+                        "body_override": "Changed after human approval",
+                    },
+                ))
+                assert tampered["status"] == "not_executed", tampered
+                assert tampered["gateway"]["http_status"] == 403, tampered
+
                 executed = parse_tool_result(await session.call_tool(
                     "execute_approved_email",
                     arguments={"authorization_id": held["authorization_id"]},
