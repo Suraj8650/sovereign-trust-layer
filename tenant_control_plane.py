@@ -4,10 +4,9 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import uuid
 from datetime import datetime, timezone
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import DATABASE_ERRORS, INTEGRITY_ERRORS, connect_gateway_db, postgres_enabled
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -205,7 +204,7 @@ def authenticate_tenant(api_key):
                 WHERE k.key_hash = ?
                   AND k.status = 'active'
             """, (key_hash,)).fetchone()
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Tenant credential storage unavailable.",
@@ -355,7 +354,7 @@ def provision_organization_tenant(
             )
     except HTTPException:
         raise
-    except sqlite3.IntegrityError as exc:
+    except INTEGRITY_ERRORS as exc:
         raise HTTPException(status_code=409, detail="Tenant identifier is already assigned.") from exc
     except sqlite3.Error as exc:
         raise HTTPException(status_code=503, detail="Tenant provisioning storage unavailable.") from exc
