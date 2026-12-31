@@ -23,7 +23,9 @@ The intended trust sequence is:
 5. Bind any execution grant to the exact approved request, with a short expiry and one-time/idempotent use.
 6. Record evidence linking the identity, request, policy version, approval and execution outcome.
 
-The longer-term differentiation hypothesis is a **verifiable authorization chain** that customers can inspect and export independently of the AI model, agent framework or cloud provider. Cryptographic request-bound grants and independently verifiable audit checkpoints are roadmap work; they are not represented as fully deployed production capabilities today.
+The MISSION 020 implementation now computes a canonical SHA-256 digest over tenant, agent, action, resource, jurisdiction, risk, policy version and action arguments; it stores that digest with the authorization and approval and rechecks the supplied arguments at execution. This is the first request-binding milestone. Human-principal/delegation binding, destination execution receipts and external checkpoint verification remain future work.
+
+The longer-term differentiation hypothesis is a **verifiable authorization chain** that customers can inspect and export independently of the AI model, agent framework or cloud provider.
 
 ## What exists today
 
@@ -32,7 +34,7 @@ The current repository and hosted demonstrator include:
 - FastAPI gateway and agent identity lifecycle.
 - Tenant-scoped credentials and action permissions.
 - Allow, deny and human-approval decision flows.
-- Short-lived authorization records and idempotency handling.
+- Short-lived authorization records, idempotency handling and canonical action-digest binding for the current action fields.
 - A customer-facing Trust Console and product page.
 - Security-focused automated tests; the latest main-branch security workflows passed on 30 December 2026.
 
