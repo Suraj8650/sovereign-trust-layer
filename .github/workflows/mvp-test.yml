@@ -4,6 +4,7 @@ name: Sovereign Trust Layer Security Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - main
       - mission-002-unified-identity
       - mission-003-audit-integrity
