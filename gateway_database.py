@@ -21,6 +21,22 @@ from psycopg.rows import tuple_row
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$")
 
 
+class GatewayDatabaseError(sqlite3.DatabaseError):
+    """Backend-neutral database failure exposed to gateway domain modules."""
+
+
+class GatewayIntegrityError(sqlite3.IntegrityError):
+    """Backend-neutral integrity/constraint failure."""
+
+
+class GatewayOperationalError(sqlite3.OperationalError):
+    """Backend-neutral connection or availability failure."""
+
+
+DATABASE_ERRORS = (sqlite3.Error, psycopg.Error, GatewayDatabaseError)
+INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError, GatewayIntegrityError)
+
+
 def translate_qmark_placeholders(statement: str) -> str:
     """Translate DB-API qmark placeholders without altering SQL literals/comments."""
     output = []
@@ -184,9 +200,9 @@ class PostgresConnection:
             cursor = self._connection.execute(translated, tuple(parameters or ()))
             return PostgresCursor(cursor)
         except psycopg.IntegrityError as exc:
-            raise sqlite3.IntegrityError(str(exc)) from exc
+            raise GatewayIntegrityError(str(exc)) from exc
         except psycopg.Error as exc:
-            raise sqlite3.DatabaseError(str(exc)) from exc
+            raise GatewayDatabaseError(str(exc)) from exc
 
     def executemany(self, statement: str, parameter_rows):
         translated = translate_qmark_placeholders(statement)
@@ -234,7 +250,7 @@ def connect_gateway_db(path: str | None = None, timeout: float = 10):
                 application_name="sovereign-trust-gateway",
             )
         except psycopg.Error as exc:
-            raise sqlite3.OperationalError("PostgreSQL gateway database unavailable") from exc
+            raise GatewayOperationalError("PostgreSQL gateway database unavailable") from exc
         return PostgresConnection(connection)
 
     database_path = path or os.getenv(
