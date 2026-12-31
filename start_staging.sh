@@ -5,14 +5,15 @@ PORT="${PORT:-10000}"
 OPA_PID=""
 AI_PID=""
 GATEWAY_PID=""
+WATCHDOG_PID=""
 
 cleanup() {
-  for pid in "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
+  for pid in "$WATCHDOG_PID" "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
     if [ -n "$pid" ]; then
       kill "$pid" 2>/dev/null || true
     fi
   done
-  for pid in "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
+  for pid in "$WATCHDOG_PID" "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
     if [ -n "$pid" ]; then
       wait "$pid" 2>/dev/null || true
     fi
@@ -51,6 +52,23 @@ AI_PID=$!
 echo "Starting trust gateway on 0.0.0.0:$PORT"
 python -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --log-level info &
 GATEWAY_PID=$!
+
+# Continuously distinguish an exited OPA process from a failed HTTP probe.
+(
+  while kill -0 "$GATEWAY_PID" 2>/dev/null; do
+    if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=1.0).read()" >/dev/null 2>&1; then
+      echo "OPA watchdog: process alive and health endpoint reachable"
+    else
+      if kill -0 "$OPA_PID" 2>/dev/null; then
+        echo "OPA watchdog: process alive but health endpoint unreachable" >&2
+      else
+        echo "OPA watchdog: process exited" >&2
+      fi
+    fi
+    sleep 5
+  done
+) &
+WATCHDOG_PID=$!
 
 # Keep this supervisor as PID 1 so OPA and mock AI remain managed children.
 if wait "$GATEWAY_PID"; then
