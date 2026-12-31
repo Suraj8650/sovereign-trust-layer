@@ -145,6 +145,108 @@ def main():
     assert status == 200, (status, final_state)
     assert final_state.get("status") in {"approved", "rejected"}, final_state
 
+    # Race the same idempotency key through both replicas. The shared
+    # agent-row lock and unique constraints must yield one execution and one
+    # replay, never two simulated side effects.
+    status, low_risk = request(
+        BASE_URLS[0],
+        "/v1/authorize",
+        "POST",
+        {"X-API-Key": tenant_key, "X-Agent-Key": agent_credential},
+        {
+            "agent_id": agent_id,
+            "action": "send_email",
+            "resource": "invoice-123",
+            "jurisdiction": "IN-DPDP",
+            "risk_level": "low",
+        },
+    )
+    assert status == 200 and low_risk.get("decision") == "allow", (status, low_risk)
+    execution_id = low_risk["authorization_id"]
+    stable_key = "replica-idempotency-" + suffix
+
+    def execute_same_key(base):
+        return request(
+            base,
+            f"/v1/execute/{execution_id}",
+            "POST",
+            {
+                "X-API-Key": tenant_key,
+                "X-Agent-Key": agent_credential,
+                "Idempotency-Key": stable_key,
+            },
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        execution_results = list(pool.map(execute_same_key, BASE_URLS))
+    assert [status for status, _ in execution_results] == [200, 200], execution_results
+    replay_flags = sorted(body.get("replayed") for _, body in execution_results)
+    assert replay_flags == [False, True], execution_results
+
+    # Race a second authorization's execution against agent revocation. The
+    # revoke must commit; execution may only win if it acquired the same
+    # identity-row lock first. No execution may pass after revocation wins.
+    status, revoke_race_auth = request(
+        BASE_URLS[0],
+        "/v1/authorize",
+        "POST",
+        {"X-API-Key": tenant_key, "X-Agent-Key": agent_credential},
+        {
+            "agent_id": agent_id,
+            "action": "send_email",
+            "resource": "invoice-123",
+            "jurisdiction": "IN-DPDP",
+            "risk_level": "low",
+        },
+    )
+    assert status == 200 and revoke_race_auth.get("decision") == "allow", (
+        status, revoke_race_auth
+    )
+    revoke_race_id = revoke_race_auth["authorization_id"]
+
+    def execute_during_revoke():
+        return request(
+            BASE_URLS[1],
+            f"/v1/execute/{revoke_race_id}",
+            "POST",
+            {
+                "X-API-Key": tenant_key,
+                "X-Agent-Key": agent_credential,
+                "Idempotency-Key": "replica-revoke-race-" + suffix,
+            },
+        )
+
+    def revoke_during_execute():
+        return request(
+            BASE_URLS[0],
+            f"/v1/agents/{agent_id}/revoke",
+            "POST",
+            {"X-API-Key": tenant_key},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        execute_future = pool.submit(execute_during_revoke)
+        revoke_future = pool.submit(revoke_during_execute)
+        revoke_execution_result = execute_future.result(timeout=30)
+        revoke_result = revoke_future.result(timeout=30)
+
+    assert revoke_result[0] == 200, revoke_result
+    assert revoke_result[1].get("identity", {}).get("status") == "revoked", revoke_result
+    assert revoke_execution_result[0] in {200, 401}, revoke_execution_result
+
+    # A fresh request after revocation must not execute using the old proof.
+    status, post_revoke = request(
+        BASE_URLS[1],
+        f"/v1/execute/{revoke_race_id}",
+        "POST",
+        {
+            "X-API-Key": tenant_key,
+            "X-Agent-Key": agent_credential,
+            "Idempotency-Key": "replica-post-revoke-" + suffix,
+        },
+    )
+    assert status == 401, (status, post_revoke)
+
     status, audit = request(
         BASE_URLS[0],
         "/v1/audit/verify",
@@ -157,6 +259,10 @@ def main():
         "approval_id": approval_id,
         "decision_http_statuses": codes,
         "final_status": final_state.get("status"),
+        "idempotency_http_statuses": [status for status, _ in execution_results],
+        "idempotency_replay_flags": replay_flags,
+        "revocation_race_execution_status": revoke_execution_result[0],
+        "post_revocation_execution_status": status,
         "audit_verified": True,
     }, sort_keys=True))
 
