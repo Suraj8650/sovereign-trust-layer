@@ -178,12 +178,18 @@ async def readiness():
     # health-check timeout, even when an internal dependency is unhealthy.
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(1.0, connect=0.5)
+            timeout=httpx.Timeout(1.0, connect=0.5),
+            trust_env=False,
         ) as client:
             response = await client.get(f"{OPA_URL}/health")
             response.raise_for_status()
         components["policy_engine"] = "ready"
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        logging.getLogger(__name__).warning(
+            "OPA readiness request failed type=%s detail=%s",
+            type(exc).__name__,
+            str(exc),
+        )
         components["policy_engine"] = "unavailable"
         ready = False
 
@@ -234,7 +240,7 @@ async def chat(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
             policy_response = await client.post(
                 f"{OPA_URL}/v1/data/trust/decision",
                 json=policy_input
