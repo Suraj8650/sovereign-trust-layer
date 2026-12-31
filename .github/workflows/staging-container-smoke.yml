@@ -1,0 +1,63 @@
+name: Staging Container Smoke
+
+on:
+  push:
+    branches:
+      - mission-021-render-staging-infrastructure
+    paths:
+      - "Dockerfile.staging"
+      - "start_staging.sh"
+      - "main.py"
+      - "mock_ai.py"
+      - "trust.rego"
+      - "requirements.txt"
+      - ".github/workflows/staging-container-smoke.yml"
+  pull_request:
+    paths:
+      - "Dockerfile.staging"
+      - "start_staging.sh"
+      - "main.py"
+      - "mock_ai.py"
+      - "trust.rego"
+      - "requirements.txt"
+      - ".github/workflows/staging-container-smoke.yml"
+  workflow_dispatch:
+
+jobs:
+  staging-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build isolated staging image
+        run: docker build -f Dockerfile.staging -t sovereign-staging-smoke .
+      - name: Start staging container with test-only credentials
+        run: |
+          docker run -d --name sovereign-staging-smoke \
+            -p 127.0.0.1:8000:8000 \
+            -e MASTER_ADMIN_KEY=ci-only-master-key \
+            -e GATEWAY_PROVISIONING_KEY=ci-only-provisioning-key \
+            -e ALLOW_LEGACY_ENV_CREDENTIALS=false \
+            sovereign-staging-smoke
+      - name: Verify gateway, OPA readiness and mock AI integration
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/ready >/tmp/ready.json; then break; fi
+            sleep 2
+          done
+          cat /tmp/ready.json
+          python - <<'PY'
+          import json
+          with open("/tmp/ready.json", encoding="utf-8") as handle:
+              result = json.load(handle)
+          assert result["status"] == "ready", result
+          assert result["components"]["policy_engine"] == "ready", result
+          assert result["components"]["database_backend"] == "sqlite", result
+          PY
+          curl -fsS http://127.0.0.1:8000/health
+      - name: Show logs on failure
+        if: failure()
+        run: docker logs sovereign-staging-smoke || true
+      - name: Stop staging container
+        if: always()
+        run: docker rm -f sovereign-staging-smoke || true
