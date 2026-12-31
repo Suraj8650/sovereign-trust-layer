@@ -3,7 +3,6 @@ import unittest
 from gateway_database import (
     HybridRow,
     PostgresConnection,
-    _POSTGRES_WRITE_LOCK,
     translate_qmark_placeholders,
 )
 
@@ -85,13 +84,12 @@ class GatewayDatabaseCompatibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unterminated SQL block comment"):
             translate_qmark_placeholders("SELECT 1 /* unfinished ?")
 
-    def test_begin_immediate_uses_transaction_scoped_advisory_lock(self):
+    def test_begin_immediate_maps_to_transaction_without_global_lock(self):
         raw = FakeConnection()
         db = PostgresConnection(raw)
         db.execute("BEGIN IMMEDIATE")
-        self.assertEqual(raw.calls[-1], (
-            "SELECT pg_advisory_xact_lock(%s)", (_POSTGRES_WRITE_LOCK,)
-        ))
+        self.assertEqual(raw.calls[-1], ("SELECT 1", ()))
+        self.assertNotIn("pg_advisory_xact_lock", raw.calls[-1][0])
 
 
 if __name__ == "__main__":
