@@ -179,9 +179,17 @@ def main():
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         execution_results = list(pool.map(execute_same_key, BASE_URLS))
-    assert [status for status, _ in execution_results] == [200, 200], execution_results
-    replay_flags = sorted(body.get("replayed") for _, body in execution_results)
-    assert replay_flags == [False, True], execution_results
+    execution_statuses = sorted(status for status, _ in execution_results)
+    assert execution_statuses == [200, 409], execution_results
+    first_success = next(body for status, body in execution_results if status == 200)
+    assert first_success.get("execution_status") == "succeeded", execution_results
+
+    # A retry after the winning transaction has committed must replay the
+    # completed result, rather than start a second execution.
+    replay_status, replay_body = execute_same_key(BASE_URLS[0])
+    assert replay_status == 200 and replay_body.get("replayed") is True, (
+        replay_status, replay_body
+    )
 
     # Race a second authorization's execution against agent revocation. The
     # revoke must commit; execution may only win if it acquired the same
@@ -259,8 +267,8 @@ def main():
         "approval_id": approval_id,
         "decision_http_statuses": codes,
         "final_status": final_state.get("status"),
-        "idempotency_http_statuses": [status for status, _ in execution_results],
-        "idempotency_replay_flags": replay_flags,
+        "idempotency_race_http_statuses": execution_statuses,
+        "idempotency_retry_replayed": replay_body.get("replayed"),
         "revocation_race_execution_status": revoke_execution_result[0],
         "post_revocation_execution_status": status,
         "audit_verified": True,
