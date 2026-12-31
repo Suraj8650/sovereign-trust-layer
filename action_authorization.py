@@ -495,7 +495,7 @@ async def authorize_action(
             resource_digest(request.resource), request.risk_level,
             decision, reasons, result["policy_version"]
         )
-    except (OSError, sqlite3.Error):
+    except DATABASE_ERRORS + (OSError,):
         raise HTTPException(
             status_code=503,
             detail="Audit storage unavailable. Action blocked."
@@ -536,7 +536,7 @@ async def get_approval(
                 SELECT * FROM approvals
                 WHERE approval_id = ? AND tenant_id = ?
             """, (approval_id, tenant_id)).fetchone()
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Approval storage unavailable."
         )
@@ -610,7 +610,7 @@ async def decide_approval(
 
     except HTTPException:
         raise
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Approval storage unavailable."
         )
@@ -643,7 +643,7 @@ async def execute_authorized_action(
                 SELECT * FROM action_authorizations
                 WHERE authorization_id = ? AND tenant_id = ?
             """, (authorization_id, tenant_id)).fetchone()
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Authorization storage unavailable."
         )
@@ -679,7 +679,7 @@ async def execute_authorized_action(
                     SELECT * FROM approvals
                     WHERE approval_id = ? AND tenant_id = ?
                 """, (authorization["approval_id"], tenant_id)).fetchone()
-        except sqlite3.Error:
+        except DATABASE_ERRORS:
             raise HTTPException(
                 status_code=503, detail="Approval storage unavailable."
             )
@@ -835,7 +835,7 @@ async def execute_authorized_action(
         raise
     except INTEGRITY_ERRORS:
         raise HTTPException(status_code=409, detail="Duplicate execution blocked.")
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Execution storage unavailable."
         )
@@ -878,7 +878,7 @@ async def execute_authorized_action(
                  "mode": "simulation", "side_effect_performed": False},
                 completed_at,
             )
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503,
             detail="Execution result could not be recorded."
