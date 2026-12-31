@@ -98,6 +98,31 @@ jobs:
           assert "/v1/authorize" in spec.get("paths", {}), "authorization route missing"
           print("Hosted PostgreSQL readiness and OpenAPI checks passed")
           PY
+      - name: Sample hosted readiness stability and expose failing component
+        env:
+          STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+        run: |
+          for i in $(seq 1 6); do
+            code=$(curl -sS --max-time 6 -o /tmp/hosted-ready-sample.json -w "%{http_code}" "$STAGING_BASE_URL/ready" || true)
+            if [ "$code" != "200" ]; then
+              echo "Hosted readiness probe $i returned HTTP $code"
+              cat /tmp/hosted-ready-sample.json || true
+              exit 1
+            fi
+            python - <<'PY'
+          import json
+          with open("/tmp/hosted-ready-sample.json", encoding="utf-8") as handle:
+              result = json.load(handle)
+          components = result.get("components", {})
+          assert result.get("status") == "ready", result
+          assert components.get("database_backend") == "postgresql", result
+          assert components.get("database") == "ready", result
+          assert components.get("audit_storage") == "ready", result
+          assert components.get("policy_engine") == "ready", result
+          PY
+            sleep 2
+          done
+          echo "Six consecutive hosted readiness probes passed"
       - name: Show logs on failure
         if: failure()
         run: docker logs sovereign-staging-smoke || true
