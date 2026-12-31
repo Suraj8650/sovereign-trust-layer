@@ -236,7 +236,7 @@ def authenticate_approver(api_key):
                 WHERE k.key_hash = ?
                   AND k.status = 'active'
             """, (digest(api_key),)).fetchone()
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Approver credential storage unavailable.",
@@ -356,7 +356,7 @@ def provision_organization_tenant(
         raise
     except INTEGRITY_ERRORS as exc:
         raise HTTPException(status_code=409, detail="Tenant identifier is already assigned.") from exc
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Tenant provisioning storage unavailable.") from exc
     return {
         "tenant": {"tenant_id": request.tenant_id, "display_name": request.display_name, "status": "active"},
@@ -428,12 +428,12 @@ def create_tenant(
                 timestamp,
             ))
 
-    except sqlite3.IntegrityError as exc:
+    except INTEGRITY_ERRORS as exc:
         raise HTTPException(
             status_code=409,
             detail="Tenant ID already exists.",
         ) from exc
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Tenant creation failed.",
@@ -510,7 +510,7 @@ def create_permission(
 
     except HTTPException:
         raise
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Permission storage unavailable.",
