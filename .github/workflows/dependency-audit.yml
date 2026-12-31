@@ -1,0 +1,37 @@
+name: Dependency Vulnerability Audit
+
+on:
+  push:
+    branches:
+      - mission-018-targeted-postgres-locks
+  pull_request:
+    branches:
+      - main
+      - mission-019-postgres-sql-placeholder-safety
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit pinned Python dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: python -m pip install --upgrade pip pip-audit
+
+      - name: Audit gateway dependencies
+        run: pip-audit -r requirements.txt
+
+      - name: Audit customer control-plane dependencies
+        run: pip-audit -r control_plane/requirements.txt

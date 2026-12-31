@@ -13,6 +13,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException
 
+from gateway_database import postgres_enabled
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -173,6 +175,16 @@ def enforce_agent_registration(db):
     if "agent_identity" not in result["features"]:
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="The current license does not include agent identity management.")
+    if postgres_enabled():
+        guard = db.execute(
+            "SELECT guard_id FROM agent_registration_guard "
+            "WHERE guard_id = 1 FOR UPDATE"
+        ).fetchone()
+        if guard is None:
+            raise HTTPException(
+                status_code=503,
+                detail="PostgreSQL agent registration guard is missing.",
+            )
     active_count = db.execute(
         "SELECT COUNT(*) AS total FROM agent_identities WHERE status = 'active'"
     ).fetchone()["total"]

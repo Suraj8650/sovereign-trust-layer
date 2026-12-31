@@ -8,9 +8,8 @@ to independently controlled immutable storage.
 import hashlib
 import json
 import os
-import sqlite3
 from datetime import datetime, timezone
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import DATABASE_ERRORS, GatewayDatabaseError, connect_gateway_db, postgres_enabled
 
 AUDIT_DB_PATH = os.getenv(
     "AUDIT_DB_PATH",
@@ -108,7 +107,7 @@ def append_audit_event(
         WHERE singleton_id = 1
     """).fetchone()
     if state is None:
-        raise sqlite3.DatabaseError("Audit chain state is missing")
+        raise GatewayDatabaseError("Audit chain state is missing")
 
     event_seq = int(state["last_seq"]) + 1
     previous_hash = state["head_hash"]
@@ -252,7 +251,7 @@ def verify_audit_chain(db=None):
             "head_hash": previous_hash,
             "reason": reason,
         }
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         return {
             "valid": False, "event_count": 0,
             "head_hash": None, "reason": "audit_storage_unavailable",

@@ -3,6 +3,7 @@ name: Audit Integrity and Resilience Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-003-audit-integrity
       - mission-004-external-trust-anchoring
   workflow_dispatch:
@@ -10,6 +11,9 @@ on:
 jobs:
   audit-integrity:
     runs-on: ubuntu-latest
+    env:
+      APPROVAL_DB_PATH: /tmp/trust-test/approvals.db
+      AUDIT_DB_PATH: /tmp/trust-test/approvals.db
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -4,11 +4,10 @@ import hashlib
 import json
 import os
 import secrets
-import sqlite3
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import DATABASE_ERRORS, INTEGRITY_ERRORS, connect_gateway_db, postgres_enabled
 from typing import Literal
 
 import httpx
@@ -18,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 router = APIRouter()
 
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
+from tenant_control_plane import get_action_permissions
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
@@ -223,6 +223,36 @@ def initialize_database():
 initialize_database()
 
 
+def get_effective_action_permissions(tenant_id):
+    """Combine tenant-scoped database permissions with explicit legacy config."""
+    try:
+        persisted = get_action_permissions(tenant_id)
+    except DATABASE_ERRORS as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission storage unavailable. Action blocked.",
+        ) from exc
+
+    # Environment permissions are a migration/legacy compatibility path.
+    # Never apply them to another tenant.
+    combined = {
+        (
+            item.get("agent_id"),
+            item.get("action"),
+            item.get("resource"),
+        ): item
+        for item in ACTION_PERMISSIONS
+        if isinstance(item, dict) and item.get("tenant_id") == tenant_id
+    }
+    for item in persisted:
+        combined[(
+            item.get("agent_id"),
+            item.get("action"),
+            item.get("resource"),
+        )] = item
+    return list(combined.values())
+
+
 def resource_digest(resource):
     return hashlib.sha256(resource.encode("utf-8")).hexdigest()
 
@@ -365,7 +395,7 @@ async def evaluate_current_policy(row):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": get_effective_action_permissions(row["tenant_id"]),
         }
     }
 
@@ -426,7 +456,7 @@ async def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": get_effective_action_permissions(tenant_id),
         }
     }
 
@@ -484,7 +514,7 @@ async def authorize_action(
             authorization_id, tenant_id, request, decision,
             approval_id, result["policy_version"], reasons
         )
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503,
             detail="Authorization storage unavailable. Action blocked."
@@ -496,7 +526,7 @@ async def authorize_action(
             resource_digest(request.resource), request.risk_level,
             decision, reasons, result["policy_version"]
         )
-    except (OSError, sqlite3.Error):
+    except DATABASE_ERRORS + (OSError,):
         raise HTTPException(
             status_code=503,
             detail="Audit storage unavailable. Action blocked."
@@ -537,7 +567,7 @@ async def get_approval(
                 SELECT * FROM approvals
                 WHERE approval_id = ? AND tenant_id = ?
             """, (approval_id, tenant_id)).fetchone()
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Approval storage unavailable."
         )
@@ -611,7 +641,7 @@ async def decide_approval(
 
     except HTTPException:
         raise
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Approval storage unavailable."
         )
@@ -644,7 +674,7 @@ async def execute_authorized_action(
                 SELECT * FROM action_authorizations
                 WHERE authorization_id = ? AND tenant_id = ?
             """, (authorization_id, tenant_id)).fetchone()
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Authorization storage unavailable."
         )
@@ -680,7 +710,7 @@ async def execute_authorized_action(
                     SELECT * FROM approvals
                     WHERE approval_id = ? AND tenant_id = ?
                 """, (authorization["approval_id"], tenant_id)).fetchone()
-        except sqlite3.Error:
+        except DATABASE_ERRORS:
             raise HTTPException(
                 status_code=503, detail="Approval storage unavailable."
             )
@@ -746,15 +776,16 @@ async def execute_authorized_action(
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
 
-            # Revalidate agent identity while holding the same SQLite write
-            # reservation used to create the execution record. Agent rotation
-            # or revocation uses BEGIN IMMEDIATE on this database too, so the
-            # two state transitions are serialized.
+            # Revalidate and lock the agent identity in this transaction.
+            # PostgreSQL revocation/rotation updates the same row, so execution
+            # and revocation serialize for this agent only. Unique constraints
+            # on authorization_id and (tenant_id, idempotency_key) arbitrate
+            # concurrent duplicate execution attempts.
             agent = db.execute("""
                 SELECT credential_hash, status
                 FROM agent_identities
                 WHERE tenant_id = ? AND agent_id = ?
-            """, (tenant_id, authorization["agent_id"])).fetchone()
+            """ + (" FOR UPDATE" if postgres_enabled() else ""), (tenant_id, authorization["agent_id"])).fetchone()
 
             if (
                 agent is None
@@ -833,9 +864,9 @@ async def execute_authorized_action(
 
     except HTTPException:
         raise
-    except sqlite3.IntegrityError:
+    except INTEGRITY_ERRORS:
         raise HTTPException(status_code=409, detail="Duplicate execution blocked.")
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503, detail="Execution storage unavailable."
         )
@@ -878,7 +909,7 @@ async def execute_authorized_action(
                  "mode": "simulation", "side_effect_performed": False},
                 completed_at,
             )
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         raise HTTPException(
             status_code=503,
             detail="Execution result could not be recorded."

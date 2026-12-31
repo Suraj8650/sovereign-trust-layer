@@ -75,4 +75,4 @@ PostgreSQL makes multi-instance operation possible; it does not automatically ma
 - No customer data is uploaded by CI. CI uses synthetic fixtures and an ephemeral PostgreSQL 16 service.
 - The migration tool does not configure TLS, cloud networking, backups, replicas, failover, monitoring or production credentials.
 
-Status: PostgreSQL schema + verified migration tooling + CI integration. Gateway runtime remains SQLite and single-instance until the runtime conversion and concurrency release gates are completed.
+Status: PostgreSQL schema, verified migration tooling, runtime adapter, targeted concurrency controls and focused PostgreSQL 16 CI are now implemented in follow-on Missions 016/018/019. The gateway can select PostgreSQL at runtime with GATEWAY_DATABASE_URL after migrations 001, 002 and 003 are applied. Production cutover, repository-wide PostgreSQL suite completion, multi-replica validation and independent security review remain release gates.

@@ -9,7 +9,6 @@ import base64
 import hashlib
 import json
 import os
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -149,12 +148,17 @@ def _save_receipt(receipt):
                     key_id TEXT NOT NULL
                 )
             """)
-        db.execute("""
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_anchor_sequence_unique
+                ON audit_anchor_receipts (sequence_number)
+            """)
+        cursor = db.execute("""
             INSERT INTO audit_anchor_receipts (
                 anchor_id, sequence_number, checkpoint_hash,
                 receipt_json, anchored_at, key_id
             )
             VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (sequence_number) DO NOTHING
         """, (
             receipt["anchor_id"],
             receipt["checkpoint"]["sequence_number"],
@@ -163,19 +167,33 @@ def _save_receipt(receipt):
             receipt["anchored_at"],
             receipt["key_id"],
         ))
+        if cursor.rowcount == 0:
+            existing = db.execute("""
+                SELECT anchor_id, sequence_number, checkpoint_hash,
+                       anchored_at, key_id
+                FROM audit_anchor_receipts
+                WHERE sequence_number = ?
+            """, (receipt["checkpoint"]["sequence_number"],)).fetchone()
+            if existing is None or existing["checkpoint_hash"] != checkpoint_hash:
+                raise AnchorVerificationError(
+                    "A different checkpoint is already recorded for this audit sequence"
+                )
+            saved = dict(existing)
+        else:
+            saved = {
+                "anchor_id": receipt["anchor_id"],
+                "sequence_number": receipt["checkpoint"]["sequence_number"],
+                "checkpoint_hash": checkpoint_hash,
+                "anchored_at": receipt["anchored_at"],
+                "key_id": receipt["key_id"],
+            }
         db.commit()
     except Exception:
         db.rollback()
         raise
     finally:
         db.close()
-    return {
-        "anchor_id": receipt["anchor_id"],
-        "sequence_number": receipt["checkpoint"]["sequence_number"],
-        "checkpoint_hash": checkpoint_hash,
-        "anchored_at": receipt["anchored_at"],
-        "key_id": receipt["key_id"],
-    }
+    return saved
 
 
 def anchor_current_checkpoint(client=None, public_key=None):
@@ -185,8 +203,17 @@ def anchor_current_checkpoint(client=None, public_key=None):
     if owns_client:
         client = httpx.Client(timeout=15.0, follow_redirects=False)
     try:
+        # Exclude created_at so concurrent attempts for the same chain head
+        # converge on one external anchor receipt and one unique DB row.
+        checkpoint_identity = {
+            "ledger_id": checkpoint["ledger_id"],
+            "sequence_number": checkpoint["sequence_number"],
+            "head_hash": checkpoint["head_hash"],
+            "previous_anchor_id": checkpoint["previous_anchor_id"],
+            "previous_checkpoint_hash": checkpoint["previous_checkpoint_hash"],
+        }
         checkpoint_idempotency_key = hashlib.sha256(
-            canonical_json(checkpoint).encode("utf-8")
+            canonical_json(checkpoint_identity).encode("utf-8")
         ).hexdigest()
         response = client.post(
             ANCHOR_URL + "/v1/checkpoints",

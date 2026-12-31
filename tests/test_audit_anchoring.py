@@ -89,8 +89,15 @@ class ExternalAnchorTests(unittest.TestCase):
             )
             checkpoint = json.loads(request.content)["checkpoint"]
             submitted["checkpoint"] = checkpoint
+            checkpoint_identity = {
+                "ledger_id": checkpoint["ledger_id"],
+                "sequence_number": checkpoint["sequence_number"],
+                "head_hash": checkpoint["head_hash"],
+                "previous_anchor_id": checkpoint["previous_anchor_id"],
+                "previous_checkpoint_hash": checkpoint["previous_checkpoint_hash"],
+            }
             expected_idempotency_key = __import__("hashlib").sha256(
-                audit_integrity.canonical_json(checkpoint).encode("utf-8")
+                audit_integrity.canonical_json(checkpoint_identity).encode("utf-8")
             ).hexdigest()
             self.assertEqual(
                 request.headers["Idempotency-Key"], expected_idempotency_key

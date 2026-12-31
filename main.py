@@ -2,7 +2,6 @@
 import json
 import os
 import secrets
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +26,7 @@ from tenant_credential_admin import (
 
 from identity_auth import authenticate_tenant
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
-from gateway_database import check_gateway_database, postgres_enabled
+from gateway_database import DATABASE_ERRORS, check_gateway_database, postgres_enabled
 from license_verification import router as license_verification_router
 from audit_anchoring import (
     AnchorConfigurationError,
@@ -80,7 +79,7 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record) + "\n")
-    except (sqlite3.Error, OSError) as exc:
+    except DATABASE_ERRORS + (OSError,) as exc:
         raise HTTPException(
             status_code=503,
             detail="Audit storage unavailable. Request blocked.",
@@ -156,13 +155,17 @@ async def readiness():
 
     try:
         database_result = check_gateway_database()
-        components["database"] = (
-            "ready" if database_result.get("reachable") else "unhealthy"
+        database_ready = (
+            database_result.get("reachable")
+            and database_result.get("schema_ready", True)
         )
+        components["database"] = "ready" if database_ready else "unhealthy"
         components["database_backend"] = database_result.get("backend", "unknown")
-        if not database_result.get("reachable"):
+        if database_result.get("backend") == "postgresql":
+            components["database_schema_gaps"] = database_result.get("schema_gaps", {})
+        if not database_ready:
             ready = False
-    except (sqlite3.Error, OSError, RuntimeError):
+    except DATABASE_ERRORS + (OSError, RuntimeError):
         components["database"] = "unavailable"
         ready = False
 
@@ -173,7 +176,7 @@ async def readiness():
         )
         if not audit_result.get("valid"):
             ready = False
-    except (sqlite3.Error, OSError, RuntimeError):
+    except DATABASE_ERRORS + (OSError, RuntimeError):
         components["audit_chain"] = "unavailable"
         ready = False
 

@@ -3,11 +3,15 @@ name: Gateway PostgreSQL Migration Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-015-gateway-postgresql-foundation
   pull_request:
     paths:
       - "migrations/postgresql/**"
       - "ops/migrate_gateway_sqlite_to_postgres.py"
+      - "ops/backup_gateway_postgres.sh"
+      - "ops/restore_gateway_postgres.sh"
+      - "tests/test_postgres_backup_restore.py"
       - "tests/test_gateway_postgres_migration.py"
       - "requirements.txt"
       - ".github/workflows/gateway-postgresql-migration-test.yml"
@@ -42,9 +46,29 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          test -x /usr/lib/postgresql/16/bin/pg_dump
+          test -x /usr/lib/postgresql/16/bin/pg_restore
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          pg_dump --version | grep -q 'PostgreSQL) 16'
+          pg_restore --version | grep -q 'PostgreSQL) 16'
           python -m pip install -r requirements.txt
       - name: Compile migration and audit modules
         run: |
-          python -m py_compile audit_integrity.py ops/migrate_gateway_sqlite_to_postgres.py tests/test_gateway_postgres_migration.py
+          python -m py_compile audit_integrity.py ops/migrate_gateway_sqlite_to_postgres.py tests/test_gateway_postgres_migration.py tests/test_postgres_backup_restore.py
+          sh -n ops/backup_gateway_postgres.sh
+          sh -n ops/restore_gateway_postgres.sh
       - name: Verify PostgreSQL migration and audit parity
         run: python -m unittest discover -s tests -p "test_gateway_postgres_migration.py" -v
+
+      - name: Verify PostgreSQL backup, checksum and guarded restore
+        env:
+          TEST_POSTGRES_URL: postgresql://trust_test:trust_test_password@localhost:5432/trust_gateway_test
+        run: python -m unittest discover -s tests -p "test_postgres_backup_restore.py" -v

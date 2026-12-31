@@ -3,12 +3,16 @@ name: External Trust Anchoring Tests
 on:
   push:
     branches:
+      - mission-018-targeted-postgres-locks
       - mission-004-external-trust-anchoring
   workflow_dispatch:
 
 jobs:
   external-anchor:
     runs-on: ubuntu-latest
+    env:
+      APPROVAL_DB_PATH: /tmp/trust-test/approvals.db
+      AUDIT_DB_PATH: /tmp/trust-test/approvals.db
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -4,10 +4,9 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import uuid
 from datetime import datetime, timezone
-from gateway_database import connect_gateway_db, postgres_enabled
+from gateway_database import DATABASE_ERRORS, INTEGRITY_ERRORS, connect_gateway_db, postgres_enabled
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -205,7 +204,7 @@ def authenticate_tenant(api_key):
                 WHERE k.key_hash = ?
                   AND k.status = 'active'
             """, (key_hash,)).fetchone()
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Tenant credential storage unavailable.",
@@ -237,7 +236,7 @@ def authenticate_approver(api_key):
                 WHERE k.key_hash = ?
                   AND k.status = 'active'
             """, (digest(api_key),)).fetchone()
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Approver credential storage unavailable.",
@@ -309,7 +308,8 @@ def provision_organization_tenant(
         with get_db() as db:
             db.execute("BEGIN IMMEDIATE")
             link = db.execute(
-                "SELECT tenant_id FROM control_plane_org_links WHERE organization_id = ?",
+                "SELECT tenant_id FROM control_plane_org_links WHERE organization_id = ?" +
+                (" FOR UPDATE" if postgres_enabled() else ""),
                 (organization_id,),
             ).fetchone()
             if link and link["tenant_id"] != request.tenant_id:
@@ -354,9 +354,9 @@ def provision_organization_tenant(
             )
     except HTTPException:
         raise
-    except sqlite3.IntegrityError as exc:
+    except INTEGRITY_ERRORS as exc:
         raise HTTPException(status_code=409, detail="Tenant identifier is already assigned.") from exc
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Tenant provisioning storage unavailable.") from exc
     return {
         "tenant": {"tenant_id": request.tenant_id, "display_name": request.display_name, "status": "active"},
@@ -428,12 +428,12 @@ def create_tenant(
                 timestamp,
             ))
 
-    except sqlite3.IntegrityError as exc:
+    except INTEGRITY_ERRORS as exc:
         raise HTTPException(
             status_code=409,
             detail="Tenant ID already exists.",
         ) from exc
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Tenant creation failed.",
@@ -510,7 +510,7 @@ def create_permission(
 
     except HTTPException:
         raise
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Permission storage unavailable.",

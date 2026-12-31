@@ -1,0 +1,130 @@
+name: PostgreSQL Multi-Replica Race Tests
+
+on:
+  push:
+    branches:
+      - mission-018-targeted-postgres-locks
+  workflow_dispatch:
+
+jobs:
+  postgres-multireplica:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+
+      - name: Validate two-replica Compose topology
+        run: |
+          docker compose \
+            -f docker-compose.yml \
+            -f docker-compose.postgres-ci.yml \
+            -f docker-compose.postgres-multireplica-ci.yml config
+
+      - name: Start PostgreSQL 16
+        run: |
+          docker compose \
+            -f docker-compose.yml \
+            -f docker-compose.postgres-ci.yml \
+            -f docker-compose.postgres-multireplica-ci.yml \
+            up -d postgres
+
+      - name: Apply reviewed gateway migrations
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml exec -T postgres pg_isready -U trust_test -d trust_test; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml exec -T postgres psql -U trust_test -d trust_test -v ON_ERROR_STOP=1 -f /migrations/001_gateway_schema.sql
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml exec -T postgres psql -U trust_test -d trust_test -v ON_ERROR_STOP=1 -f /migrations/002_audit_append_only.sql
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml exec -T postgres psql -U trust_test -d trust_test -v ON_ERROR_STOP=1 -f /migrations/003_agent_registration_guard.sql
+
+      - name: Build both gateway replicas
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml build gateway-a gateway-b
+
+      - name: Start shared dependencies and both replicas
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml up -d opa mock-ai gateway-a gateway-b
+
+      - name: Exercise cross-replica approval, idempotency, revocation races and shared audit
+        run: python tests/postgres_multireplica_smoke.py
+
+      - name: Verify one-replica outage and recovery
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml stop gateway-b
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          # The surviving replica must remain available while its peer is down.
+          with urllib.request.urlopen("http://127.0.0.1:8001/ready", timeout=5) as response:
+              assert response.status == 200
+          with urllib.request.urlopen("http://127.0.0.1:8001/health", timeout=5) as response:
+              assert response.status == 200
+
+          PY
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml start gateway-b
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          deadline = time.time() + 60
+          while time.time() < deadline:
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:8002/ready", timeout=3) as response:
+                      if response.status == 200:
+                          print("gateway-b recovered and is ready")
+                          break
+              except Exception:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("gateway-b did not recover within 60 seconds")
+          PY
+
+      - name: Verify PostgreSQL outage fails closed and recovers
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml stop postgres
+          python - <<'PY'
+          import time
+          import urllib.error
+          import urllib.request
+
+          for base in ("http://127.0.0.1:8001", "http://127.0.0.1:8002"):
+              try:
+                  with urllib.request.urlopen(base + "/ready", timeout=5) as response:
+                      raise AssertionError(f"{base} unexpectedly ready with PostgreSQL stopped: {response.status}")
+              except urllib.error.HTTPError as error:
+                  assert error.code == 503, (base, error.code)
+          PY
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml start postgres
+          python - <<'PY'
+          import time
+          import urllib.request
+
+          bases = ("http://127.0.0.1:8001", "http://127.0.0.1:8002")
+          deadline = time.time() + 90
+          while time.time() < deadline:
+              try:
+                  for base in bases:
+                      with urllib.request.urlopen(base + "/ready", timeout=4) as response:
+                          assert response.status == 200
+                  print("Both replicas recovered after PostgreSQL restart")
+                  break
+              except Exception:
+                  time.sleep(2)
+          else:
+              raise SystemExit("Gateway replicas did not recover after PostgreSQL restart")
+          PY
+
+      - name: Show service logs on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml logs
+
+      - name: Stop test stack
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml down -v
