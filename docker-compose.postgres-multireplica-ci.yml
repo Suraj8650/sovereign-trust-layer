@@ -3,7 +3,7 @@ services:
     extends:
       file: docker-compose.yml
       service: gateway
-    ports:
+    ports: !override
       - "127.0.0.1:8001:8000"
     environment:
       GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@postgres:5432/trust_test
@@ -19,7 +19,7 @@ services:
     extends:
       file: docker-compose.yml
       service: gateway
-    ports:
+    ports: !override
       - "127.0.0.1:8002:8000"
     environment:
       GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@postgres:5432/trust_test
