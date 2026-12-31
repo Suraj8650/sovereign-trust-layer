@@ -1,5 +1,5 @@
 # Isolated Sovereign Trust Layer staging stack.
-# Creates NEW resources only; existing production services remain untouched.
+# Creates NEW resources only; existing production/demo services remain untouched.
 projects:
   - name: Sovereign Trust Layer
     environments:
@@ -28,15 +28,11 @@ projects:
               - key: AUDIT_FILE
                 value: /var/log/trust/audit.jsonl
               - key: MASTER_ADMIN_KEY
-                sync: false
+                generateValue: true
               - key: GATEWAY_PROVISIONING_KEY
-                sync: false
-              - key: TENANT_API_KEYS
-                sync: false
-              - key: APPROVER_API_KEYS
-                sync: false
-              - key: ACTION_PERMISSIONS
-                sync: false
+                generateValue: true
+              - key: ALLOW_LEGACY_ENV_CREDENTIALS
+                value: "false"
           - type: pserv
             name: sovereign-staging-opa
             runtime: docker
