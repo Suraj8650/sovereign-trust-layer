@@ -19,6 +19,11 @@ class PostgreSQLReadinessContractTests(unittest.TestCase):
         self.assertIn('/v1/audit/verify', source)
         self.assertIn("verify_audit_chain()", source)
 
+    def test_bundled_services_use_explicit_ipv4_loopback(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        self.assertIn('http://127.0.0.1:8181', source)
+        self.assertIn('http://127.0.0.1:9000', source)
+
     def test_postgres_runtime_flag_remains_importable(self):
         source = Path("main.py").read_text(encoding="utf-8")
         self.assertIn("from gateway_database import postgres_enabled", source)
