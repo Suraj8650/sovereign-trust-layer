@@ -6,6 +6,7 @@ on:
       - mission-016-postgresql-runtime-conversion
       - mission-018-postgresql-audit-ledger
       - mission-019-postgres-sql-placeholder-safety
+      - mission-020-action-digest-binding
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
@@ -35,6 +36,13 @@ jobs:
     env:
       GATEWAY_DATABASE_URL: postgresql://trust_test:trust_test_password@localhost:5432/trust_test
       APPROVAL_DB_PATH: /tmp/trust-test/approvals.db
+      ALLOW_LEGACY_ENV_CREDENTIALS: "true"
+      TENANT_API_KEYS: '{"ci-tenant-key":"ci-tenant"}'
+      APPROVER_API_KEYS: '{"ci-approver-key":{"tenant_id":"ci-tenant","approver_id":"ci-approver"}}'
+      ACTION_PERMISSIONS: '[{"tenant_id":"ci-tenant","agent_id":"ci-postgres-agent","action":"send_email","resource":"*","allow_high_risk":false},{"tenant_id":"ci-tenant","agent_id":"digest-agent","action":"send_email","resource":"*","allow_high_risk":false}]'
+      MASTER_ADMIN_KEY: ci-master-key
+      OPA_URL: http://localhost:8181
+      AUDIT_FILE: /tmp/trust-test/audit.jsonl
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,10 +59,31 @@ jobs:
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py
+        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py tests/test_action_digest_binding.py
       - name: Test real PostgreSQL connection, transaction lock and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
         run: python -m unittest discover -s tests -p "test_postgres_audit_integrity.py" -v
       - name: Test fail-closed PostgreSQL runtime guard
         run: python -m unittest discover -s tests -p "test_postgres_runtime_guard.py" -v
+      - name: Start OPA policy engine
+        run: |
+          docker run -d --name sovereign-test-opa \
+            -p 127.0.0.1:8181:8181 \
+            -v "$PWD/trust.rego:/policies/trust.rego:ro" \
+            openpolicyagent/opa:1.0.0 run --server --addr=0.0.0.0:8181 /policies
+      - name: Wait for OPA policy engine
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8181/health >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs sovereign-test-opa
+          exit 1
+      - name: Test full gateway API on PostgreSQL
+        run: python -m unittest discover -s tests -p "test_postgres_gateway_api_integration.py" -v
+      - name: Test canonical action digest and approval tamper resistance
+        run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
+      - name: Stop OPA
+        if: always()
+        run: docker rm -f sovereign-test-opa || true
