@@ -105,3 +105,17 @@ the adapter writes to that destination.
 It does not prove production SMTP delivery, cross-process gateway concurrency,
 PostgreSQL runtime cutover, exactly-once behavior for arbitrary third-party
 APIs, or production readiness. The sandbox database is local demo state.
+
+
+## Connecting a model-powered MCP client
+
+The CI end-to-end harness uses the official MCP Python client to exercise the
+protocol and tool boundary deterministically. It is not itself a model-powered
+agent. The server uses stdio transport and can be registered as a local MCP
+server in a compatible client such as Claude Desktop or Cursor. The client
+must run the server with the environment variables from step 3; the
+`SOVEREIGN_AGENT_API_KEY` must be a dedicated demo credential, never an
+approver credential.
+
+The MCP server is ready for that connection, but a live model-driven session
+inside Claude Desktop/Cursor has not yet been verified in this repository.
