@@ -1,8 +1,7 @@
 
-import sqlite3
 import uuid
 
-from gateway_database import postgres_enabled
+from gateway_database import DATABASE_ERRORS, postgres_enabled
 
 from fastapi import APIRouter, Header, HTTPException
 
@@ -108,7 +107,7 @@ def rotate_tenant_credentials(
 
     except HTTPException:
         raise
-    except sqlite3.Error as exc:
+    except DATABASE_ERRORS as exc:
         raise HTTPException(
             status_code=503,
             detail="Credential rotation failed. No credentials returned.",
