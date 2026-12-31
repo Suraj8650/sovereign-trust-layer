@@ -26,6 +26,7 @@ if [ "$attempt" -ge 30 ]; then
   exit 1
 fi
 
+echo "Starting mock AI on 127.0.0.1:9000"
 python -m uvicorn mock_ai:app --host 127.0.0.1 --port 9000 --log-level warning > /var/log/trust/mock-ai.log 2>&1 &
 AI_PID=$!
 
@@ -34,4 +35,5 @@ cleanup() {
 }
 trap cleanup INT TERM
 
-exec uvicorn main:app --host 0.0.0.0 --port "$PORT" --log-level info
+echo "Starting trust gateway on 0.0.0.0:$PORT"
+exec python -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --log-level info
