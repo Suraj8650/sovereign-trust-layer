@@ -287,8 +287,8 @@ def main():
         "POST", "/v1/authorize", headers=headers,
         json={
             "agent_id": AGENT_ID,
-            "action": "send_email",
-            "resource": "email:unauthorized@example.test",
+            "action": "delete_account",
+            "resource": "account:unauthorized-user",
             "jurisdiction": "IN-DPDP",
             "risk_level": "low",
             "context": "explicit permission boundary test",
