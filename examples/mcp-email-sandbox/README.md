@@ -119,3 +119,32 @@ approver credential.
 
 The MCP server is ready for that connection, but a live model-driven session
 inside Claude Desktop/Cursor has not yet been verified in this repository.
+
+
+### Example stdio configuration
+
+In a compatible MCP client, register the server with absolute local paths. Replace
+the placeholders with the paths and one-time agent credential from your machine:
+
+```json
+{
+  "mcpServers": {
+    "sovereign-email-sandbox": {
+      "command": "/absolute/path/to/sovereign-trust-layer/examples/mcp-email-sandbox/.venv/bin/python",
+      "args": [
+        "/absolute/path/to/sovereign-trust-layer/examples/mcp-email-sandbox/server.py"
+      ],
+      "env": {
+        "SOVEREIGN_URL": "http://localhost:8000",
+        "SOVEREIGN_TENANT_API_KEY": "demo-key",
+        "SOVEREIGN_AGENT_ID": "mcp-demo-agent",
+        "SOVEREIGN_AGENT_API_KEY": "<one-time-agent-credential>"
+      }
+    }
+  }
+}
+```
+
+Keep the agent credential in the MCP client's local configuration only. Do not
+share it with the model as an approver credential, commit it, or use it outside
+the disposable demo stack.
