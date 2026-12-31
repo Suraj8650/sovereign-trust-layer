@@ -157,3 +157,8 @@ Mission 014 adds non-root gateway/control-plane containers, read-only runtime fi
 Mission 015 adds a PostgreSQL schema and a verified one-time migration utility for gateway SQLite data, including tenant credentials (hashes), agents, approvals, authorizations, executions, audit events and external anchor receipts. It verifies source integrity and the audit chain, refuses populated targets, imports in one transaction, restores identity sequences, and verifies row-count and audit-chain parity. PostgreSQL 16 integration coverage is included in CI. See [Gateway PostgreSQL Migration](docs/MISSION_015_GATEWAY_POSTGRESQL.md).
 
 **Runtime status:** the gateway still uses SQLite in this phase. The migration utility does not switch API traffic to PostgreSQL. PostgreSQL runtime transactions, concurrency tests, and multi-replica/HA validation remain mandatory before any gateway database cutover.
+
+
+## MCP integration demonstration
+
+A controlled MCP email sandbox is available in [examples/mcp-email-sandbox](examples/mcp-email-sandbox/README.md). It routes tool calls through agent identity and action authorization, supports human approval and execution-time revocation checks, and writes only to a local synthetic mailbox. No SMTP provider or real recipient is contacted. The gateway executor remains simulation-only; the MCP adapter writes to the fake mailbox only after the gateway execution endpoint succeeds. This is an integration demonstrator, not a production email delivery or production-readiness claim.
