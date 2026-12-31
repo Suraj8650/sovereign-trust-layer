@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - mission-015-gateway-postgresql-foundation
+      - mission-021-render-staging-infrastructure
   pull_request:
     paths:
       - "migrations/postgresql/**"
