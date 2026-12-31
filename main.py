@@ -26,6 +26,7 @@ from tenant_credential_admin import (
 )
 
 from identity_auth import authenticate_tenant
+from gateway_database import postgres_enabled  # retained for runtime guards and compatibility tests
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 from readiness_checks import check_readiness_storage
 from license_verification import router as license_verification_router
