@@ -2,6 +2,8 @@
 import sqlite3
 import uuid
 
+from gateway_database import postgres_enabled
+
 from fastapi import APIRouter, Header, HTTPException
 
 from tenant_control_plane import (
@@ -37,7 +39,7 @@ def rotate_tenant_credentials(
                 SELECT tenant_id, status
                 FROM tenants
                 WHERE tenant_id = ?
-            """ + (" FOR UPDATE" if __import__("gateway_database").postgres_enabled() else ""), (tenant_id,)).fetchone()
+            """ + (" FOR UPDATE" if postgres_enabled() else ""), (tenant_id,)).fetchone()
 
             if tenant is None:
                 raise HTTPException(
