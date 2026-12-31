@@ -20,7 +20,7 @@ router = APIRouter()
 from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 
-OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
+OPA_URL = os.getenv("OPA_URL", "http://127.0.0.1:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
 APPROVAL_DB_PATH = os.getenv(
     "APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"
@@ -523,7 +523,7 @@ async def evaluate_current_policy(row):
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
             response = await client.post(
                 f"{OPA_URL}/v1/data/trust/action_decision",
                 json=policy_input
