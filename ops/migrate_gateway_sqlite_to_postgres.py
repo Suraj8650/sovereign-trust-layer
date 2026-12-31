@@ -100,16 +100,16 @@ def migrate(source_path, database_url, schema_path=None):
     try:
         expected_counts, source_audit = validate_sqlite_snapshot(snapshot)
         migration_dir = Path(__file__).resolve().parents[1] / "migrations" / "postgresql"
-    follow_up_migrations = [
-        migration_dir / "002_audit_append_only.sql",
-        migration_dir / "003_agent_registration_guard.sql",
-    ]
-    missing_migrations = [str(path.name) for path in follow_up_migrations if not path.is_file()]
-    if missing_migrations:
-        raise MigrationError("Required PostgreSQL follow-up migrations are missing: " + ", ".join(missing_migrations))
-    schema_sql = schema_file.read_text(encoding="utf-8")
-    follow_up_sql = [path.read_text(encoding="utf-8") for path in follow_up_migrations]
-    with psycopg.connect(database_url) as pg:
+        follow_up_migrations = [
+            migration_dir / "002_audit_append_only.sql",
+            migration_dir / "003_agent_registration_guard.sql",
+        ]
+        missing_migrations = [str(path.name) for path in follow_up_migrations if not path.is_file()]
+        if missing_migrations:
+            raise MigrationError("Required PostgreSQL follow-up migrations are missing: " + ", ".join(missing_migrations))
+        schema_sql = schema_file.read_text(encoding="utf-8")
+        follow_up_sql = [path.read_text(encoding="utf-8") for path in follow_up_migrations]
+        with psycopg.connect(database_url) as pg:
             with pg.cursor() as cursor:
                 cursor.execute("SELECT current_database()")
                 target_name = cursor.fetchone()[0]
