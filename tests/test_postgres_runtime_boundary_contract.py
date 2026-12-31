@@ -12,6 +12,7 @@ CORE_MODULES = (
     "action_authorization.py",
     "audit_integrity.py",
     "audit_anchoring.py",
+    "license_verification.py",
 )
 
 
