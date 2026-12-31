@@ -114,9 +114,14 @@ Important distinctions:
 - No SMTP server, real email address, or external CRM is contacted.
 - The MISSION 020 branch now binds the gateway authorization and approval to a
   canonical digest of the complete synthetic email arguments, and verifies
-  the same arguments again at execution. This does not yet bind a human
-  principal/delegation chain or a destination receipt. It is still a simulation
-  executor plus local fake inbox—not production external email delivery.
+  the same arguments again at execution.
+- To demonstrate tamper rejection: create a high-risk email, approve it, call
+  `execute_approved_email` with a different `body_override` and observe HTTP
+  403 / `not_executed`; then call it again without the override and observe
+  exactly one delivery to the synthetic inbox.
+- This does not yet bind a human principal/delegation chain or a destination
+  receipt. It is still a simulation executor plus local fake inbox—not
+  production external email delivery.
 
 Run the complete setup from the example README. Do not deploy the adapter as a
 public internet-facing service or use production credentials.
