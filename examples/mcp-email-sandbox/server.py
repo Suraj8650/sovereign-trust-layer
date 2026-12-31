@@ -180,19 +180,25 @@ async def send_email(
 
 
 @mcp.tool()
-async def execute_approved_email(authorization_id: str) -> dict:
-    """Execute a previously held email after a human approved it in Sovereign."""
+async def execute_approved_email(
+    authorization_id: str,
+    body_override: str | None = None,
+) -> dict:
+    """Execute a held email; a changed body is rejected by Sovereign's action digest."""
     pending = get_pending_email(authorization_id)
     if pending is None:
         return {"status": "not_found", "authorization_id": authorization_id}
+    email = {
+        "recipient": pending["recipient"],
+        "subject": pending["subject"],
+        "body": pending["body"],
+    }
+    if body_override is not None:
+        email["body"] = body_override
     return await _execute_authorized(
         authorization_id,
         pending["idempotency_key"],
-        {
-            "recipient": pending["recipient"],
-            "subject": pending["subject"],
-            "body": pending["body"],
-        },
+        email,
     )
 
 
