@@ -35,27 +35,28 @@ The agent-identity, approval-hardening and execution-safety API workflows start 
 
 ## Verified CI on current code commit
 
-Commit: `ca747cdaf8448983e3b9c33d5006d8db0afa2e52`
+Commit: `926158290555c0efd6014d8e81aa68797a6484bc`
 
-All 14 workflow runs completed successfully on this exact commit:
-- Live PostgreSQL Adapter Integration — `52908632231` (SQLite regression, PostgreSQL migration and live PostgreSQL jobs).
-- Audit Integrity and Resilience Tests — `52908632111`.
-- Customer Control Plane Checks — `52908632299`.
-- Self-Hosted License Verification Tests — `52908632199`.
-- Approval Security Hardening Tests — `52908632163`.
-- PostgreSQL Multi-Replica Race Tests — `52908632102`.
-- Gateway Database Adapter Tests — `52908632133`.
-- Gateway PostgreSQL Migration Tests — `52908632132`.
-- Sovereign Trust Layer Security Tests — `52908632101`.
-- CodeQL Security Analysis — `52908632271` (36/36 Python files and 15/15 GitHub Actions files scanned; SARIF uploaded successfully).
-- External Trust Anchoring Tests — `52908632157`.
-- Agent Identity Security Tests — `52908632098`.
-- Action Execution Safety Tests — `52908632220`.
-- Production Operations Foundation — `52908632130`.
+All 15 workflow runs completed successfully on this exact commit:
+- Gateway Database Adapter Tests — `52909772711`.
+- External Trust Anchoring Tests — `52909772697`.
+- Production Operations Foundation — `52909772699`.
+- Audit Integrity and Resilience Tests — `52909772741`.
+- Live PostgreSQL Adapter Integration — `52909772670` (SQLite regression, PostgreSQL migration and live PostgreSQL jobs).
+- Sovereign Trust Layer Security Tests — `52909772672`.
+- Agent Identity Security Tests — `52909772776`.
+- Self-Hosted License Verification Tests — `52909772725`.
+- Approval Security Hardening Tests — `52909772728`.
+- Customer Control Plane Checks — `52909772761`.
+- Gateway PostgreSQL Migration Tests — `52909772667`.
+- Action Execution Safety Tests — `52909772745`.
+- PostgreSQL Multi-Replica Race Tests — `52909772626`.
+- CodeQL Security Analysis — `52909772689` (36/36 Python files and 15/15 workflow files scanned; SARIF uploaded).
+- Dependency Vulnerability Audit — `52909772747` (gateway and customer control-plane dependency sets both reported no known vulnerabilities).
 
-The multi-replica workflow was expanded on this revision to execute an eight-request cross-replica write burst and test recovery after stopping and restarting one gateway replica. It passed, alongside approval race `[200, 409]`, idempotency race `[200, 409]` plus replay, revocation race and post-revocation rejection, and shared audit verification. The recovery step confirmed the surviving replica remained ready and the restarted replica returned to ready.
+The multi-replica workflow covers two independent gateway containers sharing PostgreSQL 16: approve/reject race `[200, 409]`; idempotency race `[200, 409]` and completed replay; eight concurrent executions across both replicas all succeeded; execution after revocation was rejected; the shared audit chain verified; one replica was stopped/restarted and recovered; PostgreSQL was stopped and both replicas failed readiness closed with HTTP 503, then recovered after PostgreSQL restart.
 
-CodeQL successfully scanned the repository's Python and workflow code and uploaded its analysis. A successful scan is not a substitute for reviewing any resulting alerts; no claim of zero findings is made here.
+The dependency audit initially exposed a vulnerable Starlette version via the old FastAPI pin and multiple PyJWT advisories in the control-plane pin. FastAPI was upgraded to `0.170.8` in both dependency manifests and PyJWT to `2.15.1`; the final dependency audit passed for both sets. The pinned versions were updated on this branch only. CodeQL completed successfully and uploaded SARIF; findings still require a separate review, so this is not an independent security audit.
 
 The SQLite-only full-suite jobs skip PostgreSQL-only test classes when no live PostgreSQL URL is configured. Tests importing the app use isolated temporary SQLite database paths. The live PostgreSQL workflow runs PostgreSQL classes against PostgreSQL 16.
 
@@ -71,4 +72,4 @@ This work does not certify production readiness. Still required:
 5. Review CodeQL findings, complete the remaining full-repository test review, obtain independent security/penetration testing and customer acceptance before production claims.
 6. Complete external OIDC, invitation/SMTP, billing/webhook, DNS/TLS, deployment and operator-approval integrations using customer-controlled staging credentials.
 
-**Status:** PostgreSQL runtime cutover, targeted row locking, configurable PostgreSQL session timeouts/isolation, PostgreSQL 16 API security workflows, SQLite regressions, and cross-replica approval/execution/revocation races have passed CI on the commits listed above. A fresh 14-workflow matrix passed on commit `ca747cdaf8448983e3b9c33d5006d8db0afa2e52`, including CodeQL, multi-replica burst and replica restart/recovery. Draft PR #32 remains unmerged. No production database was migrated and no production deployment was changed.
+**Status:** PostgreSQL runtime cutover, targeted row locking, configurable PostgreSQL session timeouts/isolation, PostgreSQL 16 API security workflows, SQLite regressions, and cross-replica approval/execution/revocation races have passed CI on the commits listed above. A fresh 15-workflow matrix passed on commit `926158290555c0efd6014d8e81aa68797a6484bc`, including CodeQL, dependency audit, multi-replica burst, replica restart/recovery and PostgreSQL outage fail-closed/recovery checks. Draft PR #32 remains unmerged. No production database was migrated and no production deployment was changed.
