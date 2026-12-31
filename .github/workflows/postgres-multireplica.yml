@@ -48,7 +48,7 @@ jobs:
         run: |
           docker compose -f docker-compose.yml -f docker-compose.postgres-ci.yml -f docker-compose.postgres-multireplica-ci.yml up -d opa mock-ai gateway-a gateway-b
 
-      - name: Exercise cross-replica approval race and shared audit
+      - name: Exercise cross-replica approval, idempotency, revocation races and shared audit
         run: python tests/postgres_multireplica_smoke.py
 
       - name: Show service logs on failure
