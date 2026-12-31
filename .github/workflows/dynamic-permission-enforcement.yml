@@ -1,0 +1,41 @@
+name: Dynamic Permission Enforcement Tests
+
+on:
+  push:
+    branches:
+      - mission-021-render-staging-infrastructure
+    paths:
+      - "action_authorization.py"
+      - "tenant_control_plane.py"
+      - "identity_auth.py"
+      - "gateway_database.py"
+      - "tests/test_dynamic_permission_enforcement.py"
+      - ".github/workflows/dynamic-permission-enforcement.yml"
+  pull_request:
+    paths:
+      - "action_authorization.py"
+      - "tenant_control_plane.py"
+      - "identity_auth.py"
+      - "gateway_database.py"
+      - "tests/test_dynamic_permission_enforcement.py"
+      - ".github/workflows/dynamic-permission-enforcement.yml"
+  workflow_dispatch:
+
+jobs:
+  permission-enforcement:
+    runs-on: ubuntu-latest
+    env:
+      APPROVAL_DB_PATH: ${{ runner.temp }}/stl-dynamic-permissions.db
+      AUDIT_DB_PATH: ${{ runner.temp }}/stl-dynamic-permissions.db
+      ALLOW_LEGACY_ENV_CREDENTIALS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gateway dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile permission enforcement modules
+        run: python -m py_compile action_authorization.py tenant_control_plane.py identity_auth.py
+      - name: Test managed and legacy permission boundaries
+        run: python -m unittest discover -s tests -p 'test_dynamic_permission_enforcement.py' -v
