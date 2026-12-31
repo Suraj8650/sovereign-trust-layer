@@ -35,24 +35,29 @@ The agent-identity, approval-hardening and execution-safety API workflows start 
 
 ## Verified CI on current code commit
 
-Commit: `dc7ff9207aa52b2912feaf62fa522f7a5c1556ff`
+Commit: `ca747cdaf8448983e3b9c33d5006d8db0afa2e52`
 
-All 13 workflow runs below completed successfully on this commit:
-- Live PostgreSQL Adapter Integration — run `52906816852` (11 live PostgreSQL adapter/API tests, audit integrity, schema readiness, migration and SQLite regression jobs).
-- Agent Identity Security Tests — run `52906816860`.
-- Approval Security Hardening Tests — run `52906816874`.
-- Action Execution Safety Tests — run `52906816890`.
-- PostgreSQL Multi-Replica Race Tests — run `52906816898`.
-- Gateway PostgreSQL Migration Tests — run `52906816891`.
-- Audit Integrity and Resilience Tests — run `52906816875` (full unit suite passed, then Compose/API audit checks).
-- External Trust Anchoring Tests — run `52906816903` (full unit suite including Ed25519 receipt verification passed, then fail-closed endpoint checks).
-- Customer Control Plane Checks — run `52906816901`.
-- Self-Hosted License Verification Tests — run `52906816896`.
-- Production Operations Foundation — run `52906816893` (backup/restore tests, compose validation, hardened image builds, non-root and readiness checks).
-- Gateway Database Adapter Tests — run `52906816928`.
-- Sovereign Trust Layer Security Tests — run `52906816856`.
+All 14 workflow runs completed successfully on this exact commit:
+- Live PostgreSQL Adapter Integration — `52908632231` (SQLite regression, PostgreSQL migration and live PostgreSQL jobs).
+- Audit Integrity and Resilience Tests — `52908632111`.
+- Customer Control Plane Checks — `52908632299`.
+- Self-Hosted License Verification Tests — `52908632199`.
+- Approval Security Hardening Tests — `52908632163`.
+- PostgreSQL Multi-Replica Race Tests — `52908632102`.
+- Gateway Database Adapter Tests — `52908632133`.
+- Gateway PostgreSQL Migration Tests — `52908632132`.
+- Sovereign Trust Layer Security Tests — `52908632101`.
+- CodeQL Security Analysis — `52908632271` (36/36 Python files and 15/15 GitHub Actions files scanned; SARIF uploaded successfully).
+- External Trust Anchoring Tests — `52908632157`.
+- Agent Identity Security Tests — `52908632098`.
+- Action Execution Safety Tests — `52908632220`.
+- Production Operations Foundation — `52908632130`.
 
-The SQLite-only full-suite jobs now skip PostgreSQL-only test classes when no live PostgreSQL URL is configured. Tests importing the app use isolated temporary SQLite database paths, avoiding host-runner writes to `/var/lib/trust`. The live PostgreSQL workflow still runs those PostgreSQL classes against PostgreSQL 16.
+The multi-replica workflow was expanded on this revision to execute an eight-request cross-replica write burst and test recovery after stopping and restarting one gateway replica. It passed, alongside approval race `[200, 409]`, idempotency race `[200, 409]` plus replay, revocation race and post-revocation rejection, and shared audit verification. The recovery step confirmed the surviving replica remained ready and the restarted replica returned to ready.
+
+CodeQL successfully scanned the repository's Python and workflow code and uploaded its analysis. A successful scan is not a substitute for reviewing any resulting alerts; no claim of zero findings is made here.
+
+The SQLite-only full-suite jobs skip PostgreSQL-only test classes when no live PostgreSQL URL is configured. Tests importing the app use isolated temporary SQLite database paths. The live PostgreSQL workflow runs PostgreSQL classes against PostgreSQL 16.
 
 
 ## Remaining acceptance gates
@@ -60,10 +65,10 @@ The SQLite-only full-suite jobs now skip PostgreSQL-only test classes when no li
 This work does not certify production readiness. Still required:
 
 1. Add a narrowly scoped, bounded retry policy only for verified idempotent database transactions on PostgreSQL deadlock/serialization SQLSTATEs. Do not blindly retry non-idempotent external side effects.
-2. Run multi-replica load, soak and fault-injection tests beyond the deterministic approval, execution-idempotency and revocation race coverage already passing.
-3. Validate clean PostgreSQL staging install, upgrade, backup, restore and rollback with an operator-controlled staging database; current CI migration tests do not replace a customer-environment drill.
-4. Configure production TLS, least-privilege database roles, connection pooling, backups/PITR, monitoring, secret rotation and independently operated audit anchoring.
-5. Complete the remaining full-repository test review, independent security review and customer acceptance before production claims.
+2. Run sustained load/soak testing, production-scale contention tests and fault injection under representative customer traffic. The CI burst and replica stop/restart check are bounded smoke tests, not a capacity or resilience certification.
+3. Validate clean PostgreSQL staging install, upgrade, backup, restore and rollback with an operator-controlled staging database. CI migration and control-plane backup/restore tests do not replace a gateway PostgreSQL customer-environment drill.
+4. Configure production TLS, least-privilege PostgreSQL roles, connection pooling or a managed pooler, encrypted backups/PITR, monitoring, secret rotation and independently operated audit anchoring.
+5. Review CodeQL findings, complete the remaining full-repository test review, obtain independent security/penetration testing and customer acceptance before production claims.
 6. Complete external OIDC, invitation/SMTP, billing/webhook, DNS/TLS, deployment and operator-approval integrations using customer-controlled staging credentials.
 
-**Status:** PostgreSQL runtime cutover, targeted row locking, configurable PostgreSQL session timeouts/isolation, PostgreSQL 16 API security workflows, SQLite regressions, and cross-replica approval/execution/revocation races have passed CI on the commits listed above. A fresh full workflow matrix is running against the current PR head; its final result must be checked before review/merge. Draft PR #32 remains unmerged. No production database was migrated and no production deployment was changed.
+**Status:** PostgreSQL runtime cutover, targeted row locking, configurable PostgreSQL session timeouts/isolation, PostgreSQL 16 API security workflows, SQLite regressions, and cross-replica approval/execution/revocation races have passed CI on the commits listed above. A fresh 14-workflow matrix passed on commit `ca747cdaf8448983e3b9c33d5006d8db0afa2e52`, including CodeQL, multi-replica burst and replica restart/recovery. Draft PR #32 remains unmerged. No production database was migrated and no production deployment was changed.
