@@ -27,20 +27,20 @@ The PostgreSQL 16 integration workflow includes concurrent tests for:
 - Anchor receipt persistence: one receipt row per sequence.
 - Audit appends: multiple worker processes preserve contiguous sequence allocation and a valid hash chain.
 
-The separate PostgreSQL multi-replica workflow starts two independent gateway containers against one PostgreSQL 16 database. It provisions a managed tenant, registers an agent, creates a tenant permission, creates a pending approval, races approve/reject requests through different replicas, verifies exactly one winner and one conflict, then verifies the shared audit chain. This workflow passed on commit `08651c40fadc9eea43727b495c4e6332bfe42d8b`.
+The separate PostgreSQL multi-replica workflow starts two independent gateway containers against one PostgreSQL 16 database. It provisions a managed tenant, registers an agent, creates a tenant permission, and verifies: (a) approve/reject requests racing through different replicas produce exactly one winner and one conflict; (b) duplicate execution requests racing through different replicas produce one execution and one conflict, with a later retry replaying the completed result; (c) execution racing with agent revocation obeys the identity-row lock, and execution after revocation is rejected; and (d) the shared audit chain verifies. This complete cross-replica workflow passed on commit `9649c1c05381afa728beef57f37947abab8884d7`.
 
 The agent-identity, approval-hardening and execution-safety API workflows start PostgreSQL 16, apply migrations, and exercise tenant credentials, agent identity, approval, execution, revocation and audit persistence against that database. The live PostgreSQL workflow covers adapter behavior, schema readiness, audit integrity, runtime SQLite boundary and SQLite regression. A dedicated migration test verifies SQLite import, row-count parity, audit-chain preservation and sequence restoration.
 
 ## Verified CI on current code commit
 
-Commit: `08651c40fadc9eea43727b495c4e6332bfe42d8b`
+Commit: `9649c1c05381afa728beef57f37947abab8884d7`
 
 All of these latest workflow runs completed successfully:
-- Live PostgreSQL Adapter Integration — run `52904431547` (PostgreSQL integration, migration and SQLite regression jobs).
-- Agent Identity Security Tests — run `52904431515`.
-- Approval Security Hardening Tests — run `52904431557`.
-- Action Execution Safety Tests — run `52904431612`.
-- PostgreSQL Multi-Replica Race Tests — run `52904431561`.
+- Live PostgreSQL Adapter Integration — run `52905089426` (PostgreSQL integration, migration and SQLite regression jobs).
+- Agent Identity Security Tests — run `52905089415`.
+- Approval Security Hardening Tests — run `52905089420`.
+- Action Execution Safety Tests — run `52905089411`.
+- PostgreSQL Multi-Replica Race Tests — run `52905089398`.
 
 ## Remaining acceptance gates
 
