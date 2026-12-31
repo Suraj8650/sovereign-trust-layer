@@ -174,9 +174,11 @@ def verify_postgres_audit_chain(db=None):
 
 
 def initialize_postgres_audit_store():
-    db = connect_gateway_db(timeout=10)
+    db = connect_gateway_db(timeout=5)
     try:
-        db.execute("BEGIN IMMEDIATE")
+        # The migrated schema already exists. The singleton row is initialized
+        # idempotently with ON CONFLICT DO NOTHING, so startup needs no global
+        # audit-write advisory lock.
         initialize_postgres_audit_schema(db)
         db.commit()
     except Exception:
