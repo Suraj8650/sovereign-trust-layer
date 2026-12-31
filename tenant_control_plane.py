@@ -273,6 +273,16 @@ def get_action_permissions(tenant_id):
     ]
 
 
+def tenant_is_managed(tenant_id):
+    """Return whether a tenant is present in the authoritative control plane."""
+    with get_db() as db:
+        row = db.execute(
+            "SELECT 1 FROM tenants WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchone()
+    return row is not None
+
+
 def require_tenant_agent(db, tenant_id, agent_id):
     row = db.execute("""
         SELECT status
