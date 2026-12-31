@@ -1,0 +1,166 @@
+"""Full gateway API integration against an isolated PostgreSQL database + OPA.
+
+The workflow provisions a disposable PostgreSQL 16 service and starts OPA.
+No customer data or external action adapter is involved.
+"""
+import os
+import uuid
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+from fastapi.testclient import TestClient
+
+REQUIRED_ENV = (
+    "GATEWAY_DATABASE_URL",
+    "OPA_URL",
+    "TENANT_API_KEYS",
+    "APPROVER_API_KEYS",
+    "ACTION_PERMISSIONS",
+    "MASTER_ADMIN_KEY",
+    "ALLOW_LEGACY_ENV_CREDENTIALS",
+)
+
+
+@unittest.skipUnless(
+    all(os.getenv(name) for name in REQUIRED_ENV),
+    "Requires isolated PostgreSQL + OPA integration environment",
+)
+class PostgreSQLGatewayApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Import only after the workflow has set the PostgreSQL and OPA config.
+        from main import app
+        cls.client = TestClient(app)
+        response = cls.client.post(
+            "/v1/agents",
+            headers={"X-API-Key": "ci-tenant-key"},
+            json={
+                "agent_id": "ci-postgres-agent",
+                "display_name": "PostgreSQL CI Agent",
+                "description": "Synthetic PostgreSQL integration test",
+            },
+        )
+        if response.status_code != 201:
+            raise AssertionError(
+                f"Agent registration failed: {response.status_code} {response.text}"
+            )
+        cls.agent_key = response.json()["agent_credential"]
+        cls.headers = {
+            "X-API-Key": "ci-tenant-key",
+            "X-Agent-Key": cls.agent_key,
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+
+    def authorize(self, risk="low"):
+        return self.client.post(
+            "/v1/authorize",
+            headers=self.headers,
+            json={
+                "agent_id": "ci-postgres-agent",
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "jurisdiction": "IN-DPDP",
+                "risk_level": risk,
+                "context": "PostgreSQL API integration test",
+            },
+        )
+
+    def execute(self, authorization_id, key):
+        return self.client.post(
+            f"/v1/execute/{authorization_id}",
+            headers={**self.headers, "Idempotency-Key": key},
+            json={},
+        )
+
+    def test_allow_deny_approval_and_execution(self):
+        allowed = self.authorize("low")
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        self.assertEqual(allowed.json()["decision"], "allow")
+        authorization_id = allowed.json()["authorization_id"]
+
+        execution_key = "pg-allow-" + str(uuid.uuid4())
+        executed = self.execute(authorization_id, execution_key)
+        self.assertEqual(executed.status_code, 200, executed.text)
+        self.assertEqual(executed.json()["execution_status"], "succeeded")
+        self.assertFalse(executed.json()["result"]["side_effect_performed"])
+
+        denied = self.authorize("critical")
+        self.assertEqual(denied.status_code, 200, denied.text)
+        self.assertEqual(denied.json()["decision"], "deny")
+
+        held = self.authorize("high")
+        self.assertEqual(held.status_code, 200, held.text)
+        held_body = held.json()
+        self.assertEqual(held_body["decision"], "require_approval")
+
+        pending = self.execute(
+            held_body["authorization_id"],
+            "pg-pending-" + str(uuid.uuid4()),
+        )
+        self.assertEqual(pending.status_code, 409, pending.text)
+
+        approved = self.client.post(
+            f"/v1/approvals/{held_body['approval_id']}/decision",
+            headers={"X-Approver-Key": "ci-approver-key"},
+            json={"decision": "approve"},
+        )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertFalse(approved.json()["action_executed"])
+
+        after_approval = self.execute(
+            held_body["authorization_id"],
+            "pg-approved-" + str(uuid.uuid4()),
+        )
+        self.assertEqual(after_approval.status_code, 200, after_approval.text)
+
+    def test_concurrent_duplicate_execution_is_single_reservation(self):
+        authorized = self.authorize("low")
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+        idempotency_key = "pg-race-" + str(uuid.uuid4())
+
+        def attempt(_):
+            return self.execute(authorization_id, idempotency_key)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            responses = list(pool.map(attempt, range(8)))
+
+        statuses = [response.status_code for response in responses]
+        self.assertTrue(all(code in {200, 409} for code in statuses), statuses)
+        successful = [response.json() for response in responses if response.status_code == 200]
+        self.assertGreaterEqual(len(successful), 1)
+        execution_ids = {item["execution_id"] for item in successful}
+        self.assertEqual(len(execution_ids), 1, successful)
+
+    def test_revocation_blocks_existing_authorization(self):
+        authorized = self.authorize("low")
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+
+        revoked = self.client.post(
+            "/v1/agents/ci-postgres-agent/revoke",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+
+        blocked = self.execute(
+            authorization_id,
+            "pg-revoked-" + str(uuid.uuid4()),
+        )
+        self.assertEqual(blocked.status_code, 401, blocked.text)
+
+    def test_postgres_audit_chain_verifies(self):
+        response = self.client.get(
+            "/v1/audit/verify",
+            headers={"X-Master-Key": "ci-master-key"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "verified")
+        self.assertGreater(response.json()["event_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

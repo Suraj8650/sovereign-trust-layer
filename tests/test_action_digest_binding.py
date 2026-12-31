@@ -1,0 +1,138 @@
+"""PostgreSQL API tests proving approval is bound to canonical action arguments."""
+import os
+import unittest
+import uuid
+
+from fastapi.testclient import TestClient
+
+from gateway_database import connect_gateway_db
+
+
+@unittest.skipUnless(
+    os.getenv("GATEWAY_DATABASE_URL") and os.getenv("OPA_URL"),
+    "Requires isolated PostgreSQL and OPA",
+)
+class ActionDigestBindingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from main import app
+        cls.client = TestClient(app)
+        cls.agent_id = "digest-agent"
+        registered = cls.client.post(
+            "/v1/agents",
+            headers={"X-API-Key": "ci-tenant-key"},
+            json={
+                "agent_id": cls.agent_id,
+                "display_name": "Digest Binding Test Agent",
+                "description": "Synthetic action digest integration test",
+            },
+        )
+        if registered.status_code != 201:
+            raise AssertionError(
+                f"Agent registration failed: {registered.status_code} {registered.text}"
+            )
+        cls.agent_key = registered.json()["agent_credential"]
+        cls.headers = {
+            "X-API-Key": "ci-tenant-key",
+            "X-Agent-Key": cls.agent_key,
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+
+    def test_human_approval_is_bound_to_exact_action_arguments(self):
+        action_arguments = {
+            "recipient": "alice@example.test",
+            "subject": "Quarterly update",
+            "body": "Synthetic content for approval digest test",
+            "metadata": {"campaign_id": "campaign-001"},
+        }
+        authorized = self.client.post(
+            "/v1/authorize",
+            headers=self.headers,
+            json={
+                "agent_id": self.agent_id,
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "jurisdiction": "IN-DPDP",
+                "risk_level": "high",
+                "context": "digest binding integration test",
+                "action_arguments": action_arguments,
+            },
+        )
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        auth = authorized.json()
+        self.assertEqual(auth["decision"], "require_approval")
+        self.assertEqual(len(auth["request_digest"]), 64)
+
+        approval = self.client.get(
+            f"/v1/approvals/{auth['approval_id']}",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(approval.status_code, 200, approval.text)
+        approval_body = approval.json()
+        self.assertEqual(approval_body["request_digest"], auth["request_digest"])
+        self.assertEqual(approval_body["action_arguments"], action_arguments)
+
+        changed = {
+            **action_arguments,
+            "body": "Changed content after approval",
+        }
+        tampered = self.client.post(
+            f"/v1/execute/{auth['authorization_id']}",
+            headers={
+                **self.headers,
+                "Idempotency-Key": "digest-tamper-" + uuid.uuid4().hex,
+            },
+            json={"action_arguments": changed},
+        )
+        self.assertEqual(tampered.status_code, 403, tampered.text)
+        self.assertIn("do not match", tampered.json()["detail"])
+
+        decision = self.client.post(
+            f"/v1/approvals/{auth['approval_id']}/decision",
+            headers={"X-Approver-Key": "ci-approver-key"},
+            json={"decision": "approve"},
+        )
+        self.assertEqual(decision.status_code, 200, decision.text)
+
+        tampered_after_approval = self.client.post(
+            f"/v1/execute/{auth['authorization_id']}",
+            headers={
+                **self.headers,
+                "Idempotency-Key": "digest-tamper-approved-" + uuid.uuid4().hex,
+            },
+            json={"action_arguments": changed},
+        )
+        self.assertEqual(tampered_after_approval.status_code, 403)
+
+        with connect_gateway_db() as db:
+            mismatch_events = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE tenant_id = ? AND event_type = ?",
+                ("ci-tenant", "action.payload_mismatch"),
+            ).fetchone()
+        self.assertGreaterEqual(mismatch_events["total"], 2)
+        verified = self.client.get(
+            "/v1/audit/verify",
+            headers={"X-Master-Key": "ci-master-key"},
+        )
+        self.assertEqual(verified.status_code, 200, verified.text)
+        self.assertEqual(verified.json()["status"], "verified")
+
+        executed = self.client.post(
+            f"/v1/execute/{auth['authorization_id']}",
+            headers={
+                **self.headers,
+                "Idempotency-Key": "digest-exact-" + uuid.uuid4().hex,
+            },
+            json={"action_arguments": action_arguments},
+        )
+        self.assertEqual(executed.status_code, 200, executed.text)
+        self.assertEqual(executed.json()["request_digest"], auth["request_digest"])
+        self.assertFalse(executed.json()["result"]["side_effect_performed"])
+
+
+if __name__ == "__main__":
+    unittest.main()
