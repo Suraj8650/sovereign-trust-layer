@@ -544,11 +544,20 @@ class LivePostgresAdapterTests(unittest.TestCase):
         finally:
             db.close()
 
+        db = connect_gateway_db(timeout=5)
+        try:
+            current_active = db.execute(
+                "SELECT COUNT(*) AS total FROM agent_identities WHERE status = 'active'"
+            ).fetchone()["total"]
+        finally:
+            db.close()
+
         license_claims = {
             "status": "active",
             "enforcement": True,
             "features": ["agent_identity"],
-            "max_agents": 1,
+            # Leave exactly one slot regardless of the other tests' fixtures.
+            "max_agents": current_active + 1,
         }
 
         def register(agent_id):
