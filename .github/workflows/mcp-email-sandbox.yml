@@ -5,6 +5,7 @@ on:
     branches:
       - mission-019-mcp-email-sandbox
       - mission-020-mcp-payload-bound-demo
+      - mission-021-render-staging-infrastructure
   pull_request:
     paths:
       - "examples/mcp-email-sandbox/**"
