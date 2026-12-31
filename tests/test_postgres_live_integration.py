@@ -289,6 +289,102 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertEqual(events, 1, "A pending approval must have exactly one winning decision")
 
 
+    def test_concurrent_execution_is_idempotent_on_postgresql(self):
+        suffix = uuid.uuid4().hex[:12]
+        tenant_id = "pg-execution-race-" + suffix
+        api_key = "tnt_pg_execution_" + uuid.uuid4().hex
+        agent_id = "execution-agent-" + suffix
+        agent_credential = "agt_pg_" + uuid.uuid4().hex
+        approval_id = str(uuid.uuid4())
+        authorization_id = str(uuid.uuid4())
+        resource = "tenant://mailbox/message-42"
+        resource_hash = hashlib.sha256(resource.encode()).hexdigest()
+        timestamp = "2026-12-31T00:00:00+00:00"
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN")
+            db.execute(
+                "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                "VALUES (?, ?, 'active', ?)",
+                (tenant_id, "Execution race tenant", timestamp),
+            )
+            db.execute(
+                "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (str(uuid.uuid4()), tenant_id, hashlib.sha256(api_key.encode()).hexdigest(), timestamp),
+            )
+            db.execute(
+                """INSERT INTO agent_identities (
+                    tenant_id, agent_id, display_name, description, credential_hash,
+                    status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)""",
+                (tenant_id, agent_id, "Execution race agent", None,
+                 hashlib.sha256(agent_credential.encode()).hexdigest(), timestamp, timestamp),
+            )
+            db.execute(
+                """INSERT INTO approvals (
+                    approval_id, tenant_id, agent_id, action, resource_hash,
+                    jurisdiction, risk_level, status, reasons_json,
+                    policy_version, created_at, decided_at, decided_by
+                ) VALUES (?, ?, ?, 'send_email', ?, 'IN-DPDP', 'high',
+                          'approved', '[]', 'ci-postgres-v1', ?, ?, 'race-approver')""",
+                (approval_id, tenant_id, agent_id, resource_hash, timestamp, timestamp),
+            )
+            db.execute(
+                """INSERT INTO action_authorizations (
+                    authorization_id, tenant_id, agent_id, action, resource,
+                    resource_hash, jurisdiction, risk_level, decision,
+                    approval_id, policy_version, created_at, expires_at
+                ) VALUES (?, ?, ?, 'send_email', ?, ?, 'IN-DPDP', 'high',
+                          'require_approval', ?, 'ci-postgres-v1', ?,
+                          '2099-01-01T00:00:00+00:00')""",
+                (authorization_id, tenant_id, agent_id, resource,
+                 resource_hash, approval_id, timestamp),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        def execute_once():
+            return self.client.post(
+                f"/v1/execute/{authorization_id}",
+                headers={
+                    "X-API-Key": api_key,
+                    "X-Agent-Key": agent_credential,
+                    "Idempotency-Key": "stable-key-" + suffix,
+                },
+            )
+
+        with patch("action_authorization.httpx.AsyncClient", FakePolicyClient):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(lambda _: execute_once(), range(2)))
+
+        self.assertTrue(all(response.status_code in {200, 409} for response in responses))
+        self.assertTrue(any(response.status_code == 200 for response in responses))
+        db = connect_gateway_db(timeout=5)
+        try:
+            executions = db.execute(
+                "SELECT COUNT(*) AS total FROM action_executions "
+                "WHERE authorization_id = ?",
+                (authorization_id,),
+            ).fetchone()["total"]
+            started = db.execute(
+                "SELECT COUNT(*) AS total FROM execution_events "
+                "WHERE authorization_id = ? AND event_type = 'execution_started'",
+                (authorization_id,),
+            ).fetchone()["total"]
+            succeeded = db.execute(
+                "SELECT COUNT(*) AS total FROM execution_events "
+                "WHERE authorization_id = ? AND event_type = 'execution_succeeded'",
+                (authorization_id,),
+            ).fetchone()["total"]
+        finally:
+            db.close()
+        self.assertEqual(executions, 1)
+        self.assertEqual(started, 1)
+        self.assertEqual(succeeded, 1)
+
+
     def test_licensed_agent_registration_limit_is_race_safe(self):
         suffix = uuid.uuid4().hex[:12]
         tenant_id = "pg-license-race-" + suffix
