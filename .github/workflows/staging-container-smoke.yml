@@ -95,7 +95,12 @@ jobs:
             cat /tmp/hosted-ready.json || true
             exit 1
           fi
-          curl -fsS "$STAGING_BASE_URL/openapi.json" -o /tmp/hosted-openapi.json
+          openapi_code=$(curl -sS --max-time 10 -o /tmp/hosted-openapi.json -w "%{http_code}" "$STAGING_BASE_URL/openapi.json" || true)
+          if [ "$openapi_code" != "200" ]; then
+            echo "Hosted OpenAPI returned HTTP $openapi_code"
+            cat /tmp/hosted-openapi.json || true
+            exit 1
+          fi
           python - <<'PY'
           import json
           with open("/tmp/hosted-openapi.json", encoding="utf-8") as handle:
