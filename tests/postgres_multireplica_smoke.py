@@ -191,6 +191,52 @@ def main():
         replay_status, replay_body
     )
 
+    # Bounded cross-replica write burst: independent authorizations and
+    # executions are sent through both API replicas at once. This is a CI
+    # concurrency smoke test, not a production capacity/soak benchmark.
+    burst_authorizations = []
+    for index in range(8):
+        burst_status, burst_auth = request(
+            BASE_URLS[index % 2],
+            "/v1/authorize",
+            "POST",
+            {"X-API-Key": tenant_key, "X-Agent-Key": agent_credential},
+            {
+                "agent_id": agent_id,
+                "action": "send_email",
+                "resource": "invoice-123",
+                "jurisdiction": "IN-DPDP",
+                "risk_level": "low",
+            },
+        )
+        assert burst_status == 200 and burst_auth.get("decision") == "allow", (
+            index, burst_status, burst_auth
+        )
+        burst_authorizations.append(burst_auth["authorization_id"])
+
+    def execute_burst(item):
+        index, authorization_id = item
+        return request(
+            BASE_URLS[index % 2],
+            f"/v1/execute/{authorization_id}",
+            "POST",
+            {
+                "X-API-Key": tenant_key,
+                "X-Agent-Key": agent_credential,
+                "Idempotency-Key": f"replica-burst-{suffix}-{index}",
+            },
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        burst_results = list(pool.map(
+            execute_burst, enumerate(burst_authorizations)
+        ))
+    assert all(status == 200 for status, _ in burst_results), burst_results
+    assert all(
+        body.get("execution_status") == "succeeded"
+        for _, body in burst_results
+    ), burst_results
+
     # Race a second authorization's execution against agent revocation. The
     # revoke must commit; execution may only win if it acquired the same
     # identity-row lock first. No execution may pass after revocation wins.
