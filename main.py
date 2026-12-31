@@ -156,11 +156,15 @@ async def readiness():
 
     try:
         database_result = check_gateway_database()
-        components["database"] = (
-            "ready" if database_result.get("reachable") else "unhealthy"
+        database_ready = (
+            database_result.get("reachable")
+            and database_result.get("schema_ready", True)
         )
+        components["database"] = "ready" if database_ready else "unhealthy"
         components["database_backend"] = database_result.get("backend", "unknown")
-        if not database_result.get("reachable"):
+        if database_result.get("backend") == "postgresql":
+            components["database_schema_gaps"] = database_result.get("schema_gaps", {})
+        if not database_ready:
             ready = False
     except (sqlite3.Error, OSError, RuntimeError):
         components["database"] = "unavailable"
