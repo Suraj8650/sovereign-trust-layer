@@ -29,20 +29,31 @@ The PostgreSQL 16 integration workflow includes concurrent tests for:
 - Anchor receipt persistence: one receipt row per sequence.
 - Audit appends: multiple worker processes preserve contiguous sequence allocation and a valid hash chain.
 
-The separate PostgreSQL multi-replica workflow starts two independent gateway containers against one PostgreSQL 16 database. It provisions a managed tenant, registers an agent, creates a tenant permission, and verifies: (a) approve/reject requests racing through different replicas produce exactly one winner and one conflict; (b) duplicate execution requests racing through different replicas produce one execution and one conflict, with a later retry replaying the completed result; (c) execution racing with agent revocation obeys the identity-row lock, and execution after revocation is rejected; and (d) the shared audit chain verifies. This complete cross-replica workflow passed on commit `347e55262fceb04fb7722ac98eb3d6c35f27d8cb`. The recorded run output showed approval `[200, 409]`, duplicate execution `[200, 409]` followed by `replayed=true`, revocation race execution `401`, post-revocation execution `401`, and `audit_verified=true`.
+The separate PostgreSQL multi-replica workflow starts two independent gateway containers against one PostgreSQL 16 database. It provisions a managed tenant, registers an agent, creates a tenant permission, and verifies: (a) approve/reject requests racing through different replicas produce exactly one winner and one conflict; (b) duplicate execution requests racing through different replicas produce one execution and one conflict, with a later retry replaying the completed result; (c) execution racing with agent revocation obeys the identity-row lock, and execution after revocation is rejected; and (d) the shared audit chain verifies. This complete cross-replica workflow passed on commit `dc7ff9207aa52b2912feaf62fa522f7a5c1556ff`. The recorded run output showed approval `[200, 409]`, duplicate execution `[200, 409]` followed by `replayed=true`, revocation race execution `401`, post-revocation execution `401`, and `audit_verified=true`.
 
 The agent-identity, approval-hardening and execution-safety API workflows start PostgreSQL 16, apply migrations, and exercise tenant credentials, agent identity, approval, execution, revocation and audit persistence against that database. The live PostgreSQL workflow covers adapter behavior, schema readiness, audit integrity, runtime SQLite boundary and SQLite regression. A dedicated migration test verifies SQLite import, row-count parity, audit-chain preservation and sequence restoration.
 
 ## Verified CI on current code commit
 
-Previously verified code commit: `347e55262fceb04fb7722ac98eb3d6c35f27d8cb`.
+Commit: `dc7ff9207aa52b2912feaf62fa522f7a5c1556ff`
 
-All of these workflow runs completed successfully on that commit:
-- Live PostgreSQL Adapter Integration — run `52905683121` (11 live PostgreSQL adapter/API tests, audit integrity, schema readiness, migration and SQLite regression jobs).
-- Agent Identity Security Tests — run `52905683056`.
-- Approval Security Hardening Tests — run `52905683071`.
-- Action Execution Safety Tests — run `52905683022`.
-- PostgreSQL Multi-Replica Race Tests — run `52905683076`.
+All 13 workflow runs below completed successfully on this commit:
+- Live PostgreSQL Adapter Integration — run `52906816852` (11 live PostgreSQL adapter/API tests, audit integrity, schema readiness, migration and SQLite regression jobs).
+- Agent Identity Security Tests — run `52906816860`.
+- Approval Security Hardening Tests — run `52906816874`.
+- Action Execution Safety Tests — run `52906816890`.
+- PostgreSQL Multi-Replica Race Tests — run `52906816898`.
+- Gateway PostgreSQL Migration Tests — run `52906816891`.
+- Audit Integrity and Resilience Tests — run `52906816875` (full unit suite passed, then Compose/API audit checks).
+- External Trust Anchoring Tests — run `52906816903` (full unit suite including Ed25519 receipt verification passed, then fail-closed endpoint checks).
+- Customer Control Plane Checks — run `52906816901`.
+- Self-Hosted License Verification Tests — run `52906816896`.
+- Production Operations Foundation — run `52906816893` (backup/restore tests, compose validation, hardened image builds, non-root and readiness checks).
+- Gateway Database Adapter Tests — run `52906816928`.
+- Sovereign Trust Layer Security Tests — run `52906816856`.
+
+The SQLite-only full-suite jobs now skip PostgreSQL-only test classes when no live PostgreSQL URL is configured. Tests importing the app use isolated temporary SQLite database paths, avoiding host-runner writes to `/var/lib/trust`. The live PostgreSQL workflow still runs those PostgreSQL classes against PostgreSQL 16.
+
 
 ## Remaining acceptance gates
 
