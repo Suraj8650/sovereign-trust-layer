@@ -14,7 +14,7 @@ while [ "$attempt" -lt 30 ]; do
     echo "OPA process exited before becoming healthy" >&2
     exit 1
   fi
-  if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=0.5).read()" >/dev/null 2>&1; then
+  if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=1.0).read()" >/dev/null 2>&1; then
     echo "OPA health endpoint ready"
     break
   fi
