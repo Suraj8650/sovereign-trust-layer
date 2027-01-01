@@ -234,6 +234,13 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
             def acquire_independent_write_lock():
                 db = connect_gateway_db(timeout=0.5)
                 try:
+                    # psycopg's connect_timeout does not bound a later advisory
+                    # lock wait. Set a server-side lock timeout before asking
+                    # for the transaction-scoped advisory lock so regressions
+                    # fail within a bounded interval instead of wedging CI.
+                    from gateway_database import postgres_enabled
+                    if postgres_enabled():
+                        db.execute("SET lock_timeout = '500ms'")
                     db.execute("BEGIN IMMEDIATE")
                     db.execute("SELECT 1")
                     db.commit()
