@@ -30,6 +30,22 @@ def canonical_checkpoint_bytes(checkpoint):
 
 
 def _run_ots(args, timeout=COMMAND_TIMEOUT_SECONDS):
+    # Render containers may set HOME to /nonexistent. The OTS client creates
+    # ~/.cache/ots before every command, so give it an explicitly writable
+    # runtime directory instead of inheriting the platform's non-writable HOME.
+    ots_home = Path(os.getenv("OTS_HOME", "/tmp/stl-ots-home"))
+    try:
+        ots_home.mkdir(parents=True, exist_ok=True)
+        os.chmod(ots_home, 0o700)
+    except OSError as exc:
+        raise OpenTimestampsError(
+            "Unable to prepare writable OpenTimestamps cache directory"
+        ) from exc
+
+    child_env = os.environ.copy()
+    child_env["HOME"] = str(ots_home)
+    child_env["XDG_CACHE_HOME"] = str(ots_home / ".cache")
+
     try:
         result = subprocess.run(
             [OTS_BINARY, *args],
@@ -37,6 +53,7 @@ def _run_ots(args, timeout=COMMAND_TIMEOUT_SECONDS):
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=child_env,
         )
     except FileNotFoundError as exc:
         raise OpenTimestampsError(
