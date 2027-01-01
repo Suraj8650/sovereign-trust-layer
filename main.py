@@ -1,6 +1,9 @@
 
+import hashlib
+import hmac
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,6 +83,7 @@ async def console_home():
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
+AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY") or os.getenv("CREDENTIAL_HASH_PEPPER") or os.getenv("MASTER_ADMIN_KEY") or os.getenv("GATEWAY_PROVISIONING_KEY", "")
 
 try:
     TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
@@ -119,21 +123,29 @@ def authenticate_tenant(api_key):
     raise HTTPException(status_code=401, detail="Invalid API key")
 
 
+def audit_reference(value):
+    if not AUDIT_PSEUDONYM_KEY:
+        raise RuntimeError("AUDIT_PSEUDONYM_KEY must be configured")
+    return hmac.new(AUDIT_PSEUDONYM_KEY.encode("utf-8"), str(value).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+def safe_reason_code(reason):
+    # Persist stable machine-readable codes only, never arbitrary policy text.
+    candidates = str(reason).lower().split(",")
+    safe = [item.strip() for item in candidates if re.fullmatch(r"[a-z0-9_.:-]{1,64}", item.strip())]
+    return safe[:8] or ["policy_reason_redacted"]
+
 def write_audit(tenant_id, jurisdiction, decision, reason):
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "tenant_id": tenant_id,
+        "tenant_ref": audit_reference(tenant_id),
         "jurisdiction": jurisdiction,
         "decision": decision,
-        "reason": reason
+        "reason_codes": safe_reason_code(reason)
     }
-
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
-
     with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\n")
-
+        file.write(json.dumps(record) + "\\n")
 
 @app.get("/health")
 async def health():
