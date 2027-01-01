@@ -1,0 +1,40 @@
+name: STL Python SDK Tests
+
+on:
+  push:
+    branches:
+      - main
+      - mission-021-render-staging-infrastructure
+    paths:
+      - "stl_sdk/**"
+      - "tests/test_stl_sdk.py"
+      - "pyproject.toml"
+      - ".github/workflows/python-sdk-test.yml"
+  pull_request:
+    paths:
+      - "stl_sdk/**"
+      - "tests/test_stl_sdk.py"
+      - "pyproject.toml"
+      - ".github/workflows/python-sdk-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stl-python-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdk-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install SDK and test dependencies
+        run: python -m pip install -e ".[test]"
+      - name: Run SDK safety contract tests
+        run: python -m pytest -q tests/test_stl_sdk.py
