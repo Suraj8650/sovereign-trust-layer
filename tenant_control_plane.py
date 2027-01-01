@@ -23,6 +23,7 @@ DB_PATH = os.getenv(
 
 MASTER_ADMIN_KEY = os.getenv("MASTER_ADMIN_KEY", "")
 GATEWAY_PROVISIONING_KEY = os.getenv("GATEWAY_PROVISIONING_KEY", "")
+CREDENTIAL_HASH_PEPPER = os.getenv("CREDENTIAL_HASH_PEPPER", "")
 
 
 def now_utc():
@@ -39,6 +40,13 @@ def append_control_plane_audit(db, event_type, tenant_id, actor_id, payload, tim
 
 
 def digest(value):
+    if not CREDENTIAL_HASH_PEPPER:
+        raise HTTPException(status_code=503, detail="Credential hashing key is not configured.")
+    return hmac.new(CREDENTIAL_HASH_PEPPER.encode("utf-8"), value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def legacy_digest(value):
+    """Verify credentials created before keyed hashing during lazy migration."""
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
@@ -202,16 +210,18 @@ def authenticate_tenant(api_key):
         )
 
     key_hash = digest(api_key)
-
+    old_hash = legacy_digest(api_key)
     try:
         with get_db() as db:
             row = db.execute("""
-                SELECT k.tenant_id, t.status AS tenant_status
+                SELECT k.key_id, k.key_hash, k.tenant_id, t.status AS tenant_status
                 FROM tenant_api_keys k
                 JOIN tenants t ON t.tenant_id = k.tenant_id
-                WHERE k.key_hash = ?
-                  AND k.status = 'active'
-            """, (key_hash,)).fetchone()
+                WHERE k.key_hash IN (?, ?) AND k.status = 'active'
+                ORDER BY CASE WHEN k.key_hash = ? THEN 0 ELSE 1 END LIMIT 1
+            """, (key_hash, old_hash, key_hash)).fetchone()
+            if row is not None and row["key_hash"] == old_hash:
+                db.execute("UPDATE tenant_api_keys SET key_hash = ? WHERE key_id = ? AND key_hash = ? AND status = 'active'", (key_hash, row["key_id"], old_hash))
     except sqlite3.Error as exc:
         raise HTTPException(
             status_code=503,
@@ -234,16 +244,20 @@ def authenticate_approver(api_key):
             detail="Approver credential required.",
         )
 
+    key_hash = digest(api_key)
+    old_hash = legacy_digest(api_key)
     try:
         with get_db() as db:
             row = db.execute("""
-                SELECT k.tenant_id, k.approver_id,
+                SELECT k.key_id, k.key_hash, k.tenant_id, k.approver_id,
                        t.status AS tenant_status
                 FROM tenant_approver_keys k
                 JOIN tenants t ON t.tenant_id = k.tenant_id
-                WHERE k.key_hash = ?
-                  AND k.status = 'active'
-            """, (digest(api_key),)).fetchone()
+                WHERE k.key_hash IN (?, ?) AND k.status = 'active'
+                ORDER BY CASE WHEN k.key_hash = ? THEN 0 ELSE 1 END LIMIT 1
+            """, (key_hash, old_hash, key_hash)).fetchone()
+            if row is not None and row["key_hash"] == old_hash:
+                db.execute("UPDATE tenant_approver_keys SET key_hash = ? WHERE key_id = ? AND key_hash = ? AND status = 'active'", (key_hash, row["key_id"], old_hash))
     except sqlite3.Error as exc:
         raise HTTPException(
             status_code=503,
