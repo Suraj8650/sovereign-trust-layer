@@ -30,7 +30,7 @@ jobs:
             code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 60 "$url" 2>/dev/null)"
             rc=$?
             if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
-              failures="\${failures}\${name}: HTTP \${code:-no-response} (curl exit \${rc})"$'\\n'
+              failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc})"$'\n'
             fi
           }
           check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
@@ -51,8 +51,8 @@ jobs:
         if: always()
         uses: actions/github-script@v7
         env:
-          HEALTH_STATUS: \${{ steps.probe.outputs.status }}
-          HEALTH_DETAILS: \${{ steps.probe.outputs.details }}
+          HEALTH_STATUS: ${{ steps.probe.outputs.status }}
+          HEALTH_DETAILS: ${{ steps.probe.outputs.details }}
         with:
           script: |
             const title = "[STAGING] Sovereign gateway health degraded";
@@ -81,7 +81,7 @@ jobs:
                 "- https://sovereign-staging-gateway-xv6n.onrender.com/ready",
                 "",
                 "This monitor checks staging only. Investigate Render deploys, gateway logs, PostgreSQL readiness and OPA health. Do not disable fail-closed policy enforcement."
-              ].join("\\n");
+              ].join("\n");
               if (incident) {
                 await github.rest.issues.update({
                   owner, repo, issue_number: incident.number, body
