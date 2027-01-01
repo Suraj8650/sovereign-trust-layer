@@ -1,0 +1,46 @@
+name: Live Model Agent Through STL Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      llm_base_url:
+        description: "HTTPS OpenAI-compatible provider base URL"
+        required: true
+        default: "https://api.openai.com/v1"
+        type: string
+      llm_model:
+        description: "Provider model identifier"
+        required: true
+        default: "gpt-4o-mini"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stl-staging-live-model-agent
+  cancel-in-progress: false
+
+jobs:
+  live-model-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install gateway client dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run one real provider call through STL staging
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_TENANT_A_API_KEY: ${{ secrets.STL_STAGING_TENANT_A_API_KEY }}
+          STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
+          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          LLM_MODEL: ${{ inputs.llm_model }}
+        run: python scripts/staging_model_agent_smoke.py
