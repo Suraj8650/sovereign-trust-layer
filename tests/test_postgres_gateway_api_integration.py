@@ -315,5 +315,94 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
 
 
 
+    def test_zz_concurrent_permission_revocation_and_execution_are_serialized(self):
+        agent_id = "ci-permission-race-" + uuid.uuid4().hex[:12]
+        registered = self.client.post(
+            "/v1/agents",
+            headers={"X-API-Key": "ci-tenant-key"},
+            json={
+                "agent_id": agent_id,
+                "display_name": "Permission race integration agent",
+                "description": "Isolated concurrent permission revocation test",
+            },
+        )
+        self.assertEqual(registered.status_code, 201, registered.text)
+        headers = {
+            "X-API-Key": "ci-tenant-key",
+            "X-Agent-Key": registered.json()["agent_credential"],
+        }
+
+        permission = self.client.post(
+            "/v1/control/permissions",
+            headers={"X-API-Key": "ci-tenant-key"},
+            json={
+                "agent_id": agent_id,
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "allow_high_risk": False,
+            },
+        )
+        self.assertEqual(permission.status_code, 201, permission.text)
+        permission_id = permission.json()["permission"]["permission_id"]
+
+        authorized = self.client.post(
+            "/v1/authorize",
+            headers=headers,
+            json={
+                "agent_id": agent_id,
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "jurisdiction": "IN-DPDP",
+                "risk_level": "low",
+                "context": "Concurrent permission revocation race test",
+            },
+        )
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        self.assertEqual(authorized.json()["decision"], "allow")
+        authorization_id = authorized.json()["authorization_id"]
+
+        barrier = threading.Barrier(2)
+
+        def execute():
+            barrier.wait(timeout=10)
+            return self.client.post(
+                f"/v1/execute/{authorization_id}",
+                headers={
+                    **headers,
+                    "Idempotency-Key": "pg-permission-race-" + uuid.uuid4().hex,
+                },
+                json={},
+            )
+
+        def revoke_permission():
+            barrier.wait(timeout=10)
+            return self.client.delete(
+                f"/v1/control/permissions/{permission_id}",
+                headers={"X-API-Key": "ci-tenant-key"},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            execution_future = pool.submit(execute)
+            revoke_future = pool.submit(revoke_permission)
+            execution = execution_future.result()
+            revoked = revoke_future.result()
+
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertIn(execution.status_code, {200, 403}, execution.text)
+        if execution.status_code == 200:
+            self.assertFalse(execution.json()["result"]["side_effect_performed"])
+
+        after_revoke = self.client.post(
+            f"/v1/execute/{authorization_id}",
+            headers={
+                **headers,
+                "Idempotency-Key": "pg-after-permission-revoke-" + uuid.uuid4().hex,
+            },
+            json={},
+        )
+        self.assertEqual(after_revoke.status_code, 403, after_revoke.text)
+
+
+
 if __name__ == "__main__":
     unittest.main()
