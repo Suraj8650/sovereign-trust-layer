@@ -3,6 +3,7 @@
 The workflow provisions a disposable PostgreSQL 16 service and starts OPA.
 No customer data or external action adapter is involved.
 """
+import hashlib
 import os
 import threading
 import uuid
@@ -186,6 +187,45 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
 
 
     def test_z_concurrent_agent_revocation_and_execution_are_serialized(self):
+        from gateway_database import connect_gateway_db
+
+        # Promote the synthetic CI tenant to the database-backed control plane
+        # so the test can create a narrowly scoped permission through the API.
+        tenant_key_hash = hashlib.sha256(b"ci-tenant-key").hexdigest()
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            tenant = db.execute(
+                "SELECT tenant_id FROM tenants WHERE tenant_id = ?",
+                ("ci-tenant",),
+            ).fetchone()
+            if tenant is None:
+                db.execute(
+                    "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                    "VALUES (?, ?, 'active', ?)",
+                    ("ci-tenant", "CI integration tenant", "2027-01-01T00:00:00+00:00"),
+                )
+            key = db.execute(
+                "SELECT key_id FROM tenant_api_keys "
+                "WHERE tenant_id = ? AND key_hash = ? AND status = 'active'",
+                ("ci-tenant", tenant_key_hash),
+            ).fetchone()
+            if key is None:
+                db.execute(
+                    "INSERT INTO tenant_api_keys "
+                    "(key_id, tenant_id, key_hash, status, created_at) "
+                    "VALUES (?, ?, ?, 'active', ?)",
+                    (
+                        str(uuid.uuid4()),
+                        "ci-tenant",
+                        tenant_key_hash,
+                        "2027-01-01T00:00:00+00:00",
+                    ),
+                )
+            db.commit()
+        finally:
+            db.close()
+
         agent_id = "ci-revoke-race-" + uuid.uuid4().hex[:12]
         registered = self.client.post(
             "/v1/agents",
