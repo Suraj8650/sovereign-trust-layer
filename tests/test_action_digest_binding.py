@@ -1,4 +1,5 @@
 """PostgreSQL API tests proving approval is bound to canonical action arguments."""
+import hashlib
 import os
 import unittest
 import uuid
@@ -36,6 +37,54 @@ class ActionDigestBindingTests(unittest.TestCase):
             "X-API-Key": "ci-tenant-key",
             "X-Agent-Key": cls.agent_key,
         }
+
+        # Keep this test independent when the shared CI tenant has been
+        # promoted from legacy credentials to the managed control plane.
+        tenant_key_hash = hashlib.sha256(b"ci-tenant-key").hexdigest()
+        with connect_gateway_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            tenant = db.execute(
+                "SELECT tenant_id FROM tenants WHERE tenant_id = ?",
+                ("ci-tenant",),
+            ).fetchone()
+            if tenant is None:
+                db.execute(
+                    "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                    "VALUES (?, ?, 'active', ?)",
+                    ("ci-tenant", "CI integration tenant", "2027-01-01T00:00:00+00:00"),
+                )
+            key = db.execute(
+                "SELECT key_id FROM tenant_api_keys "
+                "WHERE tenant_id = ? AND key_hash = ? AND status = 'active'",
+                ("ci-tenant", tenant_key_hash),
+            ).fetchone()
+            if key is None:
+                db.execute(
+                    "INSERT INTO tenant_api_keys "
+                    "(key_id, tenant_id, key_hash, status, created_at) "
+                    "VALUES (?, ?, ?, 'active', ?)",
+                    (
+                        str(uuid.uuid4()),
+                        "ci-tenant",
+                        tenant_key_hash,
+                        "2027-01-01T00:00:00+00:00",
+                    ),
+                )
+
+        permission = cls.client.post(
+            "/v1/control/permissions",
+            headers={"X-API-Key": "ci-tenant-key"},
+            json={
+                "agent_id": cls.agent_id,
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "allow_high_risk": False,
+            },
+        )
+        if permission.status_code != 201:
+            raise AssertionError(
+                f"Digest test permission setup failed: {permission.status_code} {permission.text}"
+            )
 
     @classmethod
     def tearDownClass(cls):
