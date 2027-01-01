@@ -69,16 +69,23 @@ def _secure_base_url(name: str, value: str) -> str:
 
 def _config(source: dict[str, str] | None) -> dict[str, str]:
     env = source if source is not None else os.environ
-    required = ("LLM_API_KEY", "STL_URL", "STL_TENANT_API_KEY", "STL_AGENT_ID", "STL_AGENT_API_KEY")
+    llm_base_url = _secure_base_url(
+        "LLM_BASE_URL", env.get("LLM_BASE_URL", "https://api.openai.com/v1")
+    )
+    llm_host = urlparse(llm_base_url).hostname or ""
+    local_model_endpoint = llm_host.lower() in {"localhost", "127.0.0.1", "::1"}
+
+    required = ("STL_URL", "STL_TENANT_API_KEY", "STL_AGENT_ID", "STL_AGENT_API_KEY")
     missing = [name for name in required if not env.get(name)]
+    if not local_model_endpoint and not env.get("LLM_API_KEY"):
+        missing.append("LLM_API_KEY")
     if missing:
         raise RuntimeError("Missing required environment variables: " + ", ".join(missing))
 
     return {
-        "LLM_API_KEY": env["LLM_API_KEY"],
-        "LLM_BASE_URL": _secure_base_url(
-            "LLM_BASE_URL", env.get("LLM_BASE_URL", "https://api.openai.com/v1")
-        ),
+        # Local Ollama does not require an API key. Remote model endpoints do.
+        "LLM_API_KEY": env.get("LLM_API_KEY", ""),
+        "LLM_BASE_URL": llm_base_url,
         "LLM_MODEL": env.get("LLM_MODEL", "gpt-4o-mini"),
         "STL_URL": _secure_base_url("STL_URL", env["STL_URL"]),
         "STL_TENANT_API_KEY": env["STL_TENANT_API_KEY"],
@@ -106,7 +113,10 @@ def run_once(
     try:
         model_response = model_client.post(
             cfg["LLM_BASE_URL"] + "/chat/completions",
-            headers={"Authorization": "Bearer " + cfg["LLM_API_KEY"]},
+            headers=(
+                {"Authorization": "Bearer " + cfg["LLM_API_KEY"]}
+                if cfg["LLM_API_KEY"] else {}
+            ),
             json={
                 "model": cfg["LLM_MODEL"],
                 "temperature": 0,
