@@ -230,6 +230,7 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
                 "UPDATE action_authorizations SET expires_at = ? WHERE authorization_id = ?",
                 (expires_at, authorization_id),
             )
+            db.commit()
         finally:
             db.close()
 
