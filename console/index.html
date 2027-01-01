@@ -6,78 +6,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sovereign | Trust Console</title>
 <style>
-:root {
-  --bg:#090d18;--panel:#111827;--panel2:#172235;
-  --line:#26354b;--text:#edf4ff;--muted:#91a2ba;
-  --cyan:#55d9ee;--green:#39d99a;--red:#ff687c;
-  --amber:#f6bd60;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);
-font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
-header{height:70px;border-bottom:1px solid var(--line);
-display:flex;align-items:center;justify-content:space-between;
-padding:0 5%;background:#0d1422}
-.brand{font-weight:800;letter-spacing:.5px}
-.brand span{color:var(--cyan)}
-.status{font-size:12px;color:var(--green)}
-main{max-width:1250px;margin:auto;padding:28px 20px}
-h1{font-size:27px;margin:0 0 8px}
-.subtitle{color:var(--muted);margin:0 0 25px;font-size:14px}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.panel{background:var(--panel);border:1px solid var(--line);
-border-radius:13px;padding:18px;margin-bottom:16px}
-.metric{font-size:27px;font-weight:800;margin-top:9px}
-.muted{color:var(--muted);font-size:12px}
-.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-h2{font-size:16px;margin:0 0 15px}
-label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
-input,select,textarea{width:100%;background:#0b1321;color:var(--text);
-border:1px solid var(--line);border-radius:8px;padding:11px;
-font:inherit;font-size:13px;outline:none}
-input:focus,select:focus,textarea:focus{border-color:var(--cyan)}
-textarea{min-height:72px;resize:vertical}
-button{border:0;border-radius:8px;padding:11px 15px;
-background:var(--cyan);color:#06121b;font-weight:750;
-cursor:pointer;margin-top:13px}
-button.secondary{background:#26364d;color:var(--text)}
-button.danger{background:#542432;color:#ffdbe1}
-button:disabled{opacity:.5;cursor:not-allowed}
-.actions{display:flex;gap:8px;flex-wrap:wrap}
-.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e19;
-border:1px solid var(--line);border-radius:9px;padding:12px;
-font-size:12px;color:#c7d8ed;max-height:300px;overflow:auto;margin-top:12px}
-.tag{display:inline-block;padding:5px 8px;border-radius:6px;
-background:#183b3d;color:var(--green);font-size:11px}
-.warning{color:var(--amber);font-size:12px;line-height:1.6}
-table{width:100%;border-collapse:collapse;font-size:12px}
-td,th{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line)}
-th{color:var(--muted);font-weight:600}
-.full{grid-column:1/-1}
-.hidden{display:none}
-#notice{position:sticky;top:0;z-index:4;padding:10px 5%;
-background:#14243a;color:var(--cyan);font-size:13px;display:none}
-footer{color:var(--muted);font-size:11px;padding:20px 0}
-@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}
-.layout{grid-template-columns:1fr}}
-@media(max-width:480px){main{padding:20px 12px}.grid{gap:8px}
-.panel{padding:13px}.metric{font-size:22px}}
+:root{--bg:#050609;--surface:#0b0e14;--line:rgba(171,190,218,.14);--text:#f2f5fa;--muted:#8490a2;--cyan:#74e6f2;--green:#71e0b0;--red:#ff6c86;--amber:#e9bd72;--violet:#a58bff;--pink:#f17fce;--blue:#6ca8ff}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:100px}
+body{margin:0;min-height:100vh;color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;background:radial-gradient(ellipse at 74% 0%,rgba(49,70,105,.19),transparent 36%),radial-gradient(ellipse at 5% 42%,rgba(53,35,78,.13),transparent 35%),var(--bg);overflow-x:hidden}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;opacity:.15;background-image:linear-gradient(rgba(160,180,210,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(160,180,210,.045) 1px,transparent 1px);background-size:58px 58px;mask-image:linear-gradient(to bottom,black,transparent 78%)}
+body:after{content:"";position:fixed;inset:-40%;pointer-events:none;z-index:-1;background:conic-gradient(from 40deg,transparent 0 28%,rgba(105,95,255,.04) 34%,transparent 40% 56%,rgba(80,220,225,.04) 63%,transparent 70%);animation:aurora 34s linear infinite}
+@keyframes aurora{to{transform:rotate(360deg)}}@keyframes breathe{0%,100%{opacity:.55;transform:scale(.96)}50%{opacity:1;transform:scale(1.04)}}@keyframes orbit{to{transform:rotate(360deg)}}@keyframes scan{0%{transform:translateY(-120%);opacity:0}15%{opacity:.45}85%{opacity:.45}100%{transform:translateY(450%);opacity:0}}@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+header{height:76px;position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(18px,5vw,76px);background:rgba(5,6,9,.84);backdrop-filter:blur(22px);border-bottom:1px solid var(--line)}
+.brand{font-size:13px;font-weight:850;letter-spacing:3.5px;display:flex;align-items:center;gap:13px}.brand:before{content:"";width:27px;height:27px;border:1px solid rgba(213,226,245,.65);transform:rotate(45deg);background:linear-gradient(135deg,rgba(255,255,255,.15),transparent 55%);box-shadow:0 0 22px rgba(120,175,255,.16);clip-path:polygon(50% 0,100% 24%,86% 78%,50% 100%,14% 78%,0 24%)}.brand span{background:linear-gradient(100deg,#8ee8f1,#a9a1ff 48%,#f18bcb 78%,#e9c98a);-webkit-background-clip:text;background-clip:text;color:transparent}
+.status{font-size:10px;letter-spacing:2px;color:#a7b4c6;text-transform:uppercase;display:flex;align-items:center;gap:9px}.status:before{content:"";width:7px;height:7px;border-radius:50%;background:#70e1b0;box-shadow:0 0 12px #70e1b0}
+main{max-width:1480px;margin:auto;padding:35px clamp(16px,4vw,58px) 60px}h1{font-size:clamp(29px,4vw,46px);letter-spacing:-1.9px;line-height:1.05;margin:0 0 10px;font-weight:760}.subtitle{color:#a3afc0;margin:0 0 25px;font-size:13px;letter-spacing:.5px}
+.hero{position:relative;min-height:185px;margin:24px 0 23px;padding:27px 32px;overflow:hidden;border:1px solid rgba(163,183,215,.18);border-radius:20px;background:linear-gradient(112deg,rgba(18,23,33,.96),rgba(9,12,18,.92) 62%,rgba(23,20,35,.8));display:flex;align-items:center;justify-content:space-between;gap:20px;box-shadow:0 24px 70px rgba(0,0,0,.25)}.hero:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,#8fe7f2 22%,#9d8cff 54%,#ef8acb 80%,transparent);opacity:.8}.hero:after{content:"";position:absolute;left:0;top:0;width:100%;height:2px;background:linear-gradient(90deg,transparent,rgba(160,200,255,.5),transparent);animation:scan 8s ease-in-out infinite;pointer-events:none}.hero-copy{position:relative;z-index:2;max-width:690px}.eyebrow{font-size:9px;letter-spacing:3px;color:#9daec4;text-transform:uppercase;margin-bottom:13px}.hero h2{font-size:clamp(18px,2.4vw,27px);letter-spacing:-.7px;margin:0 0 9px;font-weight:650}.hero p{font-size:12px;line-height:1.7;color:#95a2b5;margin:0;max-width:580px}
+.core{position:relative;flex:0 0 145px;width:145px;height:125px;display:grid;place-items:center}.core:before,.core:after{content:"";position:absolute;width:105px;height:105px;border:1px solid rgba(125,178,220,.32);border-radius:50%;box-shadow:0 0 28px rgba(111,148,255,.08),inset 0 0 22px rgba(111,148,255,.05)}.core:before{border-style:dashed;animation:orbit 22s linear infinite}.core:after{width:78px;height:78px;border-color:rgba(214,193,255,.35);animation:orbit 15s linear infinite reverse}.core i{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#a3eaff 22%,#8979f4 57%,#20213b 78%);box-shadow:0 0 18px #8ab9ff,0 0 55px rgba(137,121,244,.55);animation:breathe 4s ease-in-out infinite}.core b{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent,#7fe8f2,transparent,#a58bff,transparent,#ef8acb,transparent);mask:radial-gradient(transparent 48%,#000 50%,#000 51%,transparent 53%);animation:orbit 12s linear infinite}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.panel{position:relative;background:linear-gradient(145deg,rgba(15,19,27,.96),rgba(9,12,18,.97));border:1px solid var(--line);border-radius:15px;padding:20px;margin-bottom:15px;box-shadow:0 12px 35px rgba(0,0,0,.14);transition:border-color .25s,transform .25s,box-shadow .25s;animation:rise .55s both}.panel:hover{border-color:rgba(142,177,220,.28);box-shadow:0 16px 45px rgba(0,0,0,.23);transform:translateY(-2px)}.grid .panel:nth-child(2){animation-delay:.06s}.grid .panel:nth-child(3){animation-delay:.12s}.grid .panel:nth-child(4){animation-delay:.18s}
+.metric{font-size:30px;font-weight:720;letter-spacing:-1px;margin-top:11px;font-variant-numeric:tabular-nums}.muted{color:var(--muted);font-size:10px;letter-spacing:1.1px;text-transform:uppercase}.layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;align-items:start}h2{font-size:14px;letter-spacing:.1px;margin:0 0 17px;font-weight:680}.panel h2:before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;margin:0 10px 2px 0;background:linear-gradient(135deg,#7de5ef,#aa91ff);box-shadow:0 0 10px rgba(125,229,239,.5)}
+label{display:block;font-size:10px;letter-spacing:.6px;color:#a0aec0;margin:13px 0 7px}input,select,textarea{width:100%;background:rgba(4,7,12,.8);color:var(--text);border:1px solid rgba(155,177,207,.18);border-radius:9px;padding:11px 12px;font:inherit;font-size:12px;outline:none;transition:border-color .2s,box-shadow .2s}input:focus,select:focus,textarea:focus{border-color:rgba(125,218,237,.65);box-shadow:0 0 0 3px rgba(91,204,222,.08)}textarea{min-height:75px;resize:vertical}
+button{border:1px solid transparent;border-radius:9px;padding:11px 15px;background:linear-gradient(105deg,#d9f6f5,#a9baff 55%,#d9b5ed);color:#090c14;font-weight:780;font-size:11px;letter-spacing:.25px;cursor:pointer;margin-top:14px;transition:transform .2s,filter .2s,box-shadow .2s}button:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 7px 24px rgba(138,174,255,.18)}button:active{transform:translateY(0)}button.secondary{background:rgba(35,43,58,.7);border-color:rgba(166,185,212,.18);color:#d7e0ec}button.danger{background:rgba(91,34,52,.7);border-color:rgba(255,108,134,.24);color:#ffdbe2}button:disabled{opacity:.5;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap}
+.result{white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(3,6,10,.72);border:1px solid rgba(155,177,207,.13);border-radius:10px;padding:13px;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dc;max-height:300px;overflow:auto;margin-top:13px}.tag{display:inline-block;padding:5px 8px;border-radius:6px;background:#183b3d;color:var(--green);font-size:11px}.warning{color:var(--amber);font-size:11px;line-height:1.7}table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:600}.full{grid-column:1/-1}.hidden{display:none}#notice{position:sticky;top:76px;z-index:15;padding:11px 5%;background:rgba(15,26,40,.96);backdrop-filter:blur(12px);color:#9deaf0;font-size:12px;border-bottom:1px solid rgba(125,218,237,.2)}footer{color:#687587;font-size:10px;line-height:1.7;padding:25px 2px 10px;border-top:1px solid var(--line);margin-top:15px;letter-spacing:.25px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{padding:24px}.layout{gap:12px}}@media(max-width:640px){header{height:64px;padding:0 16px}.status{font-size:9px;letter-spacing:1px}main{padding:24px 13px 42px}.hero{min-height:160px;padding:21px 18px}.core{flex-basis:90px;width:90px;transform:scale(.78)}.layout{grid-template-columns:1fr}.panel{padding:16px}.metric{font-size:25px}#notice{top:64px}}@media(max-width:420px){.grid{gap:8px}.grid .panel{padding:13px}.muted{font-size:9px}.metric{font-size:22px}.hero{gap:0}.core{margin-right:-18px;transform:scale(.64)}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">SOVEREIGN <span>TRUST</span></div>
-  <div class="status">● TRUST CONSOLE</div>
+  <div class="status">TRUST CONSOLE &nbsp; / &nbsp; SYSTEM ACTIVE</div>
 </header>
 <div id="notice"></div>
 <main>
   <h1>AI Trust Control Center</h1>
   <p class="subtitle">Identity · Permissions · Authorization · Human Approval · Execution</p>
+  <section class="hero"><div class="hero-copy"><div class="eyebrow">SOVEREIGN CONTROL PLANE &nbsp; / &nbsp; 01</div><h2>Trust is not assumed. It is engineered.</h2><p>A command environment for the next generation of autonomous systems. Every identity verified. Every action governed. Every decision accountable.</p></div><div class="core" aria-hidden="true"><i></i><b></b></div></section>
 
   <section class="panel">
     <h2>Gateway connection</h2>
     <label>Gateway API URL</label>
-    <input id="base" value="" placeholder="Uses this page origin by default">
+    <input id="base" value="https://sovereign-staging-gateway-xv6n.onrender.com" placeholder="https://your-gateway.example.com">
     <div class="layout">
       <div>
         <label>Tenant API key</label>
@@ -195,7 +158,7 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
   </div>
 
   <footer>
-    Sovereign AI Trust Gateway · Console prototype · Verify all decisions on the gateway.
+    SOVEREIGN TRUST · AI GOVERNANCE INFRASTRUCTURE · Verify all decisions on the gateway.
     This interface is not a security certification or compliance determination.
   </footer>
 </main>
