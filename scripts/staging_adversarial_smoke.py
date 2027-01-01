@@ -54,7 +54,7 @@ def main() -> int:
 
     with httpx.Client(
         base_url=base_url,
-        timeout=20.0,
+        timeout=httpx.Timeout(60.0, connect=10.0),
         follow_redirects=False,
         trust_env=False,
     ) as client:
