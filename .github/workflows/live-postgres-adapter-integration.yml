@@ -9,10 +9,13 @@ on:
       - mission-020-action-digest-binding
       - mission-020-mcp-payload-bound-demo
       - mission-021-render-staging-infrastructure
+      - mission-023-opentimestamps-audit-anchor
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
       - mission-018-postgresql-audit-ledger
+      - mission-021-render-staging-infrastructure
+      - mission-023-opentimestamps-audit-anchor
   workflow_dispatch:
 
 permissions:
