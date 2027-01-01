@@ -772,6 +772,20 @@ async def decide_approval(
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
 
+            existing_approval = db.execute("""
+                SELECT status FROM approvals
+                WHERE approval_id = ? AND tenant_id = ?
+            """, (approval_id, tenant_id)).fetchone()
+            if existing_approval is None:
+                raise HTTPException(
+                    status_code=404, detail="Approval not found."
+                )
+            if existing_approval["status"] != "pending":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Approval has already been decided."
+                )
+
             # Approval is only meaningful while its linked authorization is
             # still live. Check expiry inside the same write transaction as
             # the decision so an approver cannot approve a stale request.
