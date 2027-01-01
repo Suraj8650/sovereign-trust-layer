@@ -227,7 +227,11 @@ async def readiness():
     ready = True
 
     try:
-        storage_result = await asyncio.to_thread(check_readiness_storage)
+        # Bound the full storage probe in addition to database-level limits.
+        storage_result = await asyncio.wait_for(
+            asyncio.to_thread(check_readiness_storage),
+            timeout=2.5,
+        )
         components["database"] = storage_result["database"]
         components["audit_storage"] = storage_result["audit_storage"]
         components["database_backend"] = storage_result["backend"]
@@ -240,7 +244,7 @@ async def readiness():
     # health-check timeout, even when an internal dependency is unhealthy.
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(2.0, connect=1.0),
+            timeout=httpx.Timeout(1.5, connect=0.75),
             trust_env=False,
         ) as client:
             response = await client.get(f"{OPA_URL}/health")
