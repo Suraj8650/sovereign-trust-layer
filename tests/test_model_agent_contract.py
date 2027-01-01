@@ -106,6 +106,30 @@ class ModelAgentContractTests(unittest.TestCase):
         parsed = agent._config(config)
         self.assertEqual(parsed["STL_URL"], "http://127.0.0.1:8000")
 
+    def test_allows_local_ollama_without_an_api_key(self):
+        model = FakeModelClient(json.dumps(self.proposal))
+        gateway = FakeGatewayClient(decision="allow")
+        config = {
+            **CONFIG,
+            "LLM_API_KEY": "",
+            "LLM_BASE_URL": "http://127.0.0.1:11434/v1",
+            "LLM_MODEL": "gemma4:e2b",
+        }
+        result = agent.run_once("Draft a welcome email", config, model, gateway)
+        self.assertEqual(result["status"], "executed_in_gateway_simulation")
+        self.assertEqual(model.calls[0][0], "http://127.0.0.1:11434/v1/chat/completions")
+        self.assertNotIn("Authorization", model.calls[0][1])
+
+    def test_remote_model_endpoint_requires_an_api_key(self):
+        model = FakeModelClient(json.dumps(self.proposal))
+        gateway = FakeGatewayClient()
+        config = {**CONFIG, "LLM_API_KEY": ""}
+        with self.assertRaisesRegex(RuntimeError, "LLM_API_KEY"):
+            agent.run_once("Draft a welcome email", config, model, gateway)
+        self.assertEqual(model.calls, [])
+        self.assertEqual(gateway.calls, [])
+
+
     def test_rejects_extra_model_control_fields(self):
         proposal = {**self.proposal, "risk_level": "low", "action": "send_email"}
         with self.assertRaises(ValueError):
