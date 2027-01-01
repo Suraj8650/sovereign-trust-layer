@@ -32,7 +32,7 @@ def expect(condition: bool, message: str) -> None:
 
 
 def post_with_transient_retry(client: httpx.Client, path: str, *, headers: dict[str, str], json_body: dict) -> httpx.Response:
-    """Retry transient Render edge errors with the same idempotency key."""
+    """Retry transient gateway errors for repeat-safe authorization/control-plane writes."""
     response = None
     for attempt in range(5):
         response = client.post(path, headers=headers, json=json_body)
@@ -93,10 +93,13 @@ def main() -> int:
         agent_headers = {**headers_a, "X-Agent-Key": agent_key}
         cross_headers = {**headers_b, "X-Agent-Key": agent_key}
 
-        permission = client.post(
+        # This endpoint is an upsert keyed by tenant/agent/action/resource,
+        # so retrying a transient 502/503/504 cannot create duplicate grants.
+        permission = post_with_transient_retry(
+            client,
             "/v1/control/permissions",
             headers=headers_a,
-            json={
+            json_body={
                 "agent_id": agent_id,
                 "action": "send_email",
                 "resource": SYNTHETIC_RESOURCE,
