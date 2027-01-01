@@ -1,6 +1,15 @@
 name: Hosted Staging Release Verification
 
 on:
+  push:
+    branches:
+      - mission-021-render-staging-infrastructure
+    paths:
+      - ".github/workflows/hosted-staging-adversarial.yml"
+      - "scripts/staging_adversarial_smoke.py"
+      - "scripts/staging_provision_test_tenants.py"
+      - "scripts/staging_model_agent_smoke.py"
+      - "examples/model-agent/**"
   workflow_dispatch:
     inputs:
       include_expiry:
