@@ -771,6 +771,52 @@ async def decide_approval(
     try:
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
+
+            existing_approval = db.execute("""
+                SELECT status FROM approvals
+                WHERE approval_id = ? AND tenant_id = ?
+            """, (approval_id, tenant_id)).fetchone()
+            if existing_approval is None:
+                raise HTTPException(
+                    status_code=404, detail="Approval not found."
+                )
+            if existing_approval["status"] != "pending":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Approval has already been decided."
+                )
+
+            # Approval is only meaningful while its linked authorization is
+            # still live. Check expiry inside the same write transaction as
+            # the decision so an approver cannot approve a stale request.
+            linked_authorization = db.execute("""
+                SELECT expires_at FROM action_authorizations
+                WHERE approval_id = ? AND tenant_id = ?
+            """, (approval_id, tenant_id)).fetchone()
+            if linked_authorization is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Linked authorization is unavailable. Approval blocked."
+                )
+            try:
+                authorization_expiry = datetime.fromisoformat(
+                    linked_authorization["expires_at"]
+                )
+                if authorization_expiry.tzinfo is None:
+                    authorization_expiry = authorization_expiry.replace(
+                        tzinfo=timezone.utc
+                    )
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Linked authorization expiry is invalid. Approval blocked."
+                )
+            if datetime.now(timezone.utc) >= authorization_expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired. Approval decision rejected."
+                )
+
             cursor = db.execute("""
                 UPDATE approvals
                 SET status = ?, decided_at = ?, decided_by = ?
