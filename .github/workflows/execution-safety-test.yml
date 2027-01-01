@@ -8,7 +8,14 @@ on:
       - mission-002-unified-identity
       - mission-003-audit-integrity
       - mission-004-external-trust-anchoring
+      - mission-021-render-staging-infrastructure
+  pull_request:
+    branches:
+      - mission-021-render-staging-infrastructure
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   execution-safety:
