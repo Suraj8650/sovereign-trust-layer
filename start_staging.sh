@@ -57,23 +57,27 @@ GATEWAY_PID=$!
 # consecutive failures are reported; a successful probe resets the counter.
 (
   consecutive_failures=0
+  incident_active=0
   while kill -0 "$GATEWAY_PID" 2>/dev/null; do
     if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=2.5).read()" >/dev/null 2>&1; then
-      if [ "$consecutive_failures" -gt 0 ]; then
-        echo "OPA watchdog: health endpoint recovered after $consecutive_failures failed probe(s)"
+      if [ "$incident_active" -eq 1 ]; then
+        echo "OPA watchdog: health endpoint recovered after an alerted outage ($consecutive_failures failed probe(s) since last success)"
+      elif [ "$consecutive_failures" -gt 0 ]; then
+        echo "OPA watchdog: transient probe failures cleared after $consecutive_failures failed probe(s)"
       else
         echo "OPA watchdog: process alive and health endpoint reachable"
       fi
       consecutive_failures=0
+      incident_active=0
     else
       consecutive_failures=$((consecutive_failures + 1))
       if ! kill -0 "$OPA_PID" 2>/dev/null; then
         echo "OPA watchdog: process exited" >&2
         break
       fi
-      if [ "$consecutive_failures" -ge 3 ]; then
+      if [ "$consecutive_failures" -ge 3 ] && [ "$incident_active" -eq 0 ]; then
         echo "OPA watchdog: health endpoint failed $consecutive_failures consecutive probes while process remains alive" >&2
-        consecutive_failures=0
+        incident_active=1
       fi
     fi
     sleep 5
