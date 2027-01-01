@@ -22,6 +22,7 @@ COPY --chown=10001:10001 readiness_checks.py .
 COPY --chown=10001:10001 audit_anchoring.py .
 COPY --chown=10001:10001 audit_ots.py .
 COPY --chown=10001:10001 license_verification.py .
+COPY --chown=10001:10001 console ./console
 
 RUN groupadd --system --gid 10001 trust \
     && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin trust \
