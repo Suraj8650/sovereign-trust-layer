@@ -402,6 +402,13 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
         )
         self.assertEqual(after_revoke.status_code, 403, after_revoke.text)
 
+        audit = self.client.get(
+            "/v1/audit/verify",
+            headers={"X-Master-Key": "ci-master-key"},
+        )
+        self.assertEqual(audit.status_code, 200, audit.text)
+        self.assertEqual(audit.json()["status"], "verified")
+
 
 
 if __name__ == "__main__":
