@@ -7,7 +7,13 @@ env:
 
 on:
   push:
+  pull_request:
+    branches:
+      - mission-021-render-staging-infrastructure
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   agent-identity:
