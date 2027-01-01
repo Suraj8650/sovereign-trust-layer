@@ -48,6 +48,9 @@ jobs:
       TEST_TENANT_API_KEY: ci-tenant-key
       TEST_APPROVER_API_KEY: ci-approver-key
       MASTER_ADMIN_KEY: ci-master-key
+      # Disposable CI-only keys. Never reuse deployed secrets here.
+      CREDENTIAL_HASH_PEPPER: ci-only-credential-hash-pepper
+      AUDIT_PSEUDONYM_KEY: ci-only-audit-pseudonym-key
       OPA_URL: http://localhost:8181
       AUDIT_FILE: /tmp/trust-test/audit.jsonl
     steps:

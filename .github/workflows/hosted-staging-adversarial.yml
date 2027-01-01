@@ -1,0 +1,78 @@
+name: Hosted Staging Release Verification
+
+on:
+  push:
+    branches:
+      - mission-021-render-staging-infrastructure
+    paths:
+      - ".github/workflows/hosted-staging-adversarial.yml"
+      - "scripts/staging_adversarial_smoke.py"
+      - "scripts/staging_provision_test_tenants.py"
+      - "scripts/staging_model_agent_smoke.py"
+      - "examples/model-agent/**"
+  workflow_dispatch:
+    inputs:
+      include_expiry:
+        description: "Run real authorization expiry drill (approximately 15 minutes)"
+        required: true
+        type: boolean
+        default: true
+      run_live_model_agent:
+        description: "Run a real model-provider request if STL_STAGING_MODEL_PROVIDER_API_KEY is configured"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stl-hosted-staging-release-verification
+  cancel-in-progress: false
+
+jobs:
+  hosted-release-verification:
+    name: Hosted staging security and agent verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+      STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
+      STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry }}
+      STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Provision or rotate dedicated synthetic staging tenants
+        run: python scripts/staging_provision_test_tenants.py
+      - name: Run hosted adversarial security suite
+        run: python scripts/staging_adversarial_smoke.py
+      - name: Execute constrained live model-agent test
+        if: inputs.run_live_model_agent
+        run: |
+          if [ -z "$STL_STAGING_MODEL_PROVIDER_API_KEY" ]; then
+            echo "Live model test requested, but STL_STAGING_MODEL_PROVIDER_API_KEY is not configured."
+            exit 1
+          fi
+          python scripts/staging_model_agent_smoke.py
+        env:
+          STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
+          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'gpt-4o-mini' }}
+      - name: Record verification summary
+        if: always()
+        run: |
+          {
+            echo "## Hosted staging release verification"
+            echo "- Target: isolated Render staging gateway"
+            echo "- Tenant isolation, approval, replay and revocation suite: see preceding job step"
+            echo "- Real authorization expiry requested: ${{ inputs.include_expiry }}"
+            echo "- Live model-agent test requested: ${{ inputs.run_live_model_agent }}"
+            echo "- All executions are constrained to synthetic .test resources and gateway simulation."
+          } >> "$GITHUB_STEP_SUMMARY"

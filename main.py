@@ -1,5 +1,8 @@
 
 import asyncio
+import hashlib
+import hmac
+import re
 import json
 import logging
 import os
@@ -66,6 +69,7 @@ def _service_url(name: str, default: str) -> str:
 OPA_URL = _service_url("OPA_URL", "http://127.0.0.1:8181")
 AI_URL = _service_url("AI_URL", "http://127.0.0.1:9000")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "/var/log/trust/audit.jsonl")
+AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY", "")
 
 # Each domain module validates the reviewed PostgreSQL schema at startup.
 # SQLite keeps its additive legacy initialization path for local development.
@@ -83,16 +87,28 @@ class ChatRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=10000)
 
 
+def audit_reference(value):
+    if not AUDIT_PSEUDONYM_KEY:
+        raise RuntimeError("AUDIT_PSEUDONYM_KEY must be configured")
+    return hmac.new(AUDIT_PSEUDONYM_KEY.encode("utf-8"), str(value).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def safe_reason_codes(reason):
+    candidates = str(reason).lower().split(",")
+    safe = [item.strip() for item in candidates if re.fullmatch(r"[a-z0-9_.:-]{1,64}", item.strip())]
+    return safe[:8] or ["policy_reason_redacted"]
+
+
 def write_audit(tenant_id, jurisdiction, decision, reason):
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "tenant_id": tenant_id,
+        "tenant_ref": audit_reference(tenant_id),
         "jurisdiction": jurisdiction,
         "decision": decision,
-        "reason": reason
+        "reason_codes": safe_reason_codes(reason),
     }
 
-    # The SQLite hash chain is authoritative; JSONL remains a convenience export.
+    # Keep the tenant ID as the audit partition key, not in the event payload/export.
     try:
         record_audit_event("chat.decision", tenant_id, "gateway", record)
         path = Path(AUDIT_FILE)

@@ -70,6 +70,9 @@ jobs:
           AI_URL: https://ai.example.invalid
           MASTER_ADMIN_KEY: ci-master-placeholder
           GATEWAY_PROVISIONING_KEY: ci-provision-placeholder
+          # Disposable values used only to validate Compose interpolation.
+          CREDENTIAL_HASH_PEPPER: ci-only-credential-hash-pepper
+          AUDIT_PSEUDONYM_KEY: ci-only-audit-pseudonym-key
           LICENSE_FILE_SOURCE: /tmp/ci-license.json
           LICENSE_PUBLIC_KEY_FILE_SOURCE: /tmp/ci-license-public.pem
         run: |

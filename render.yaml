@@ -19,5 +19,9 @@ projects:
                 generateValue: true
               - key: GATEWAY_PROVISIONING_KEY
                 generateValue: true
+              - key: CREDENTIAL_HASH_PEPPER
+                sync: false
+              - key: AUDIT_PSEUDONYM_KEY
+                sync: false
               - key: ALLOW_LEGACY_ENV_CREDENTIALS
                 value: "false"
