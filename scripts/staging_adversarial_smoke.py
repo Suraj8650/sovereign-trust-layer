@@ -136,10 +136,11 @@ def main() -> int:
 
         # Same idempotency key must replay; a different key must not execute
         # the same authorization again.
-        low = client.post(
+        low = post_with_transient_retry(
+            client,
             "/v1/authorize",
             headers=agent_headers,
-            json={
+            json_body={
                 "agent_id": agent_id,
                 "action": "send_email",
                 "resource": SYNTHETIC_RESOURCE,
@@ -175,10 +176,11 @@ def main() -> int:
         expect(different_key.status_code == 409, f"Different-key replay was not rejected: HTTP {different_key.status_code}")
 
         # Cross-tenant approval visibility and the human approval boundary.
-        held = client.post(
+        held = post_with_transient_retry(
+            client,
             "/v1/authorize",
             headers=agent_headers,
-            json={
+            json_body={
                 "agent_id": agent_id,
                 "action": "send_email",
                 "resource": SYNTHETIC_RESOURCE,
@@ -187,7 +189,7 @@ def main() -> int:
                 "context": "Hosted approval boundary test; synthetic only",
             },
         )
-        expect(held.status_code == 200 and held.json().get("decision") == "require_approval", "High-risk action did not require human approval.")
+        expect(held.status_code == 200 and held.json().get("decision") == "require_approval", f"High-risk action did not require human approval: HTTP {held.status_code}; response={held.text[:500]}")
         held_body = held.json()
         approval_id = held_body["approval_id"]
         authorization_id = held_body["authorization_id"]
@@ -274,10 +276,11 @@ def main() -> int:
             expect(expired_execution.status_code == 410, f"Expired authorization executed or returned unexpected status: HTTP {expired_execution.status_code}")
 
         # Revocation must invalidate an authorization that was created earlier.
-        revoke_auth = client.post(
+        revoke_auth = post_with_transient_retry(
+            client,
             "/v1/authorize",
             headers=agent_headers,
-            json={
+            json_body={
                 "agent_id": agent_id,
                 "action": "send_email",
                 "resource": SYNTHETIC_RESOURCE,
