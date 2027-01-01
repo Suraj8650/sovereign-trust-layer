@@ -11,6 +11,7 @@ import re
 import sys
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -67,9 +68,14 @@ def _config(source: dict[str, str] | None) -> dict[str, str]:
     if missing:
         raise RuntimeError("Missing required environment variables: " + ", ".join(missing))
 
+    llm_base_url = env.get("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    parsed_llm_url = urlparse(llm_base_url)
+    if parsed_llm_url.scheme != "https" and parsed_llm_url.hostname not in {"localhost", "127.0.0.1"}:
+        raise RuntimeError("LLM_BASE_URL must use HTTPS outside localhost development.")
+
     return {
         "LLM_API_KEY": env["LLM_API_KEY"],
-        "LLM_BASE_URL": env.get("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
+        "LLM_BASE_URL": llm_base_url,
         "LLM_MODEL": env.get("LLM_MODEL", "gpt-4o-mini"),
         "STL_URL": env["STL_URL"].rstrip("/"),
         "STL_TENANT_API_KEY": env["STL_TENANT_API_KEY"],
