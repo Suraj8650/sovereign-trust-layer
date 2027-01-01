@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/staging-health-monitor.yml"
 
 permissions:
   contents: read
@@ -48,7 +51,7 @@ jobs:
           echo "details=Both /health and /ready returned HTTP 200." >> "$GITHUB_OUTPUT"
 
       - name: Open or update one incident issue; close it after recovery
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/github-script@v7
         env:
           HEALTH_STATUS: ${{ steps.probe.outputs.status }}
