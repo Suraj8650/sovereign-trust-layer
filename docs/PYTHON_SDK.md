@@ -1,11 +1,31 @@
-# STL Python SDK (preview)
+# STL Python SDK (alpha)
 
-The repository now includes a lightweight synchronous Python client in `stl_sdk/`. It is a preview integration surface, not a separately published PyPI package.
+The repository contains an installable Python distribution for the Sovereign Trust Layer gateway. It provides an API client for agent authorization and execution; it does not replace gateway policy enforcement.
 
-## Install dependencies
+## Install from source
+
+The package is not yet published to PyPI. Install from the staging branch:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install "sovereign-trust-layer-sdk @ git+https://github.com/Suraj8650/sovereign-trust-layer.git@mission-021-render-staging-infrastructure"
+```
+
+For local development and SDK tests:
+
+```bash
+python -m pip install -e ".[test]"
+python -m pytest -q tests/test_stl_sdk.py
+```
+
+## Configure credentials
+
+Supply credentials through a runtime secret manager or environment. Never place tenant or agent credentials in source control, logs, notebooks, or client-side browser code.
+
+```bash
+export STL_URL="https://<your-stl-gateway>"
+export STL_TENANT_API_KEY="<tenant-api-key>"
+export STL_AGENT_ID="<registered-agent-id>"
+export STL_AGENT_API_KEY="<agent-api-key>"
 ```
 
 ## Authorize, then execute
@@ -13,6 +33,8 @@ pip install -r requirements.txt
 ```python
 import os
 from stl_sdk import STLClient, STLApprovalRequired, STLAuthorizationDenied
+
+arguments = {"record_id": "customer-record-123", "operation": "read"}
 
 with STLClient(
     base_url=os.environ["STL_URL"],
@@ -22,34 +44,40 @@ with STLClient(
 ) as stl:
     try:
         authorization = stl.authorize(
-            action="send_email",
-            resource="email:alice@example.test",
+            action="records.read",
+            resource="record:customer-record-123",
             jurisdiction="IN-DPDP",
             risk_level="low",
-            action_arguments={"subject": "Hello", "body": "Synthetic demo"},
+            action_arguments=arguments,
         )
     except STLApprovalRequired as pending:
-        print("Human approval required:", pending.approval_id)
-        # Stop here. A separate trusted human workflow must approve.
+        # Stop. A separately authenticated human approval workflow is required.
+        print("Approval required:", pending.approval_id)
     except STLAuthorizationDenied:
-        print("Action denied")
+        print("Action denied by STL")
     else:
         result = stl.execute(
             authorization["authorization_id"],
-            action_arguments={"subject": "Hello", "body": "Synthetic demo"},
+            action_arguments=arguments,
+            idempotency_key="caller-generated-stable-operation-id",
         )
         print(result)
 ```
 
-## Safety contract
+The action and arguments supplied to `execute` must match the request that was authorized. The gateway independently verifies the canonical argument digest, agent identity, tenant, current policy, approval state, expiry, revocation and idempotency before it reserves execution.
 
-- HTTPS is required except for localhost development.
-- Credentials are accepted at runtime and must be held in a secret manager; never commit them.
-- The SDK does not approve requests or execute when approval is required.
-- The SDK does not automatically retry execution. If a network outcome is ambiguous, resolve it using the same caller-controlled idempotency key; do not mint a new key blindly.
-- The gateway remains the authority for identity, policy, approval, expiry, revocation and execution decisions.
-- The gateway's current demo executor may be simulation-only. A successful SDK call is not evidence that a real external side effect occurred.
+## Safety properties
 
-## Preview limitations
+- HTTPS is mandatory except for localhost/loopback development.
+- Redirects are not followed.
+- Credentials are sent only to the configured gateway origin.
+- Approval-required and denied decisions stop the SDK flow; the SDK never self-approves.
+- Execution calls are never automatically retried. For an ambiguous network outcome, reconcile with the same idempotency key; do not create a new key.
+- Authorization identifiers are validated as UUIDs before they are placed in an execution URL.
+- Gateway authorization remains authoritative. The SDK cannot override policy or approval decisions.
 
-This SDK is source-distributed in the repository and has not yet been published, versioned or independently audited as a package. API compatibility follows the gateway version deployed by the customer.
+## Release status and gateway boundary
+
+This is an alpha source distribution, not a published PyPI release and not an independently audited package. SDK CI runs contract and safety tests, but hosted SDK-to-gateway integration still needs verification.
+
+**Important:** the current gateway action executor is simulation-only. A successful execution response currently records a simulated result and does not perform a real external tool side effect. Do not use this release to send real email, move money, modify production records, or trigger other consequential external actions. Real tool adapters, per-tenant connector credentials, adapter-specific idempotency and operational controls are required before those workflows can be enabled.
