@@ -89,4 +89,8 @@ Render application logs and CPU/memory metrics have been inspected for staging. 
 
 ## 8. AI agent and external tools
 
-The current staging dependency is a mock AI service and the action executor is simulation-only. The MCP email demo uses a synthetic sandbox mailbox and sends no real email. Do not connect real email, payment, file-write, or other irreversible tools until a real model-powered agent has been tested through the gateway and the external-action outbox, approval, idempotency, revocation, and recovery semantics have passed independent review.
+A constrained OpenAI-compatible adapter is available at `examples/model-agent/agent.py`. It accepts only synthetic `.test` recipients, routes every proposal through STL authorization, stops for human approval, and rejects non-HTTPS external model-provider endpoints. Its contract tests run in the MCP sandbox workflow.
+
+The adapter requires a provider API key configured in the environment where the agent runs. Never commit or paste this key into source control or chat. The staging gateway itself still starts the bundled mock AI service, so a live model-provider run has not yet been verified.
+
+The action executor remains simulation-only. The MCP email demo uses a synthetic sandbox mailbox and sends no real email. Do not connect real email, payment, file-write, or other irreversible tools until a live model-powered agent has been tested through the gateway and the external-action outbox, approval, idempotency, revocation, and recovery semantics have passed independent review.
