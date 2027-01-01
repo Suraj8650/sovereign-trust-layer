@@ -21,7 +21,10 @@ class ReadinessStorageTests(unittest.TestCase):
         ):
             result = check_readiness_storage()
 
-        connect.assert_called_once_with(timeout=2)
+        connect.assert_called_once_with(timeout=1)
+        statements = [call.args[0] for call in self.db.execute.call_args_list]
+        self.assertIn("SET statement_timeout = '1200ms'", statements)
+        self.assertIn("SET lock_timeout = '500ms'", statements)
         self.assertEqual(result["backend"], "postgresql")
         self.assertEqual(result["database"], "ready")
         self.assertEqual(result["audit_storage"], "ready")
