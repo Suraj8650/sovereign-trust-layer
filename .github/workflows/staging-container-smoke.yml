@@ -62,6 +62,7 @@ jobs:
           docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=3)"
           docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"
       - name: Verify hosted staging uses PostgreSQL and serves OpenAPI
+        if: github.event_name != 'pull_request'
         env:
           STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
         run: |
@@ -110,6 +111,7 @@ jobs:
           print("Hosted PostgreSQL readiness and OpenAPI checks passed")
           PY
       - name: Sample hosted readiness stability and expose failing component
+        if: github.event_name != 'pull_request'
         env:
           STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
         run: |
