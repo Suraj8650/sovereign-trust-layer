@@ -12,6 +12,23 @@ This example connects an OpenAI-compatible model endpoint to STL's authorization
 - The current gateway executor is simulation-only. This example must never be connected to a real email provider or other external side-effecting tool.
 - Use only a dedicated demo tenant and agent credential. Never use a production credential or customer data.
 
+## Option C — phone-only hosted run (no laptop required)
+
+If you only have an iPhone, use the GitHub Actions cloud runner instead of trying to install Ollama on iOS. The workflow is manually triggered from the GitHub Actions tab and checks out the isolated staging branch. The phone is only used to configure secrets and start/view the run; Python and the agent execute on GitHub's hosted runner.
+
+1. In the repository, open **Settings → Environments** and create an environment named `staging`.
+2. Add these two environment secrets to `staging`:
+   - `STL_STAGING_TENANT_A_API_KEY`: a dedicated staging tenant key with permission to register temporary demo agents and grant the narrow synthetic permission.
+   - `STL_STAGING_MODEL_PROVIDER_API_KEY`: an API key from your chosen OpenAI-compatible hosted model provider.
+3. Never put either secret in a workflow input, source file, issue, screenshot, or chat.
+4. Open **Actions → Phone Pilot — Hosted Model Agent Smoke → Run workflow** on the default branch.
+5. Keep the default provider URL/model only if your provider supports them; otherwise enter its documented HTTPS OpenAI-compatible base URL and a model ID available to your account.
+6. Start the run and inspect the logs. A passing run confirms one synthetic model proposal went through the isolated staging gateway and simulation executor; it does not send an email.
+
+The workflow uses only the isolated staging hostname and synthetic recipient `alice@example.test`. It creates a temporary agent and attempts to revoke it in a `finally` block. If the run fails before revocation, inspect the staging agent registry and revoke the temporary agent before retrying.
+
+This hosted path uses a remote model provider. It does not run Ollama on the iPhone. Ollama remains an option only when a computer or separately hosted Ollama server is available. Provider API usage may be billable; check the provider's current pricing and limits before running.
+
 ## Option A — local Ollama (no model-provider API key)
 
 Install Ollama on a Windows, macOS, or Linux computer from <https://ollama.com/download>. Start Ollama, then download and run a local model. This example uses Gemma 4 E2B:
