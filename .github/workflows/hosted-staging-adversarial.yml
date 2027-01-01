@@ -1,0 +1,94 @@
+name: Hosted Staging Adversarial Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_expiry:
+        description: "Wait for the real authorization TTL and verify expiry enforcement (about 15 minutes)"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stl-hosted-staging-adversarial
+  cancel-in-progress: false
+
+jobs:
+  hosted-adversarial:
+    name: Hosted tenant isolation, approvals, revocation and replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+      STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
+      STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install test dependency
+        run: python -m pip install "httpx==0.28.1"
+      - name: Provision isolated synthetic tenants
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          import uuid
+
+          base = os.environ["STL_STAGING_URL"].rstrip("/")
+          key = os.environ.get("STL_STAGING_PROVISIONING_KEY", "").strip()
+          if not key:
+              raise SystemExit("STL_STAGING_PROVISIONING_KEY is missing.")
+          headers = {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "X-Provisioning-Key": key,
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              for label in ("A", "B"):
+                  suffix = uuid.uuid4().hex[:12]
+                  body = {
+                      "organization_id": str(uuid.uuid4()),
+                      "tenant_id": f"ci-hosted-{label.lower()}-{suffix}",
+                      "display_name": f"STL hosted adversarial tenant {label}",
+                      "approver_id": f"ci-approver-{label.lower()}-{suffix}",
+                  }
+                  request = urllib.request.Request(
+                      base + "/v1/internal/provisioning/tenants",
+                      data=json.dumps(body).encode("utf-8"),
+                      headers=headers,
+                      method="POST",
+                  )
+                  try:
+                      with urllib.request.urlopen(request, timeout=20) as response:
+                          result = json.loads(response.read().decode("utf-8"))
+                  except urllib.error.HTTPError as exc:
+                      raise SystemExit(
+                          f"Tenant {label} provisioning failed: HTTP {exc.code}"
+                      ) from exc
+                  credentials = result.get("credentials", {})
+                  tenant_key = credentials.get("tenant_api_key")
+                  approver_key = credentials.get("approver_api_key")
+                  if not tenant_key or not approver_key:
+                      raise SystemExit(f"Tenant {label} provisioning response was incomplete.")
+                  for secret in (tenant_key, approver_key):
+                      print(f"::add-mask::{secret}")
+                  if label == "A":
+                      env_file.write(f"STL_STAGING_TENANT_A_API_KEY={tenant_key}\n")
+                      env_file.write(f"STL_STAGING_APPROVER_A_API_KEY={approver_key}\n")
+                  else:
+                      env_file.write(f"STL_STAGING_TENANT_B_API_KEY={tenant_key}\n")
+          print("Provisioned two isolated synthetic tenants; credential values were masked.")
+          PY
+      - name: Run hosted adversarial test suite
+        run: python scripts/staging_adversarial_smoke.py
+        env:
+          STL_STAGING_URL: ${{ env.STL_STAGING_URL }}
+          STL_INCLUDE_EXPIRY_TEST: ${{ env.STL_INCLUDE_EXPIRY_TEST }}
+          STL_STAGING_TENANT_A_API_KEY: ${{ env.STL_STAGING_TENANT_A_API_KEY }}
+          STL_STAGING_TENANT_B_API_KEY: ${{ env.STL_STAGING_TENANT_B_API_KEY }}
+          STL_STAGING_APPROVER_A_API_KEY: ${{ env.STL_STAGING_APPROVER_A_API_KEY }}
