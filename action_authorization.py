@@ -945,6 +945,14 @@ async def execute_authorized_action(
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
 
+            # Authorization may expire while waiting for the shared write
+            # lock; enforce expiry again at the execution linearization point.
+            if datetime.now(timezone.utc) >= expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired."
+                )
+
             # Revalidate agent identity while holding the same SQLite write
             # reservation used to create the execution record. Agent rotation
             # or revocation uses BEGIN IMMEDIATE on this database too, so the
