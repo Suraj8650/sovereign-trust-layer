@@ -1,6 +1,7 @@
 
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -25,6 +26,7 @@ router = APIRouter()
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
+AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY") or os.getenv("CREDENTIAL_HASH_PEPPER") or os.getenv("MASTER_ADMIN_KEY") or os.getenv("GATEWAY_PROVISIONING_KEY", "")
 APPROVAL_DB_PATH = os.getenv(
     "APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"
 )
@@ -258,6 +260,11 @@ def resource_digest(resource):
     return hashlib.sha256(resource.encode("utf-8")).hexdigest()
 
 
+def audit_reference(value):
+    if not AUDIT_PSEUDONYM_KEY:
+        raise RuntimeError("AUDIT_PSEUDONYM_KEY must be configured")
+    return hmac.new(AUDIT_PSEUDONYM_KEY.encode("utf-8"), str(value).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
 def write_action_audit(
     tenant_id, agent_id, action, resource_hash,
     risk_level, decision, reasons, policy_version
@@ -265,20 +272,19 @@ def write_action_audit(
     record = {
         "timestamp": utc_now(),
         "event": "action_authorization",
-        "tenant_id": tenant_id,
-        "agent_id": agent_id,
-        "action": action,
+        "tenant_ref": audit_reference(tenant_id),
+        "agent_ref": audit_reference(agent_id),
+        "action_ref": audit_reference(action),
         "resource_hash": resource_hash,
         "risk_level": risk_level,
         "decision": decision,
-        "reasons": reasons,
+        "reason_count": len(reasons) if isinstance(reasons, list) else 0,
         "policy_version": policy_version,
     }
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\n")
-
+        file.write(json.dumps(record) + "\\n")
 
 def create_pending_approval(tenant_id, request, reasons, policy_version):
     approval_id = str(uuid.uuid4())
