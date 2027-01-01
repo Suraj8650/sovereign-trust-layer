@@ -1,5 +1,7 @@
 """Unit tests for OpenTimestamps checkpoint construction and CLI handling."""
 import hashlib
+import os
+import uuid
 import json
 import tempfile
 import unittest
@@ -7,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import audit_ots
+from audit_integrity import record_audit_event
+from gateway_database import connect_gateway_db, postgres_enabled
 
 
 class OpenTimestampsUnitTests(unittest.TestCase):
@@ -36,6 +40,46 @@ class OpenTimestampsUnitTests(unittest.TestCase):
         checkpoint = {"format": "stl-audit-checkpoint-v1", "sequence_number": 7}
         payload = audit_ots.canonical_checkpoint_bytes(checkpoint)
         self.assertEqual(hashlib.sha256(payload).hexdigest(), hashlib.sha256(payload).hexdigest())
+
+
+@unittest.skipUnless(postgres_enabled(), "Requires isolated PostgreSQL integration database")
+class OpenTimestampsPostgreSQLFlowTests(unittest.TestCase):
+    def test_submission_persists_proof_and_pending_state(self):
+        record_audit_event(
+            "ots.integration.test",
+            "ots-ci-tenant",
+            "ci",
+            {"run": uuid.uuid4().hex},
+        )
+
+        def fake_ots(args, timeout=audit_ots.COMMAND_TIMEOUT_SECONDS):
+            if args[0] == "stamp":
+                proof_path = Path(args[-1] + ".ots")
+                proof_path.write_bytes(b"test-only-ots-proof")
+                return 0, "Submitted to test calendars"
+            return 1, "Pending confirmation in Bitcoin blockchain"
+
+        with patch.object(audit_ots, "_run_ots", side_effect=fake_ots):
+            submitted = audit_ots.submit_current_checkpoint()
+            self.assertEqual(submitted["status"], "pending_confirmation")
+            status = audit_ots.get_checkpoint_status(submitted["checkpoint_hash"])
+            self.assertEqual(status["status"], "pending_confirmation")
+
+            upgraded = audit_ots.upgrade_checkpoint(submitted["checkpoint_hash"])
+            self.assertEqual(upgraded["status"], "pending_confirmation")
+
+        db = connect_gateway_db(timeout=5)
+        try:
+            row = db.execute(
+                "SELECT sequence_number, proof, status FROM audit_ots_proofs "
+                "WHERE checkpoint_hash = ?",
+                (submitted["checkpoint_hash"],),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["status"], "pending_confirmation")
+            self.assertEqual(bytes(row["proof"]), b"test-only-ots-proof")
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":
