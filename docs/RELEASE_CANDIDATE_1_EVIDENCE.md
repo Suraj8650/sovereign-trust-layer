@@ -50,9 +50,14 @@ The current authorization lifetime is 15 minutes. Execution rejects an expired a
 A staging-only fix and PostgreSQL regression test are in draft PR #56:
 - Reject approval decisions with HTTP 410 once the linked authorization expires.
 - Perform the expiry check inside the same database write transaction as the decision.
+- Preserve 404 for unknown approvals and 409 for already-decided approvals.
 - Verify the approval remains pending and execution remains blocked after expiry.
 
-**This fix is not yet merged or deployed.** Release approval requires PR #56 CI to pass, review, merge into the staging branch, and a successful staging deployment followed by hosted smoke verification.
+**CI evidence now passes** for the expiry regression and the full PostgreSQL adapter integration (run 53116107363), agent identity boundaries (run 53116102425), and the hosted adversarial harness syntax check (run 53116202753). The earlier identity run caught a 404/409 regression for unknown approval IDs; that behavior was corrected and the rerun passed.
+
+PR #56 also adds a manual hosted-staging adversarial workflow. It is not yet run against the live service: it requires dedicated Tenant A/Tenant B API keys and Tenant A approver key to be stored as GitHub Actions secrets. The optional full expiry drill waits for the real 15-minute authorization lifetime.
+
+**The fix is not yet merged or deployed.** Release approval requires PR #56 review, merge into the staging branch, a successful staging deployment, and a hosted adversarial run with dedicated test credentials.
 
 ## 3. Real model-provider integration
 
@@ -102,8 +107,8 @@ The pilot plan is in `docs/DESIGN_PARTNER_PILOT_PLAN.md`. Do not claim market va
 
 | Workstream | Status | Release gate |
 |---|---|---|
-| Cross-tenant isolation | **CI evidence passed** | Add live hosted adversarial run using dedicated staging test tenants |
-| Approval expiry | **Fix in draft PR #56** | CI pass, merge, staging deploy, verify |
+| Cross-tenant isolation | **CI evidence passed; hosted harness added** | Configure dedicated staging test credentials and run the hosted workflow |
+| Approval expiry | **CI passed in PR #56; not deployed** | Review, merge, staging deploy, hosted verification |
 | Revocation and replay | **CI E2E evidence passed** | Repeat on hosted staging with isolated test identities |
 | Real AI-provider integration | **Blocked on provider credential/runtime** | Securely configure key and run live provider session |
 | Production backups and recovery | **Partially verified** | Actual provider PITR and isolated retained-backup restore |
