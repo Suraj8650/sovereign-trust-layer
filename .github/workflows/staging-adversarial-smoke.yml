@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: stl-hosted-staging-adversarial
+  group: stl-staging-rc1-test-tenants
   cancel-in-progress: false
 
 jobs:
