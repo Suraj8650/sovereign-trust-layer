@@ -32,6 +32,12 @@ from gateway_database import postgres_enabled  # retained for runtime guards and
 from audit_integrity import initialize_audit_store, record_audit_event, verify_audit_chain
 from readiness_checks import check_readiness_storage
 from license_verification import router as license_verification_router
+from audit_ots import (
+    OpenTimestampsError,
+    submit_current_checkpoint,
+    upgrade_checkpoint,
+    get_checkpoint_status,
+)
 from audit_anchoring import (
     AnchorConfigurationError,
     AnchorVerificationError,
@@ -155,6 +161,43 @@ def verify_external_audit_checkpoint(
             status_code=502,
             detail="External audit anchor service is unavailable.",
         ) from exc
+
+
+@app.post("/v1/audit/ots/checkpoints")
+def submit_ots_audit_checkpoint(
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    """Submit a privacy-preserving audit checkpoint to public OTS calendars."""
+    authenticate_master(x_master_key)
+    try:
+        return {"status": "submitted", **submit_current_checkpoint()}
+    except OpenTimestampsError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/v1/audit/ots/checkpoints/{checkpoint_hash}/upgrade")
+def upgrade_ots_audit_checkpoint(
+    checkpoint_hash: str,
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    """Fetch calendar attestations and verify Bitcoin confirmation when available."""
+    authenticate_master(x_master_key)
+    try:
+        return upgrade_checkpoint(checkpoint_hash)
+    except OpenTimestampsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/v1/audit/ots/checkpoints/{checkpoint_hash}")
+def read_ots_audit_checkpoint(
+    checkpoint_hash: str,
+    x_master_key: str | None = Header(default=None, alias="X-Master-Key"),
+):
+    authenticate_master(x_master_key)
+    try:
+        return get_checkpoint_status(checkpoint_hash)
+    except OpenTimestampsError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/ready")
