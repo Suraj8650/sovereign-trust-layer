@@ -173,3 +173,8 @@ See [Staging Readiness Status](docs/STAGING_READINESS_STATUS.md) for the verifie
 - [Design-partner outreach email](docs/DESIGN_PARTNER_OUTREACH.md)
 - [Design-partner brief](docs/DESIGN_PARTNER_BRIEF.md)
 - [Zero-cost PostgreSQL staging provider decision](docs/STAGING_POSTGRES_PROVIDER.md)
+
+
+## Staging release evidence and operations
+
+The current staging verification record is maintained in [Staging Readiness Status](docs/STAGING_READINESS_STATUS.md). Deployment, backup/restore, incident response, and monitoring procedures are in the [Staging Operations Runbook](docs/OPERATIONS_RUNBOOK.md). These documents distinguish verified staging evidence from production release gates; staging is not production-ready.
