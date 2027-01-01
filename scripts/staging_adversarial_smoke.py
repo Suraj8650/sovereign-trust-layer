@@ -31,6 +31,18 @@ def expect(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
+def post_with_transient_retry(client: httpx.Client, path: str, *, headers: dict[str, str], json_body: dict) -> httpx.Response:
+    """Retry transient Render edge errors with the same idempotency key."""
+    response = None
+    for attempt in range(5):
+        response = client.post(path, headers=headers, json=json_body)
+        if response.status_code not in {502, 503, 504}:
+            return response
+        if attempt < 4:
+            time.sleep(2 * (attempt + 1))
+    return response
+
+
 def main() -> int:
     base_url = required("STL_STAGING_URL").rstrip("/")
     parsed = urlparse(base_url)
@@ -139,23 +151,26 @@ def main() -> int:
         expect(low.status_code == 200 and low.json().get("decision") == "allow", "Low-risk synthetic authorization did not allow.")
         low_id = low.json()["authorization_id"]
         idem = "hosted-replay-" + suffix
-        first = client.post(
+        first = post_with_transient_retry(
+            client,
             f"/v1/execute/{low_id}",
             headers={**agent_headers, "Idempotency-Key": idem},
-            json={},
+            json_body={},
         )
-        expect(first.status_code == 200, f"First synthetic execution failed: HTTP {first.status_code}")
+        expect(first.status_code == 200, f"First synthetic execution failed: HTTP {first.status_code}; response={first.text[:500]}")
         expect(first.json().get("result", {}).get("side_effect_performed") is False, "Gateway reported a real external side effect.")
-        replay = client.post(
+        replay = post_with_transient_retry(
+            client,
             f"/v1/execute/{low_id}",
             headers={**agent_headers, "Idempotency-Key": idem},
-            json={},
+            json_body={},
         )
         expect(replay.status_code == 200 and replay.json().get("replayed") is True, f"Same-key replay was not safely deduplicated: HTTP {replay.status_code}; response={replay.text[:500]}")
-        different_key = client.post(
+        different_key = post_with_transient_retry(
+            client,
             f"/v1/execute/{low_id}",
             headers={**agent_headers, "Idempotency-Key": idem + "-different"},
-            json={},
+            json_body={},
         )
         expect(different_key.status_code == 409, f"Different-key replay was not rejected: HTTP {different_key.status_code}")
 
