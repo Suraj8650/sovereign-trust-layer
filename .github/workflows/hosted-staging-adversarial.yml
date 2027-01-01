@@ -86,9 +86,3 @@ jobs:
           PY
       - name: Run hosted adversarial test suite
         run: python scripts/staging_adversarial_smoke.py
-        env:
-          STL_STAGING_URL: ${{ env.STL_STAGING_URL }}
-          STL_INCLUDE_EXPIRY_TEST: ${{ env.STL_INCLUDE_EXPIRY_TEST }}
-          STL_STAGING_TENANT_A_API_KEY: ${{ env.STL_STAGING_TENANT_A_API_KEY }}
-          STL_STAGING_TENANT_B_API_KEY: ${{ env.STL_STAGING_TENANT_B_API_KEY }}
-          STL_STAGING_APPROVER_A_API_KEY: ${{ env.STL_STAGING_APPROVER_A_API_KEY }}
