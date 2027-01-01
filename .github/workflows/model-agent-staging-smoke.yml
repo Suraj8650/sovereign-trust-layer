@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: stl-staging-live-model-agent
+  group: stl-staging-rc1-test-tenants
   cancel-in-progress: false
 
 jobs:
