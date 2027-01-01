@@ -44,13 +44,13 @@ class FakePolicyClient:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def __aenter__(self):
+    def __enter__(self):
         return self
 
-    async def __aexit__(self, exc_type, exc, traceback):
+    def __exit__(self, exc_type, exc, traceback):
         return False
 
-    async def post(self, *args, **kwargs):
+    def post(self, *args, **kwargs):
         return FakePolicyResponse()
 
 
@@ -226,7 +226,7 @@ class LivePostgresAdapterTests(unittest.TestCase):
         # Exercise the real authorization route with a deterministic policy
         # response. The approval, authorization and audit rows must all land
         # in the same configured PostgreSQL backend.
-        with patch("action_authorization.httpx.AsyncClient", FakePolicyClient):
+        with patch("action_authorization.httpx.Client", FakePolicyClient):
             authorization = self.client.post(
                 "/v1/authorize",
                 headers={
