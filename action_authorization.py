@@ -26,7 +26,7 @@ router = APIRouter()
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
-AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY") or os.getenv("CREDENTIAL_HASH_PEPPER") or os.getenv("MASTER_ADMIN_KEY") or os.getenv("GATEWAY_PROVISIONING_KEY", "")
+AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY", "")
 APPROVAL_DB_PATH = os.getenv(
     "APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"
 )
