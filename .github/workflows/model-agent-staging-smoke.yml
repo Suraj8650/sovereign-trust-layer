@@ -36,10 +36,15 @@ jobs:
       - name: Install gateway client dependencies
         run: python -m pip install -r requirements.txt
 
+      - name: Provision or rotate dedicated staging test tenants
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+        run: python scripts/staging_provision_test_tenants.py
+
       - name: Run one real provider call through STL staging
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
-          STL_STAGING_TENANT_A_API_KEY: ${{ secrets.STL_STAGING_TENANT_A_API_KEY }}
           STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
           LLM_BASE_URL: ${{ inputs.llm_base_url }}
           LLM_MODEL: ${{ inputs.llm_model }}
