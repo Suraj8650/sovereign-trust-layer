@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
+import threading
 import uuid
 
 import httpx
@@ -137,7 +138,10 @@ def main():
     assert held["decision"] == "require_approval", held
     approval_id = held["approval_id"]
 
+    approval_barrier = threading.Barrier(4)
+
     def decide(index):
+        approval_barrier.wait(timeout=10)
         return request(
             BASES[index % 2], "POST", f"/v1/approvals/{approval_id}/decision",
             headers={"X-Approver-Key": APPROVER_KEY},
@@ -162,7 +166,10 @@ def main():
     allowed = authorize(agent_id, agent_key, "low")
     idem = "multi-idem-" + suffix
 
+    duplicate_barrier = threading.Barrier(4)
+
     def duplicate(index):
+        duplicate_barrier.wait(timeout=10)
         return execute(BASES[index % 2], allowed["authorization_id"], agent_key, idem)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -182,13 +189,17 @@ def main():
     revoke_permission_id = grant_permission(revoke_agent_id)
     revoke_auth = authorize(revoke_agent_id, revoke_agent_key, "low")
 
+    permission_race_barrier = threading.Barrier(2)
+
     def race_execute():
+        permission_race_barrier.wait(timeout=10)
         return execute(
             BASES[0], revoke_auth["authorization_id"], revoke_agent_key,
             "multi-permission-race-" + suffix,
         )
 
     def race_permission_revoke():
+        permission_race_barrier.wait(timeout=10)
         return request(
             BASES[1], "DELETE", f"/v1/control/permissions/{revoke_permission_id}",
             headers=tenant_headers(),
@@ -213,13 +224,17 @@ def main():
     grant_permission(agent_revoke_id)
     agent_revoke_auth = authorize(agent_revoke_id, agent_revoke_key, "low")
 
+    agent_race_barrier = threading.Barrier(2)
+
     def race_agent_execute():
+        agent_race_barrier.wait(timeout=10)
         return execute(
             BASES[1], agent_revoke_auth["authorization_id"], agent_revoke_key,
             "multi-agent-race-" + suffix,
         )
 
     def race_agent_revoke():
+        agent_race_barrier.wait(timeout=10)
         return request(
             BASES[0], "POST", f"/v1/agents/{agent_revoke_id}/revoke",
             headers=tenant_headers(),
