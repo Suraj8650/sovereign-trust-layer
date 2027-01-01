@@ -135,6 +135,28 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
         execution_ids = {item["execution_id"] for item in successful}
         self.assertEqual(len(execution_ids), 1, successful)
 
+    def test_concurrent_approval_decisions_are_single_winner(self):
+        held = self.authorize("high")
+        self.assertEqual(held.status_code, 200, held.text)
+        approval_id = held.json()["approval_id"]
+        self.assertTrue(approval_id)
+
+        def decide(_):
+            return self.client.post(
+                f"/v1/approvals/{approval_id}/decision",
+                headers={"X-Approver-Key": "ci-approver-key"},
+                json={"decision": "approve"},
+            )
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            responses = list(pool.map(decide, range(8)))
+
+        statuses = [response.status_code for response in responses]
+        self.assertEqual(statuses.count(200), 1, statuses)
+        self.assertEqual(statuses.count(409), 7, statuses)
+        winner = next(response for response in responses if response.status_code == 200)
+        self.assertEqual(winner.json()["status"], "approved")
+
     def test_revocation_blocks_existing_authorization(self):
         authorized = self.authorize("low")
         self.assertEqual(authorized.status_code, 200, authorized.text)
