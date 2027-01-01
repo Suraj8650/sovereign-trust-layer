@@ -83,7 +83,7 @@ async def console_home():
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
 AI_URL = os.getenv("AI_URL", "http://localhost:9000").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
-AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY") or os.getenv("CREDENTIAL_HASH_PEPPER") or os.getenv("MASTER_ADMIN_KEY") or os.getenv("GATEWAY_PROVISIONING_KEY", "")
+AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY", "")
 
 try:
     TENANT_API_KEYS = json.loads(os.getenv("TENANT_API_KEYS", "{}"))
