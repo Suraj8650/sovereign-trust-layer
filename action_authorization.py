@@ -544,7 +544,7 @@ def canonical_permission_snapshot(permissions):
     )
 
 
-async def evaluate_current_policy(row, permissions=None):
+def evaluate_current_policy(row, permissions=None):
     resource = row["resource"]
 
     # Old records created before the resource migration cannot be
@@ -575,8 +575,8 @@ async def evaluate_current_policy(row, permissions=None):
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
-            response = await client.post(
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
+            response = client.post(
                 f"{OPA_URL}/v1/data/trust/action_decision",
                 json=policy_input
             )
@@ -614,7 +614,7 @@ async def evaluate_current_policy(row, permissions=None):
 
 
 @router.post("/v1/authorize")
-async def authorize_action(
+def authorize_action(
     request: ActionRequest,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
@@ -638,8 +638,8 @@ async def authorize_action(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.post(
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
+            response = client.post(
                 f"{OPA_URL}/v1/data/trust/action_decision",
                 json=policy_input
             )
@@ -731,7 +731,7 @@ async def authorize_action(
 
 
 @router.get("/v1/approvals/{approval_id}")
-async def get_approval(
+def get_approval(
     approval_id: str,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     x_approver_key: str | None = Header(default=None, alias="X-Approver-Key")
@@ -764,7 +764,7 @@ async def get_approval(
 
 
 @router.post("/v1/approvals/{approval_id}/decision")
-async def decide_approval(
+def decide_approval(
     approval_id: str,
     request: ApprovalDecisionRequest,
     x_approver_key: str | None = Header(
@@ -885,7 +885,7 @@ async def decide_approval(
 
 
 @router.post("/v1/execute/{authorization_id}")
-async def execute_authorized_action(
+def execute_authorized_action(
     authorization_id: str,
     request: ExecutionRequest | None = None,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
@@ -1004,11 +1004,11 @@ async def execute_authorized_action(
         )
 
     # Evaluate OPA before taking the database write lock. OPA is an external
-    # network dependency and must never be awaited while a transaction lock is
-    # held: another request on this event loop could otherwise block the loop
+    # network dependency and must never run while a transaction lock is
+    # held: another request on this request path could otherwise stall other requests
     # while waiting for that same lock.
     permissions_snapshot = permissions_for_tenant(tenant_id)
-    current_policy = await evaluate_current_policy(authorization, permissions_snapshot)
+    current_policy = evaluate_current_policy(authorization, permissions_snapshot)
 
     execution_id = str(uuid.uuid4())
     created_at = utc_now()
