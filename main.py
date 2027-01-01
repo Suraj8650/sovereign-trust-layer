@@ -13,7 +13,8 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel, ConfigDict, Field
 
 from action_authorization import (
@@ -49,14 +50,151 @@ from audit_anchoring import (
 )
 app = FastAPI(
     title="Sovereign AI Trust Gateway",
-    version="0.5.0"
+    version="0.5.0",
+    docs_url=None,
+    redoc_url=None,
 )
 
 app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(tenant_credential_admin_router)
+
 app.include_router(license_verification_router)
+
+
+@app.get("/docs", include_in_schema=False)
+def branded_swagger_docs():
+    """Serve the API explorer with the same animated sovereign aurora theme."""
+    return get_swagger_ui_html(
+        openapi_url=app.openapi_url,
+        title=f"{app.title} — API Explorer",
+        swagger_css_url="/docs-theme.css",
+        swagger_ui_parameters={"deepLinking": True, "displayRequestDuration": True},
+    )
+
+
+@app.get("/docs-theme.css", include_in_schema=False)
+def swagger_theme_css():
+    """Keep the animated background behind the full Swagger document height."""
+    return PlainTextResponse(
+        r'''
+@import url("https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css");
+html, body {
+  min-height: 100%;
+  background: #050711 !important;
+}
+body {
+  min-height: 100vh;
+  position: relative;
+  isolation: isolate;
+  overflow-x: hidden;
+  color: #edf5ff;
+  background:
+    radial-gradient(ellipse at 50% -10%, #1b2450 0, transparent 48%),
+    #050711 !important;
+}
+body::before {
+  content: "";
+  position: fixed;
+  z-index: -2;
+  inset: -35%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    #6d39ff24, #00d9ff2b, #20ffae20,
+    #ffcf3922, #ff4fae2b, #6d39ff24
+  );
+  filter: blur(95px);
+  transform-origin: center;
+  animation: sovereign-aurora 26s linear infinite;
+}
+body::after {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 10% 15%, #25cfff13, transparent 34%),
+    radial-gradient(ellipse at 88% 72%, #a64cff19, transparent 38%),
+    linear-gradient(180deg, #05071144, #050711b8);
+}
+@keyframes sovereign-aurora {
+  from { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.12); }
+  to { transform: rotate(360deg) scale(1); }
+}
+.swagger-ui {
+  min-height: 100vh;
+  position: relative;
+  background: transparent !important;
+  color: #edf5ff;
+}
+.swagger-ui .topbar {
+  background: #080d1bd9;
+  border-bottom: 1px solid #9aafff22;
+  backdrop-filter: blur(18px);
+}
+.swagger-ui .wrapper,
+.swagger-ui .information-container,
+.swagger-ui .scheme-container {
+  background: transparent !important;
+}
+.swagger-ui .scheme-container {
+  box-shadow: 0 10px 30px #0003;
+}
+.swagger-ui .opblock-tag,
+.swagger-ui .info .title,
+.swagger-ui .info p,
+.swagger-ui .info li,
+.swagger-ui label,
+.swagger-ui .parameter__name,
+.swagger-ui .parameter__type,
+.swagger-ui .response-col_status,
+.swagger-ui table thead tr td,
+.swagger-ui table thead tr th {
+  color: #e6f1ff !important;
+}
+.swagger-ui .opblock {
+  background: #0d1728d9;
+  border-color: #344660;
+  box-shadow: 0 10px 28px #0003;
+  backdrop-filter: blur(12px);
+}
+.swagger-ui .opblock .opblock-section-header {
+  background: #17243a;
+}
+.swagger-ui input,
+.swagger-ui select,
+.swagger-ui textarea {
+  background: #080f1d !important;
+  color: #edf5ff !important;
+  border-color: #3b506d !important;
+}
+.swagger-ui .btn {
+  border-radius: 8px;
+}
+.swagger-ui .btn.execute {
+  background: linear-gradient(110deg, #5ee5f5, #9b9cff 55%, #c48dff);
+  border-color: #8cf0ff66;
+  color: #07101c;
+}
+.swagger-ui section.models {
+  border-color: #3b506d;
+  background: #0d1728c9;
+}
+.swagger-ui section.models h4,
+.swagger-ui .model-title,
+.swagger-ui .model {
+  color: #e6f1ff;
+}
+@media (prefers-reduced-motion: reduce) {
+  body::before { animation: none; }
+}
+''',
+        media_type="text/css",
+    )
 
 def _service_url(name: str, default: str) -> str:
     """Accept either a full URL or Render's injected host:port service address."""
