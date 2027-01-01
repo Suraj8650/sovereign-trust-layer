@@ -55,7 +55,7 @@ The fix was merged into the staging branch as MISSION 027 and deployed in commit
 
 **CI evidence passed** for the PostgreSQL expiry regression and full adapter integration (run 53116107363), agent identity boundaries (run 53116102425), dynamic permission enforcement (run 53116372042), and hosted harness compilation (run 53116372122). The earlier identity run caught a 404/409 regression for unknown approval IDs; that behavior was corrected and the rerun passed.
 
-The live staging adversarial checks and optional real 15-minute expiry drill are now jobs in the existing `Agent Identity Security Tests` workflow. They can be run from GitHub Actions by selecting branch `mission-021-render-staging-infrastructure`. They require `STL_STAGING_MASTER_ADMIN_KEY` as a GitHub Actions secret; the workflow provisions and rotates dedicated staging-only test tenants automatically.
+The live staging adversarial checks and optional real 15-minute expiry drill are now jobs in the existing `Agent Identity Security Tests` workflow. Run it from GitHub Actions and select branch `mission-021-render-staging-infrastructure`. Add `STL_STAGING_MASTER_ADMIN_KEY` as a GitHub Actions secret; the workflow provisions and rotates dedicated staging-only test tenants automatically. Set repository variable `STL_INCLUDE_EXPIRY_TEST=true` to enable the real 15-minute expiry wait.
 
 **The code fix is deployed, but hosted adversarial/expiry verification remains pending** until the master-key secret is configured and the manual workflow is run.
 
@@ -72,7 +72,7 @@ Not verified:
 
 The `Agent Identity Security Tests` workflow also contains an optional live-model job. When manually run on the staging branch with `run_live_model_agent=true`, it creates a temporary agent with one narrow synthetic permission, makes one real OpenAI-compatible provider request, routes the fixed `.test` action through STL, verifies simulation-only execution, and revokes the temporary agent.
 
-**Required:** add `STL_STAGING_MASTER_ADMIN_KEY` and `STL_STAGING_MODEL_PROVIDER_API_KEY` as GitHub Actions secrets. The master key provisions/rotates dedicated staging-only test tenants; the provider key is never committed or printed. Keep the action executor simulation-only.
+**Required:** add `STL_STAGING_MASTER_ADMIN_KEY` and `STL_STAGING_MODEL_PROVIDER_API_KEY` as GitHub Actions secrets, and set repository variable `STL_ENABLE_LIVE_MODEL_AGENT=true`. The master key provisions/rotates dedicated staging-only test tenants; the provider key is never committed or printed. Optional variables `STL_LLM_BASE_URL` and `STL_LLM_MODEL` select another HTTPS OpenAI-compatible provider. Keep the action executor simulation-only.
 
 ## 4. Production deployment and data recovery
 
@@ -112,7 +112,7 @@ The pilot plan is in `docs/DESIGN_PARTNER_PILOT_PLAN.md`. Do not claim market va
 | Cross-tenant isolation | **CI evidence passed; hosted job ready** | Add master-key secret and run Agent Identity Security Tests on staging branch |
 | Approval expiry | **Merged, deployed, CI passed** | Run the optional hosted 15-minute expiry drill |
 | Revocation and replay | **CI E2E evidence passed** | Repeat on hosted staging with isolated test identities |
-| Real AI-provider integration | **Job ready; provider secret missing** | Add provider secret and dispatch with run_live_model_agent=true |
+| Real AI-provider integration | **Job ready; provider secret missing** | Add provider secret, set STL_ENABLE_LIVE_MODEL_AGENT=true, and run the staging workflow |
 | Production backups and recovery | **Partially verified** | Actual provider PITR and isolated retained-backup restore |
 | Production deployment and monitoring | **Not ready** | Production architecture, alerting, operational runbooks and security review |
 | Commercial demand | **Not yet validated** | Customer interviews, pilot outcomes and willingness-to-pay evidence |
