@@ -29,6 +29,24 @@ def required(name: str) -> str:
     return value
 
 
+def post_with_transient_retry(
+    client: httpx.Client,
+    path: str,
+    *,
+    headers: dict[str, str],
+    json_body: dict,
+) -> httpx.Response:
+    """Retry transient edge failures for the idempotent permission upsert."""
+    response = None
+    for attempt in range(5):
+        response = client.post(path, headers=headers, json=json_body)
+        if response.status_code not in (502, 503, 504):
+            return response
+        if attempt < 4:
+            time.sleep(2 * (attempt + 1))
+    return response
+
+
 def wait_for_readiness(client: httpx.Client) -> None:
     """Allow Neon scale-to-zero to wake, but never bypass the readiness gate."""
     deadline = time.monotonic() + READINESS_DEADLINE_SECONDS
@@ -128,10 +146,13 @@ def main() -> int:
             if not agent_key:
                 raise RuntimeError("Temporary agent credential was not returned.")
 
-            permission = client.post(
+            # Permission creation is an upsert keyed by tenant/agent/action/resource.
+            # Retrying a transient edge failure is therefore safe and won't duplicate grants.
+            permission = post_with_transient_retry(
+                client,
                 "/v1/control/permissions",
                 headers=headers,
-                json={
+                json_body={
                     "agent_id": agent_id,
                     "action": "send_email",
                     "resource": "email:alice@example.test",
