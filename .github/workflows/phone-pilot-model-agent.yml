@@ -1,0 +1,54 @@
+name: Phone Pilot — Hosted Model Agent Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider_base_url:
+        description: "OpenAI-compatible HTTPS API base URL"
+        required: true
+        default: "https://api.groq.com/openai/v1"
+        type: string
+      model_name:
+        description: "Model identifier supported by your provider"
+        required: true
+        default: "llama-3.3-70b-versatile"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sovereign-phone-pilot-smoke
+  cancel-in-progress: false
+
+jobs:
+  hosted-model-agent:
+    name: Run isolated model-agent staging smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    steps:
+      - name: Checkout isolated staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: mission-021-render-staging-infrastructure
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Verify hosted model agent against isolated staging
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_TENANT_A_API_KEY: ${{ secrets.STL_STAGING_TENANT_A_API_KEY }}
+          STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
+          LLM_BASE_URL: ${{ inputs.provider_base_url }}
+          LLM_MODEL: ${{ inputs.model_name }}
+        run: python scripts/staging_model_agent_smoke.py
