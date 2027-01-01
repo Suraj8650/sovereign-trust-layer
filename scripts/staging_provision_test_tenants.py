@@ -73,13 +73,43 @@ def main() -> int:
 
     with httpx.Client(
         base_url=base_url,
-        timeout=20.0,
+        timeout=15.0,
         follow_redirects=False,
         trust_env=False,
     ) as client:
-        ready = client.get("/ready")
-        if ready.status_code != 200:
-            raise RuntimeError(f"Staging readiness failed: HTTP {ready.status_code}")
+        # A staging push triggers Render deployment and this workflow in
+        # parallel. Wait for the new instance to become fully PostgreSQL-ready
+        # instead of treating Render's brief deployment 502 as a code failure.
+        ready_payload = None
+        last_status = "no response"
+        for attempt in range(48):
+            try:
+                ready = client.get("/ready")
+                last_status = f"HTTP {ready.status_code}"
+                if ready.status_code == 200:
+                    candidate = ready.json()
+                    components = candidate.get("components", {})
+                    if (
+                        candidate.get("status") == "ready"
+                        and components.get("database_backend") == "postgresql"
+                        and components.get("database") == "ready"
+                        and components.get("audit_storage") == "ready"
+                        and components.get("policy_engine") == "ready"
+                    ):
+                        ready_payload = candidate
+                        break
+                    last_status = "HTTP 200 but PostgreSQL readiness components are not ready"
+            except (httpx.RequestError, ValueError) as exc:
+                last_status = type(exc).__name__
+            if attempt < 47:
+                import time
+                time.sleep(10)
+        if ready_payload is None:
+            raise RuntimeError(
+                "Staging did not become PostgreSQL-ready within 8 minutes; last probe: "
+                + last_status
+            )
+        print("PASS: staging gateway is ready with PostgreSQL, audit storage and policy engine.")
         tenant_a = provision(client, provisioning_key, TENANTS[0])
         tenant_b = provision(client, provisioning_key, TENANTS[1])
 
