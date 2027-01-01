@@ -84,6 +84,48 @@ footer{color:#7e91ad;font-size:11px;padding:24px 0 34px;border-top:1px solid #a9
 @media(max-width:480px){header{padding:0 16px;height:66px}main{padding:23px 12px}.grid{gap:8px}
  .panel{padding:14px;border-radius:13px}.metric{font-size:23px}.status{font-size:9px;letter-spacing:.8px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Mission 022 visual direction: luminous arctic-glass, not an all-black dashboard. */
+:root{
+ --bg:#edf3fa;--panel:rgba(255,255,255,.82);--panel2:#ffffff;
+ --line:rgba(61,91,133,.18);--text:#14233a;--muted:#60738e;
+ --cyan:#087fbd;--green:#078b68;--red:#c83c61;--amber:#9a6500;
+ --violet:#6554c8;--pink:#c23d91
+}
+html{background:#edf3fa}
+body{color:var(--text);background:
+ radial-gradient(ellipse at 12% 5%,#b9e8ff 0,transparent 34%),
+ radial-gradient(ellipse at 88% 20%,#e9cfff 0,transparent 32%),
+ radial-gradient(ellipse at 55% 95%,#c8f3e7 0,transparent 35%),
+ linear-gradient(135deg,#f7faff,#eaf0f8 55%,#f8f4ff)}
+body:before{inset:-30%;filter:blur(100px);opacity:.75}
+body:after{background:linear-gradient(180deg,#ffffff20,#e8eff8aa)}
+header{background:rgba(248,251,255,.82);border-bottom:1px solid #ffffff;box-shadow:0 8px 30px #334e7020;backdrop-filter:blur(22px)}
+.brand{color:#172b47;text-shadow:none}
+.brand span{color:#087fbd}
+.status{color:#078b68}
+main{padding-top:38px}
+h1{background:linear-gradient(100deg,#142b4a 5%,#087fbd 48%,#7756cb 90%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.subtitle{color:#637895}
+.panel{background:linear-gradient(145deg,rgba(255,255,255,.94),rgba(246,250,255,.82));border:1px solid rgba(255,255,255,.95);box-shadow:0 16px 42px #49638418,inset 0 1px #fff;backdrop-filter:blur(18px)}
+.panel:before{opacity:.8;background:linear-gradient(120deg,#32b9e955,#9b82ed55,#ef8ecb44,#63cdb144,#32b9e955)}
+h2{color:#203958}
+label,.muted{color:#60738e}
+input,select,textarea{background:#f7faff;color:#172b47;border:1px solid #cbd8e8}
+input:focus,select:focus,textarea:focus{background:#fff;border-color:#1598c8;box-shadow:0 0 0 3px #1598c822,0 0 18px #1598c812}
+button{background:linear-gradient(110deg,#16a5c9,#6888e8 55%,#9a72df);color:#fff;border-color:#ffffffaa;box-shadow:0 6px 18px #397bb329}
+button.secondary{background:linear-gradient(115deg,#e0f4ff,#e8e7ff 55%,#f9e8f4);color:#23415f;border:1px solid #9bbbdc;box-shadow:0 5px 16px #5278a51c}
+button.danger{background:linear-gradient(110deg,#c43d62,#8e477f);color:#fff;border-color:#d77b9c}
+.result{background:linear-gradient(145deg,#f4f8fd,#edf3fa);border:1px solid #d7e1ed;color:#263e5d}
+.tag{background:#dff7ef;color:#087653}
+.warning{color:#8b5c00}
+#notice{background:#e8f7ffed;border:1px solid #8bd5f0;color:#075f91;box-shadow:0 8px 24px #376b8c20}
+footer{color:#71839b;border-top-color:#cdd9e8}
+.refresh-btn{background:linear-gradient(110deg,#d8f4ff,#dce4ff 48%,#f5def0)!important;color:#183e63!important;border:1px solid #80b8d7!important;box-shadow:0 7px 20px #3b8cb52b!important;font-weight:850;letter-spacing:.2px}
+.refresh-btn:before{content:"↻";font-size:16px;margin-right:7px;display:inline-block}
+.refresh-btn:hover{filter:saturate(1.2) brightness(1.02);box-shadow:0 9px 24px #397bb344!important}
+@media(max-width:480px){header{background:rgba(248,251,255,.92)}}
+
 </style>
 </head>
 <body>
@@ -196,13 +238,13 @@ footer{color:#7e91ad;font-size:11px;padding:24px 0 34px;border-top:1px solid #a9
 
     <section class="panel">
       <h2>Agent registry</h2>
-      <button class="secondary" onclick="loadAgents()">Refresh agents</button>
+      <button class="refresh-btn" onclick="loadAgents()">Refresh agents</button>
       <div id="agentsTable" class="result">Connect to load agents.</div>
     </section>
 
     <section class="panel">
       <h2>Permission registry</h2>
-      <button class="secondary" onclick="loadPermissions()">Refresh permissions</button>
+      <button class="refresh-btn" onclick="loadPermissions()">Refresh permissions</button>
       <div id="permissionsTable" class="result">Connect to load permissions.</div>
     </section>
 
