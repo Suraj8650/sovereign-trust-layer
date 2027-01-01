@@ -374,13 +374,12 @@ jobs:
       - name: Provision or rotate dedicated staging test tenants
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
-          STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+          STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
         run: python scripts/staging_provision_test_tenants.py
 
       - name: Run synthetic adversarial checks against staging
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
-          STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
           STL_INCLUDE_EXPIRY_TEST: ${{ vars.STL_INCLUDE_EXPIRY_TEST || 'false' }}
         run: python scripts/staging_adversarial_smoke.py
 
@@ -406,7 +405,7 @@ jobs:
       - name: Provision or rotate dedicated staging test tenants
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
-          STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+          STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
         run: python scripts/staging_provision_test_tenants.py
 
       - name: Run one real provider call through STL staging
