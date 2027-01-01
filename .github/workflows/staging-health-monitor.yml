@@ -9,11 +9,10 @@ on:
       - ".github/workflows/staging-health-monitor.yml"
 
 permissions:
-  contents: read
   issues: write
 
 concurrency:
-  group: stl-staging-health-monitor
+  group: stl-staging-health-monitor-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -30,7 +29,7 @@ jobs:
           check_endpoint() {
             name="$1"
             url="$2"
-            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 60 "$url" 2>/dev/null)"
+            code="$(curl --silent --show-error --fail-with-body --output /dev/null --write-out '%{http_code}' --retry 5 --retry-delay 5 --retry-max-time 60 --max-time 10 "$url" 2>/dev/null)"
             rc=$?
             if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
               failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc})"$'\n'
@@ -61,7 +60,7 @@ jobs:
             const title = "[STAGING] Sovereign gateway health degraded";
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const { data: issues } = await github.rest.issues.listForRepo({
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner, repo, state: "open", per_page: 100
             });
             const incident = issues.find(item => !item.pull_request && item.title === title);
@@ -69,15 +68,16 @@ jobs:
             const details = process.env.HEALTH_DETAILS || "Health probe did not produce a result.";
             const timestamp = new Date().toISOString();
             if (status !== "healthy") {
+              const existingCycle = incident?.body?.includes("<!-- stl-health-cycle:")
+                ? incident.body.split("<!-- stl-health-cycle:")[1].split(" -->")[0]
+                : null;
+              const cycle = existingCycle || timestamp;
               const body = [
+                "<!-- stl-health-cycle:" + cycle + " -->",
                 "Automated staging health monitor detected a problem.",
                 "",
                 "**Status:** " + status,
                 "**Checked:** " + timestamp,
-                "",
-                "\`\`\`text",
-                details,
-                "\`\`\`",
                 "",
                 "Endpoints:",
                 "- https://sovereign-staging-gateway-xv6n.onrender.com/health",
@@ -93,10 +93,22 @@ jobs:
                 await github.rest.issues.create({ owner, repo, title, body });
               }
             } else if (incident) {
-              await github.rest.issues.createComment({
-                owner, repo, issue_number: incident.number,
-                body: "Staging health recovered at " + timestamp + ". " + details
+              const cycle = incident.body?.includes("<!-- stl-health-cycle:")
+                ? incident.body.split("<!-- stl-health-cycle:")[1].split(" -->")[0]
+                : "unknown";
+              const recoveryMarker = "<!-- stl-health-recovered:" + cycle + " -->";
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: incident.number, per_page: 100
               });
+              const recoveryAlreadyNoted = comments.some(comment =>
+                comment.body?.includes(recoveryMarker)
+              );
+              if (!recoveryAlreadyNoted) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: incident.number,
+                  body: "Staging health recovered at " + timestamp + ". " + details + "\n\n" + recoveryMarker
+                });
+              }
               await github.rest.issues.update({
                 owner, repo, issue_number: incident.number, state: "closed"
               });
