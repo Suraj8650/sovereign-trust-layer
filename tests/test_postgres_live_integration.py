@@ -10,7 +10,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from gateway_database import connect_gateway_db, postgres_enabled
-from postgres_audit_integrity import verify_postgres_audit_chain
+from postgres_audit_integrity import record_postgres_audit_event, verify_postgres_audit_chain
 
 
 class FakePolicyResponse:
@@ -84,6 +84,35 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertEqual(len(results), 8)
         self.assertTrue(all(probe == 1 for _, probe in results))
         self.assertEqual(len({pid for pid, _ in results}), 8)
+
+    def test_concurrent_audit_appends_serialize_chain_head(self):
+        """Concurrent writers must get unique contiguous sequence numbers."""
+        before = verify_postgres_audit_chain()
+        self.assertTrue(before["valid"], before)
+        baseline = before["event_count"]
+        barrier = threading.Barrier(8)
+        tenant_id = "concurrent-audit-" + uuid.uuid4().hex
+
+        def append(index):
+            barrier.wait(timeout=10)
+            return record_postgres_audit_event(
+                "integration.concurrent_append",
+                tenant_id,
+                "concurrency-test",
+                {"worker": index},
+            )["event_seq"]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            sequences = list(pool.map(append, range(16)))
+
+        expected = set(range(baseline + 1, baseline + 17))
+        self.assertEqual(set(sequences), expected)
+        self.assertEqual(len(set(sequences)), 16)
+
+        after = verify_postgres_audit_chain()
+        self.assertTrue(after["valid"], after)
+        self.assertEqual(after["event_count"], baseline + 16)
+
 
     def test_gateway_schema_tables_exist(self):
         db = connect_gateway_db(timeout=5)
