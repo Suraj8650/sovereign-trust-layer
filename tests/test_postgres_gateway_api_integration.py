@@ -34,12 +34,10 @@ def _decide_approval_in_process(payload):
 
     approval_id, decision = payload
     try:
-        asyncio.run(
-            decide_approval(
-                approval_id,
-                ApprovalDecisionRequest(decision=decision),
-                x_approver_key="ci-approver-key",
-            )
+        decide_approval(
+            approval_id,
+            ApprovalDecisionRequest(decision=decision),
+            x_approver_key="ci-approver-key",
         )
         return 200
     except HTTPException as exc:
@@ -230,7 +228,7 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
         self.assertEqual(authorized.status_code, 200, authorized.text)
         authorization_id = authorized.json()["authorization_id"]
 
-        async def policy_with_concurrent_db_probe(row, permissions=None):
+        def policy_with_concurrent_db_probe(row, permissions=None):
             def acquire_independent_write_lock():
                 db = connect_gateway_db(timeout=0.5)
                 try:
@@ -250,7 +248,7 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
             # This independent transaction must acquire the shared write lock
             # while policy evaluation is suspended. If execution holds the
             # lock across the OPA await, this probe times out or stalls.
-            await asyncio.to_thread(acquire_independent_write_lock)
+            acquire_independent_write_lock()
             return {
                 "decision": "allow",
                 "requires_approval": False,
@@ -285,8 +283,9 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
         finally:
             db.close()
 
-        async def slow_policy(row, permissions=None):
-            await asyncio.sleep(0.35)
+        def slow_policy(row, permissions=None):
+            import time
+            time.sleep(0.35)
             return {
                 "decision": "allow",
                 "requires_approval": False,
