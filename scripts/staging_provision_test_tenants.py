@@ -50,7 +50,19 @@ def provision(client: httpx.Client, provisioning_key: str, tenant: tuple[str, st
         },
     )
     if response.status_code != 201:
-        raise RuntimeError(f"Could not provision dedicated staging test tenant: HTTP {response.status_code}")
+        try:
+            detail = response.json().get("detail", "")
+        except ValueError:
+            detail = ""
+        # The gateway's error detail is safe API diagnostics; never include
+        # request headers, provisioning keys, or returned credentials.
+        if not isinstance(detail, str):
+            detail = "Gateway returned a structured error."
+        detail = detail.replace("\\n", " ")[:240]
+        raise RuntimeError(
+            f"Could not provision dedicated staging test tenant: "
+            f"HTTP {response.status_code}; detail={detail or 'not supplied'}"
+        )
     return credentials_from(response)
 
 
