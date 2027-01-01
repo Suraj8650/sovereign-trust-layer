@@ -11,7 +11,8 @@ import uuid
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
 
 from fastapi.testclient import TestClient
 
@@ -24,6 +25,25 @@ REQUIRED_ENV = (
     "MASTER_ADMIN_KEY",
     "ALLOW_LEGACY_ENV_CREDENTIALS",
 )
+
+
+def _decide_approval_in_process(payload):
+    import asyncio
+    from fastapi import HTTPException
+    from action_authorization import ApprovalDecisionRequest, decide_approval
+
+    approval_id, decision = payload
+    try:
+        asyncio.run(
+            decide_approval(
+                approval_id,
+                ApprovalDecisionRequest(decision=decision),
+                x_approver_key="ci-approver-key",
+            )
+        )
+        return 200
+    except HTTPException as exc:
+        return exc.status_code
 
 
 @unittest.skipUnless(
@@ -139,6 +159,30 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
         self.assertGreaterEqual(len(successful), 1)
         execution_ids = {item["execution_id"] for item in successful}
         self.assertEqual(len(execution_ids), 1, successful)
+
+    def test_concurrent_approval_decisions_are_single_winner_across_processes(self):
+        held = self.authorize("high")
+        self.assertEqual(held.status_code, 200, held.text)
+        self.assertEqual(held.json()["decision"], "require_approval")
+        approval_id = held.json()["approval_id"]
+        self.assertTrue(approval_id)
+
+        payloads = [(approval_id, "approve") for _ in range(4)]
+        with ProcessPoolExecutor(
+            max_workers=4,
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as pool:
+            statuses = list(pool.map(_decide_approval_in_process, payloads))
+
+        self.assertEqual(statuses.count(200), 1, statuses)
+        self.assertEqual(statuses.count(409), 3, statuses)
+
+        final = self.client.get(
+            f"/v1/approvals/{approval_id}",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(final.status_code, 200, final.text)
+        self.assertEqual(final.json()["status"], "approved")
 
     def test_concurrent_approval_decisions_are_single_winner(self):
         held = self.authorize("high")
