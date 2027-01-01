@@ -145,7 +145,7 @@ def write_audit(tenant_id, jurisdiction, decision, reason):
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\\n")
+        file.write(json.dumps(record) + "\n")
 
 @app.get("/health")
 async def health():
