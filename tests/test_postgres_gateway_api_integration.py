@@ -3,11 +3,14 @@
 The workflow provisions a disposable PostgreSQL 16 service and starts OPA.
 No customer data or external action adapter is involved.
 """
+import asyncio
 import hashlib
 import os
 import threading
 import uuid
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
@@ -175,6 +178,77 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
             "pg-revoked-" + str(uuid.uuid4()),
         )
         self.assertEqual(blocked.status_code, 401, blocked.text)
+
+    def test_execution_policy_wait_does_not_hold_database_write_lock(self):
+        from gateway_database import connect_gateway_db
+
+        authorized = self.authorize("low")
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+
+        async def policy_with_concurrent_db_probe(row, permissions=None):
+            def acquire_independent_write_lock():
+                db = connect_gateway_db(timeout=0.5)
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("SELECT 1")
+                    db.commit()
+                finally:
+                    db.close()
+
+            # This independent transaction must acquire the shared write lock
+            # while policy evaluation is suspended. If execution holds the
+            # lock across the OPA await, this probe times out or stalls.
+            await asyncio.to_thread(acquire_independent_write_lock)
+            return {
+                "decision": "allow",
+                "requires_approval": False,
+                "policy_version": row["policy_version"],
+                "reasons": [],
+            }
+
+        with patch("action_authorization.evaluate_current_policy", new=policy_with_concurrent_db_probe):
+            response = self.execute(
+                authorization_id,
+                "pg-no-lock-during-opa-" + str(uuid.uuid4()),
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["execution_status"], "succeeded")
+
+    def test_execution_rechecks_expiry_after_policy_await(self):
+        from gateway_database import connect_gateway_db
+
+        authorized = self.authorize("low")
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+        expires_at = (datetime.now(timezone.utc) + timedelta(milliseconds=200)).isoformat()
+
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute(
+                "UPDATE action_authorizations SET expires_at = ? WHERE authorization_id = ?",
+                (expires_at, authorization_id),
+            )
+        finally:
+            db.close()
+
+        async def slow_policy(row, permissions=None):
+            await asyncio.sleep(0.35)
+            return {
+                "decision": "allow",
+                "requires_approval": False,
+                "policy_version": row["policy_version"],
+                "reasons": [],
+            }
+
+        with patch("action_authorization.evaluate_current_policy", new=slow_policy):
+            response = self.execute(
+                authorization_id,
+                "pg-expiry-after-opa-" + str(uuid.uuid4()),
+            )
+
+        self.assertEqual(response.status_code, 410, response.text)
 
     def test_postgres_audit_chain_verifies(self):
         response = self.client.get(
