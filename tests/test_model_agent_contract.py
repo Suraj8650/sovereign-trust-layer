@@ -81,6 +81,20 @@ class ModelAgentContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.parse_proposal(json.dumps(proposal))
 
+    def test_rejects_plain_http_model_provider_outside_localhost(self):
+        model = FakeModelClient(json.dumps(self.proposal))
+        gateway = FakeGatewayClient(decision="allow")
+        config = {**CONFIG, "LLM_BASE_URL": "http://llm.example.test/v1"}
+        with self.assertRaises(RuntimeError):
+            agent.run_once(
+                "Draft a welcome email",
+                config=config,
+                model_client=model,
+                gateway_client=gateway,
+            )
+        self.assertEqual(model.calls, [])
+        self.assertEqual(gateway.calls, [])
+
     def test_rejects_extra_model_control_fields(self):
         proposal = {**self.proposal, "risk_level": "low", "action": "send_email"}
         with self.assertRaises(ValueError):
