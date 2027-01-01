@@ -1,5 +1,6 @@
 """Live PostgreSQL integration checks for the shared gateway DB adapter and API."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
 import hashlib
 import os
 import threading
@@ -11,6 +12,17 @@ from fastapi.testclient import TestClient
 
 from gateway_database import connect_gateway_db, postgres_enabled
 from postgres_audit_integrity import record_postgres_audit_event, verify_postgres_audit_chain
+
+
+
+def _append_process_audit_event(item):
+    index, tenant_id = item
+    return record_postgres_audit_event(
+        "integration.concurrent_process_append",
+        tenant_id,
+        "multiprocess-concurrency-test",
+        {"worker": index},
+    )["event_seq"]
 
 
 class FakePolicyResponse:
@@ -349,6 +361,30 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertEqual(outcomes.count("owner-visible"), 3)
         self.assertEqual(outcomes.count("other-tenant-hidden"), 3)
         self.assertEqual(outcomes.count("cross-tenant-revoke-denied"), 2)
+
+
+
+    def test_concurrent_audit_appends_serialize_across_processes(self):
+        """Independent worker processes must serialize on the PostgreSQL chain head."""
+        before = verify_postgres_audit_chain()
+        self.assertTrue(before["valid"], before)
+        baseline = before["event_count"]
+        tenant_id = "multiprocess-audit-" + uuid.uuid4().hex
+        items = [(index, tenant_id) for index in range(12)]
+
+        with ProcessPoolExecutor(
+            max_workers=4,
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as pool:
+            sequences = list(pool.map(_append_process_audit_event, items))
+
+        expected = set(range(baseline + 1, baseline + 13))
+        self.assertEqual(set(sequences), expected)
+        self.assertEqual(len(set(sequences)), 12)
+
+        after = verify_postgres_audit_chain()
+        self.assertTrue(after["valid"], after)
+        self.assertEqual(after["event_count"], baseline + 12)
 
 
 
