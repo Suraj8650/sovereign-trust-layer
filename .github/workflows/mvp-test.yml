@@ -10,6 +10,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   security-test:
     runs-on: ubuntu-latest
@@ -281,7 +284,7 @@ jobs:
 
       - name: Verify action audit protects resource data
         run: |
-          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=5, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("invoice-123" not in json.dumps(x) for x in actions); print("Action audit checks passed")'
+          docker compose exec -T gateway python -c 'import json; rows=[json.loads(x) for x in open("/var/log/trust/audit.jsonl") if x.strip()]; actions=[x for x in rows if x.get("event")=="action_authorization"]; assert len(actions)>=5, actions; assert all("resource_hash" in x and "resource" not in x for x in actions); assert all("tenant_ref" in x and "agent_ref" in x and "action_ref" in x for x in actions); assert all("demo-tenant" not in json.dumps(x) and "agent-demo" not in json.dumps(x) and "send_email" not in json.dumps(x) and "invoice-123" not in json.dumps(x) for x in actions); assert all("reasons" not in x for x in actions); print("Action audit privacy checks passed")'
 
       - name: Verify approval database persistence
         run: |
@@ -291,10 +294,37 @@ jobs:
         run: |
           docker compose exec -T mock-ai python -c "import json, urllib.request; data=json.load(urllib.request.urlopen('http://localhost:9000/stats')); print(data); assert data['generate_requests'] == 1"
 
+      - name: Verify legacy credential hashes upgrade to keyed HMAC
+        run: |
+          docker compose exec -T gateway python - <<'PY'
+          import uuid
+          from tenant_control_plane import authenticate_tenant, authenticate_approver, digest, legacy_digest, get_db, now_utc
+          tenant_id = "legacy-hash-migration-test"
+          tenant_key = "legacy-tenant-test-key"
+          approver_key = "legacy-approver-test-key"
+          timestamp = now_utc()
+          with get_db() as db:
+              db.execute("INSERT OR IGNORE INTO tenants (tenant_id, display_name, status, created_at) VALUES (?, ?, 'active', ?)", (tenant_id, "Legacy migration test", timestamp))
+              db.execute("DELETE FROM tenant_api_keys WHERE tenant_id = ?", (tenant_id,))
+              db.execute("DELETE FROM tenant_approver_keys WHERE tenant_id = ?", (tenant_id,))
+              db.execute("INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) VALUES (?, ?, ?, 'active', ?)", (str(uuid.uuid4()), tenant_id, legacy_digest(tenant_key), timestamp))
+              db.execute("INSERT INTO tenant_approver_keys (key_id, tenant_id, approver_id, key_hash, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)", (str(uuid.uuid4()), tenant_id, "legacy-approver", legacy_digest(approver_key), timestamp))
+          assert authenticate_tenant(tenant_key) == tenant_id
+          assert authenticate_approver(approver_key) == (tenant_id, "legacy-approver")
+          with get_db() as db:
+              tenant_hash = db.execute("SELECT key_hash FROM tenant_api_keys WHERE tenant_id = ?", (tenant_id,)).fetchone()["key_hash"]
+              approver_hash = db.execute("SELECT key_hash FROM tenant_approver_keys WHERE tenant_id = ?", (tenant_id,)).fetchone()["key_hash"]
+          assert tenant_hash == digest(tenant_key) != legacy_digest(tenant_key)
+          assert approver_hash == digest(approver_key) != legacy_digest(approver_key)
+          print("Legacy tenant and approver hashes upgraded to keyed HMAC")
+          PY
+
       - name: Verify chat audit records
         run: |
           docker compose exec -T gateway sh -c \
-            "grep -q '\"tenant_id\": \"demo-tenant\"' /var/log/trust/audit.jsonl"
+            "grep -q 'tenant_ref' /var/log/trust/audit.jsonl"
+
+          docker compose exec -T gateway sh -c "! grep -q demo-tenant /var/log/trust/audit.jsonl"
 
           docker compose exec -T gateway sh -c \
             "grep -q '\"decision\": \"allowed\"' /var/log/trust/audit.jsonl"
