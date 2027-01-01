@@ -99,7 +99,7 @@ footer{color:#7e91ad;font-size:11px;padding:24px 0 34px;border-top:1px solid #a9
   <section class="panel">
     <h2>Gateway connection</h2>
     <label>Gateway API URL</label>
-    <input id="base" value="https://sovereign-trust-gateway.onrender.com">
+    <input id="base" value="">
     <div class="layout">
       <div>
         <label>Tenant API key</label>
@@ -224,6 +224,7 @@ let activityLog = [];
 
 const $ = id => document.getElementById(id);
 const value = id => $(id).value.trim();
+$("base").value=window.location.origin;
 
 function baseUrl(){
   return value("base").replace(/\/+$/,"");
