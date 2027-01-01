@@ -8,11 +8,13 @@ from gateway_database import connect_gateway_db, postgres_enabled
 
 
 def check_readiness_storage():
-    # Neon cold starts and TLS handshakes can exceed one second; keep this
-    # bounded at two seconds so DB + OPA checks stay below Render's 5s probe.
-    db = connect_gateway_db(timeout=2)
+    # Bound connection establishment and every PostgreSQL readiness query.
+    # A stalled statement must not consume Render's full health-check budget.
+    db = connect_gateway_db(timeout=1)
     try:
         if postgres_enabled():
+            db.execute("SET statement_timeout = '1200ms'")
+            db.execute("SET lock_timeout = '500ms'")
             rows = db.execute(
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_schema = 'public' AND table_name IN "
