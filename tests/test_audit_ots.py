@@ -36,6 +36,24 @@ class OpenTimestampsUnitTests(unittest.TestCase):
             with self.assertRaises(audit_ots.OpenTimestampsError):
                 audit_ots._run_ots(["stamp", "checkpoint.json"])
 
+    def test_bitcoin_status_requires_explicit_verifier_success(self):
+        self.assertTrue(
+            audit_ots._is_bitcoin_verified(
+                0, "Success! Bitcoin block 00000000000000000000000000000000"
+            )
+        )
+        self.assertFalse(
+            audit_ots._is_bitcoin_verified(
+                0, "Calendar says pending confirmation in Bitcoin blockchain"
+            )
+        )
+        self.assertFalse(
+            audit_ots._is_bitcoin_verified(
+                1, "Success! Bitcoin block 00000000000000000000000000000000"
+            )
+        )
+        self.assertFalse(audit_ots._is_bitcoin_verified(0, ""))
+
     def test_checkpoint_digest_is_sha256_of_exact_canonical_bytes(self):
         checkpoint = {"format": "stl-audit-checkpoint-v1", "sequence_number": 7}
         payload = audit_ots.canonical_checkpoint_bytes(checkpoint)
