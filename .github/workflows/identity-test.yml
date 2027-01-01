@@ -38,6 +38,13 @@ jobs:
       - name: Checkout the exact commit that triggered this workflow
         uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile hosted staging verification runners
+        run: python -m py_compile scripts/staging_adversarial_smoke.py scripts/staging_model_agent_smoke.py scripts/staging_provision_test_tenants.py
+
       - name: Verify branch and required files
         run: |
           echo "Branch:"
