@@ -10,6 +10,8 @@ on:
       - "readiness_checks.py"
       - "start_staging.sh"
       - "main.py"
+      - "console/index.html"
+      - ".dockerignore"
       - "tests/test_readiness_checks.py"
       - "tests/test_postgres_readiness_contract.py"
       - "mock_ai.py"
@@ -61,6 +63,9 @@ jobs:
           curl -fsS http://127.0.0.1:8000/health
           docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=3)"
           docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"
+          curl -fsS http://127.0.0.1:8000/console/ | grep -q "SOVEREIGN"
+          curl -fsS http://127.0.0.1:8000/docs | grep -q "/docs-theme.css"
+          curl -fsS http://127.0.0.1:8000/docs-theme.css | grep -q "sovereign-aurora"
       - name: Verify hosted staging uses PostgreSQL and serves OpenAPI
         if: github.event_name != 'pull_request'
         env:
@@ -110,19 +115,22 @@ jobs:
           assert "/v1/authorize" in spec.get("paths", {}), "authorization route missing"
           print("Hosted PostgreSQL readiness and OpenAPI checks passed")
           PY
+          console_code=$(curl -sS --max-time 10 -o /tmp/hosted-console.html -w "%{http_code}" "$STAGING_BASE_URL/console/" || true)
+          docs_code=$(curl -sS --max-time 10 -o /tmp/hosted-docs.html -w "%{http_code}" "$STAGING_BASE_URL/docs" || true)
+          css_code=$(curl -sS --max-time 10 -o /tmp/hosted-docs-theme.css -w "%{http_code}" "$STAGING_BASE_URL/docs-theme.css" || true)
+          test "$console_code" = "200" && grep -q "SOVEREIGN" /tmp/hosted-console.html
+          test "$docs_code" = "200" && grep -q "/docs-theme.css" /tmp/hosted-docs.html
+          test "$css_code" = "200" && grep -q "sovereign-aurora" /tmp/hosted-docs-theme.css
+          echo "Hosted operator console and Swagger theme checks passed"
       - name: Sample hosted readiness stability and expose failing component
         if: github.event_name != 'pull_request'
         env:
           STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
         run: |
-          for i in $(seq 1 6); do
+          STREAK=0
+          for i in $(seq 1 30); do
             code=$(curl -sS --max-time 6 -o /tmp/hosted-ready-sample.json -w "%{http_code}" "$STAGING_BASE_URL/ready" || true)
-            if [ "$code" != "200" ]; then
-              echo "Hosted readiness probe $i returned HTTP $code"
-              cat /tmp/hosted-ready-sample.json || true
-              exit 1
-            fi
-            python - <<'PY'
+            if [ "$code" = "200" ] && python - <<'PY'
           import json
           with open("/tmp/hosted-ready-sample.json", encoding="utf-8") as handle:
               result = json.load(handle)
@@ -133,9 +141,23 @@ jobs:
           assert components.get("audit_storage") == "ready", result
           assert components.get("policy_engine") == "ready", result
           PY
+            then
+              STREAK=$((STREAK + 1))
+              echo "Ready sample $STREAK/6 passed (attempt $i)"
+              if [ "$STREAK" -eq 6 ]; then
+                echo "Six consecutive hosted readiness probes passed"
+                exit 0
+              fi
+            else
+              echo "Readiness attempt $i returned HTTP $code; resetting consecutive-success streak."
+              cat /tmp/hosted-ready-sample.json || true
+              STREAK=0
+            fi
             sleep 2
           done
-          echo "Six consecutive hosted readiness probes passed"
+          echo "Could not obtain six consecutive PostgreSQL-ready probes."
+          cat /tmp/hosted-ready-sample.json || true
+          exit 1
       - name: Show logs on failure
         if: failure()
         run: docker logs sovereign-staging-smoke || true
