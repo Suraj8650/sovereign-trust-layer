@@ -11,10 +11,15 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 from urllib.parse import urlparse
 
 import httpx
+
+
+READINESS_DEADLINE_SECONDS = 90
+READINESS_RETRY_SECONDS = 5
 
 
 def required(name: str) -> str:
@@ -22,6 +27,48 @@ def required(name: str) -> str:
     if not value:
         raise RuntimeError(f"Required environment variable is missing: {name}")
     return value
+
+
+def wait_for_readiness(client: httpx.Client) -> None:
+    """Allow Neon scale-to-zero to wake, but never bypass the readiness gate."""
+    deadline = time.monotonic() + READINESS_DEADLINE_SECONDS
+    last_status = "no response"
+    last_detail = ""
+
+    while True:
+        try:
+            response = client.get("/ready", timeout=15.0)
+            if response.status_code == 200:
+                payload = response.json()
+                if payload.get("status") == "ready":
+                    print("PASS: staging gateway and dependencies report ready.")
+                    return
+                last_status = f"HTTP {response.status_code}"
+                last_detail = json.dumps(payload)[:500]
+            else:
+                last_status = f"HTTP {response.status_code}"
+                last_detail = response.text[:500]
+                # Only transient gateway/dependency responses are retried.
+                if response.status_code not in (502, 503, 504):
+                    raise RuntimeError(
+                        f"Staging readiness rejected the request: {last_status} {last_detail}"
+                    )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as exc:
+            last_status = type(exc).__name__
+            last_detail = str(exc)[:300]
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                "Staging did not become ready within "
+                f"{READINESS_DEADLINE_SECONDS}s; last result: "
+                f"{last_status} {last_detail}. No agent action was attempted."
+            )
+        print(
+            f"Staging dependencies are waking/not ready ({last_status}); "
+            f"retrying in {min(READINESS_RETRY_SECONDS, int(remaining))}s."
+        )
+        time.sleep(min(READINESS_RETRY_SECONDS, remaining))
 
 
 def main() -> int:
@@ -63,9 +110,7 @@ def main() -> int:
         follow_redirects=False,
         trust_env=False,
     ) as client:
-        ready = client.get("/ready")
-        if ready.status_code != 200:
-            raise RuntimeError(f"Staging readiness failed: HTTP {ready.status_code}")
+        wait_for_readiness(client)
 
         try:
             registered = client.post(
