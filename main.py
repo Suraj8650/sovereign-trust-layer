@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, FileResponse, RedirectResponse
 from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -60,7 +60,22 @@ app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(tenant_credential_admin_router)
 
+
 app.include_router(license_verification_router)
+
+
+@app.get("/console", include_in_schema=False)
+def console_redirect():
+    return RedirectResponse(url="/console/", status_code=307)
+
+
+@app.get("/console/", include_in_schema=False)
+def trust_operations_console():
+    """Serve the operator console from the packaged, versioned static asset."""
+    console_file = Path(__file__).resolve().parent / "console" / "index.html"
+    if not console_file.is_file():
+        raise HTTPException(status_code=503, detail="Operator console asset is unavailable.")
+    return FileResponse(console_file, media_type="text/html")
 
 
 @app.get("/docs", include_in_schema=False)
