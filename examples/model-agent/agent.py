@@ -41,7 +41,7 @@ def parse_proposal(content: str) -> dict[str, str]:
         raise ValueError("Proposal fields must be strings.")
     if recipient != FIXED_SYNTHETIC_RECIPIENT:
         raise ValueError("Recipient must equal the fixed synthetic demo recipient.")
-    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.test", recipient):
+    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test", recipient):
         raise ValueError("Only the fixed synthetic .test recipient is allowed.")
     if not subject.strip() or len(subject) > 200:
         raise ValueError("Subject must contain 1–200 characters.")
