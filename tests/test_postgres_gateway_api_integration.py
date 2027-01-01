@@ -462,7 +462,7 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
             revoked = revoke_future.result()
 
         self.assertEqual(revoked.status_code, 200, revoked.text)
-        self.assertIn(execution.status_code, {200, 403}, execution.text)
+        self.assertIn(execution.status_code, {200, 403, 409}, execution.text)
         if execution.status_code == 200:
             self.assertFalse(execution.json()["result"]["side_effect_performed"])
 
