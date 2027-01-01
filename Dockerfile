@@ -20,6 +20,7 @@ COPY --chown=10001:10001 audit_integrity.py .
 COPY --chown=10001:10001 postgres_audit_integrity.py .
 COPY --chown=10001:10001 readiness_checks.py .
 COPY --chown=10001:10001 audit_anchoring.py .
+COPY --chown=10001:10001 audit_ots.py .
 COPY --chown=10001:10001 license_verification.py .
 
 RUN groupadd --system --gid 10001 trust \
