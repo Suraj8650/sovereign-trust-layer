@@ -24,6 +24,15 @@ class OpenTimestampsError(RuntimeError):
     pass
 
 
+def _is_bitcoin_verified(exit_code, verifier_output):
+    """Require the OTS verifier's explicit Bitcoin-success attestation."""
+    return (
+        exit_code == 0
+        and isinstance(verifier_output, str)
+        and "success! bitcoin block" in verifier_output.lower()
+    )
+
+
 def canonical_checkpoint_bytes(checkpoint):
     return json.dumps(
         checkpoint, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -196,8 +205,7 @@ def upgrade_checkpoint(checkpoint_hash):
         # Only the verifier's explicit success attestation can advance status.
         # Calendar output or a generic mention of a Bitcoin block is insufficient.
         output = (upgrade_output + "\n" + verify_output).strip()
-        verify_lowered = (verify_output or "").lower()
-        if verify_code == 0 and "success! bitcoin block" in verify_lowered:
+        if _is_bitcoin_verified(verify_code, verify_output):
             status = "bitcoin_verified"
             details = verify_output[-1600:]
         elif (
