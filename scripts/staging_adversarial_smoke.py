@@ -203,10 +203,11 @@ def main() -> int:
         )
         expect(cross_read.status_code == 404, f"Tenant B can read Tenant A's approval: HTTP {cross_read.status_code}")
 
-        pending = client.post(
+        pending = post_with_transient_retry(
+            client,
             f"/v1/execute/{authorization_id}",
             headers={**agent_headers, "Idempotency-Key": "hosted-pending-" + suffix},
-            json={},
+            json_body={},
         )
         expect(pending.status_code == 409, f"Pending approval executed or returned an unexpected status: HTTP {pending.status_code}")
 
@@ -218,10 +219,11 @@ def main() -> int:
         expect(approved.status_code == 200, f"Authorized human approval failed: HTTP {approved.status_code}")
         expect(approved.json().get("action_executed") is False, "Approval endpoint executed the action itself.")
 
-        after_approval = client.post(
+        after_approval = post_with_transient_retry(
+            client,
             f"/v1/execute/{authorization_id}",
             headers={**agent_headers, "Idempotency-Key": "hosted-approved-" + suffix},
-            json={},
+            json_body={},
         )
         expect(after_approval.status_code == 200, f"Approved synthetic execution failed: HTTP {after_approval.status_code}")
         expect(after_approval.json().get("result", {}).get("side_effect_performed") is False, "Approved action performed an external side effect.")
@@ -300,10 +302,11 @@ def main() -> int:
             headers=headers_a,
         )
         expect(revoked.status_code == 200, f"Agent revocation failed: HTTP {revoked.status_code}")
-        blocked = client.post(
+        blocked = post_with_transient_retry(
+            client,
             f"/v1/execute/{revoke_id}",
             headers={**agent_headers, "Idempotency-Key": "hosted-revoked-" + suffix},
-            json={},
+            json_body={},
         )
         expect(blocked.status_code == 401, f"Revoked agent executed an earlier authorization: HTTP {blocked.status_code}")
 
