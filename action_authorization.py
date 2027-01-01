@@ -284,7 +284,7 @@ def write_action_audit(
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\\n")
+        file.write(json.dumps(record) + "\n")
 
 def create_pending_approval(tenant_id, request, reasons, policy_version):
     approval_id = str(uuid.uuid4())
