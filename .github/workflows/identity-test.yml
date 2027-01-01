@@ -8,27 +8,6 @@ env:
 on:
   push:
   workflow_dispatch:
-    inputs:
-      include_expiry_test:
-        description: "Wait for the real 15-minute authorization TTL during hosted staging checks"
-        required: true
-        type: boolean
-        default: false
-      run_live_model_agent:
-        description: "Also run one real OpenAI-compatible model request through STL staging"
-        required: true
-        type: boolean
-        default: false
-      llm_base_url:
-        description: "HTTPS OpenAI-compatible provider base URL"
-        required: true
-        default: "https://api.openai.com/v1"
-        type: string
-      llm_model:
-        description: "Provider model identifier"
-        required: true
-        default: "gpt-4o-mini"
-        type: string
 
 jobs:
   agent-identity:
@@ -402,11 +381,11 @@ jobs:
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
           STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
-          STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry_test }}
+          STL_INCLUDE_EXPIRY_TEST: ${{ vars.STL_INCLUDE_EXPIRY_TEST || 'false' }}
         run: python scripts/staging_adversarial_smoke.py
 
   live-model-agent-staging:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_live_model_agent
+    if: github.event_name == 'workflow_dispatch' && vars.STL_ENABLE_LIVE_MODEL_AGENT == 'true'
     needs: hosted-staging-adversarial
     concurrency:
       group: stl-staging-rc1-test-tenants
@@ -434,6 +413,6 @@ jobs:
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
           STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
-          LLM_BASE_URL: ${{ inputs.llm_base_url }}
-          LLM_MODEL: ${{ inputs.llm_model }}
+          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'gpt-4o-mini' }}
         run: python scripts/staging_model_agent_smoke.py
