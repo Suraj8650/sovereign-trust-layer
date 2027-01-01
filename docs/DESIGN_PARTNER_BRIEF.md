@@ -40,13 +40,14 @@ The current repository and hosted demonstrator include:
 
 ## Pilot boundaries — read before agreeing
 
-The currently deployed primary Render gateway is a demonstrator, not a production-certified service:
+The current Render staging gateway is a demonstrator, not a production-certified service:
 
-- Its live runtime is still SQLite-backed; the PostgreSQL runtime integration is in draft pull requests and is not deployed to the primary service.
+- The isolated staging runtime is configured to use PostgreSQL, and the live PostgreSQL CI suite exercises the gateway API and multi-process authorization/execution races. The adapter still uses a correctness-first transaction-scoped global advisory lock; production throughput has not been established.
+- The staging service is on Render's Free plan with one instance. It is not highly available and has no production SLA.
+- CI has rehearsed PostgreSQL backup and isolated restore against disposable infrastructure, but the managed staging database's actual backup/PITR retention and restore from a real retained backup have not been verified.
 - The current executor is simulation-only. It does not perform live external business actions.
-- The primary Render service is on the Free plan and has no verified durable customer database or backup/restore process.
-- No independent security assessment, compliance certification, production SLA, or customer usage has been established.
-- The hosted console is an operations prototype, not a complete self-service SaaS onboarding and billing portal.
+- No independent security assessment, compliance certification, or customer production usage has been established.
+- The public product page is static. The separate customer control-plane code foundation is not deployed as a configured public self-service SaaS onboarding and billing service.
 
 **Do not send production credentials, customer personal data, regulated data, or real business secrets to the current demonstrator.**
 
