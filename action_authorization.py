@@ -26,6 +26,7 @@ from identity_auth import (
 )
 from tenant_control_plane import get_action_permissions, tenant_is_managed
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
+from action_adapters import ActionExecutionContext, AdapterExecutionError, get_action_adapter
 
 OPA_URL = os.getenv("OPA_URL", "http://127.0.0.1:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
@@ -997,11 +998,13 @@ def execute_authorized_action(
             status_code=403, detail="Required approval is missing."
         )
 
-    if authorization["action"] != "send_email":
+    try:
+        action_adapter = get_action_adapter(authorization["action"])
+    except AdapterExecutionError as exc:
         raise HTTPException(
             status_code=422,
             detail="No execution adapter is configured for this action."
-        )
+        ) from exc
 
     # Evaluate OPA before taking the database write lock. OPA is an external
     # network dependency and must never run while a transaction lock is
@@ -1169,14 +1172,67 @@ def execute_authorized_action(
             status_code=503, detail="Execution storage unavailable."
         )
 
-    # Safe MVP executor: simulation only. No email is sent.
-    result = {
-        "mode": "simulation",
-        "action": authorization["action"],
-        "accepted": True,
-        "side_effect_performed": False,
-        "message": "Simulation completed. No email was sent.",
-    }
+    # Adapter execution happens only after the gateway has reserved the
+    # authorization/idempotency tuple and revalidated current policy and approval.
+    adapter_context = ActionExecutionContext(
+        tenant_id=tenant_id,
+        agent_id=authorization["agent_id"],
+        execution_id=execution_id,
+        action=authorization["action"],
+        resource=authorization["resource"],
+        jurisdiction=authorization["jurisdiction"],
+        risk_level=authorization["risk_level"],
+        action_arguments=json.loads(stored_arguments_json),
+        idempotency_key=idempotency_key,
+        request_digest=authorization["request_digest"],
+    )
+    try:
+        result = action_adapter.execute(adapter_context)
+        if not isinstance(result, dict):
+            raise AdapterExecutionError("adapter_invalid_result")
+    except Exception as exc:
+        # Do not return connector exception text: adapters may include secrets,
+        # recipient data, provider payloads, or other sensitive details.
+        failed_at = utc_now()
+        try:
+            with get_database() as db:
+                db.execute("""
+                    UPDATE action_executions
+                    SET status = 'failed', result_json = ?, completed_at = ?
+                    WHERE execution_id = ? AND tenant_id = ? AND status = 'started'
+                """, (
+                    json.dumps({"error_code": "adapter_execution_failed"}),
+                    failed_at, execution_id, tenant_id
+                ))
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_failed', ?, ?)
+                """, (
+                    execution_id, authorization_id, tenant_id, failed_at,
+                    json.dumps({"error_code": "adapter_execution_failed"})
+                ))
+                append_audit_event(
+                    db, "action.execution_failed", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "authorization_id": authorization_id,
+                     "request_digest": authorization["request_digest"],
+                     "error_code": "adapter_execution_failed"},
+                    failed_at,
+                )
+        except sqlite3.Error:
+            raise HTTPException(
+                status_code=503,
+                detail="Execution failed and failure state could not be recorded."
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail="Action adapter failed. Execution is not safe to retry without reconciliation."
+        ) from exc
+
     completed_at = utc_now()
 
     try:
@@ -1208,7 +1264,7 @@ def execute_authorized_action(
                 {"execution_id": execution_id,
                  "authorization_id": authorization_id,
                  "request_digest": authorization["request_digest"],
-                 "mode": "simulation", "side_effect_performed": False},
+                 "mode": result.get("mode", "adapter"), "side_effect_performed": bool(result.get("side_effect_performed", False))},
                 completed_at,
             )
     except sqlite3.Error:
