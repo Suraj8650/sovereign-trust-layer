@@ -272,5 +272,85 @@ class LivePostgresAdapterTests(unittest.TestCase):
         self.assertGreaterEqual(audit["event_count"], 2)
 
 
+    def test_concurrent_tenant_isolation_for_agent_reads_and_revokes(self):
+        suffix = uuid.uuid4().hex[:12]
+        tenant_a = "pg-isolation-a-" + suffix
+        tenant_b = "pg-isolation-b-" + suffix
+        api_a = "tnt_isolation_a_" + uuid.uuid4().hex
+        api_b = "tnt_isolation_b_" + uuid.uuid4().hex
+        agent_id = "isolated-agent-" + suffix
+        timestamp = "2027-01-01T00:00:00+00:00"
+
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            for tenant_id, display_name, api_key in (
+                (tenant_a, "Concurrent isolation tenant A", api_a),
+                (tenant_b, "Concurrent isolation tenant B", api_b),
+            ):
+                db.execute(
+                    "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                    "VALUES (?, ?, 'active', ?)",
+                    (tenant_id, display_name + " " + suffix, timestamp),
+                )
+                db.execute(
+                    "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                    "VALUES (?, ?, ?, 'active', ?)",
+                    (str(uuid.uuid4()), tenant_id, hashlib.sha256(api_key.encode()).hexdigest(), timestamp),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        registered = self.client.post(
+            "/v1/agents",
+            headers={"X-API-Key": api_a},
+            json={
+                "agent_id": agent_id,
+                "display_name": "Tenant A isolated agent",
+                "description": "Concurrent tenant isolation integration test",
+            },
+        )
+        self.assertEqual(registered.status_code, 201, registered.text)
+
+        barrier = threading.Barrier(8)
+
+        def probe(index):
+            barrier.wait(timeout=10)
+            if index % 3 == 0:
+                response = self.client.get(
+                    "/v1/agents", headers={"X-API-Key": api_a}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(
+                    any(item["agent_id"] == agent_id for item in response.json()["agents"])
+                )
+                return "owner-visible"
+            if index % 3 == 1:
+                response = self.client.get(
+                    "/v1/agents", headers={"X-API-Key": api_b}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(
+                    any(item["agent_id"] == agent_id for item in response.json()["agents"])
+                )
+                return "other-tenant-hidden"
+
+            response = self.client.post(
+                f"/v1/agents/{agent_id}/revoke",
+                headers={"X-API-Key": api_b},
+            )
+            self.assertEqual(response.status_code, 404, response.text)
+            return "cross-tenant-revoke-denied"
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(probe, range(8)))
+
+        self.assertEqual(outcomes.count("owner-visible"), 3)
+        self.assertEqual(outcomes.count("other-tenant-hidden"), 3)
+        self.assertEqual(outcomes.count("cross-tenant-revoke-denied"), 2)
+
+
+
 if __name__ == "__main__":
     unittest.main()
