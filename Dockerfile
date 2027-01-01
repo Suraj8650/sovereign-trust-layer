@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=10001:10001 main.py .
 COPY --chown=10001:10001 gateway_database.py .
-COPY --chown=10001:10001 action_authorization.py action_adapters.py .
+COPY --chown=10001:10001 action_authorization.py .
 COPY --chown=10001:10001 agent_identity.py .
 COPY --chown=10001:10001 tenant_control_plane.py .
 COPY --chown=10001:10001 tenant_credential_admin.py .

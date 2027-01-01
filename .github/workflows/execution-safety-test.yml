@@ -31,7 +31,7 @@ jobs:
       - name: Test action adapter registry
         run: |
           python -m pip install -q pytest
-          pytest -q tests/test_action_adapters.py
+          PYTHONPATH=. pytest -q tests/test_action_adapters.py
 
       - name: Build and start services
         run: docker compose up --build -d
