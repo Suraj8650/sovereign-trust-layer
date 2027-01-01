@@ -44,28 +44,18 @@ jobs:
         run: python scripts/staging_provision_test_tenants.py
       - name: Run hosted adversarial security suite
         run: python scripts/staging_adversarial_smoke.py
-      - name: Run live model-provider agent through STL (optional)
+      - name: Execute constrained live model-agent test
         if: inputs.run_live_model_agent
-        env:
-          STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
         run: |
           if [ -z "$STL_STAGING_MODEL_PROVIDER_API_KEY" ]; then
             echo "Live model test requested, but STL_STAGING_MODEL_PROVIDER_API_KEY is not configured."
             exit 1
           fi
-          STL_STAGING_MODEL_PROVIDER_API_KEY="$STL_STAGING_MODEL_PROVIDER_API_KEY" python - <<'PY'
-          import os
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
-              handle.write("STL_STAGING_MODEL_PROVIDER_API_KEY=" + os.environ["STL_STAGING_MODEL_PROVIDER_API_KEY"] + "\n")
-          print("Model-provider credential transferred to the next step; value remains masked by GitHub.")
-          PY
-      - name: Execute constrained live model-agent test
-        if: inputs.run_live_model_agent
-        run: python scripts/staging_model_agent_smoke.py
+          python scripts/staging_model_agent_smoke.py
         env:
           STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
-          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL }}
-          LLM_MODEL: ${{ vars.STL_LLM_MODEL }}
+          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'gpt-4o-mini' }}
       - name: Record verification summary
         if: always()
         run: |
