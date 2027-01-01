@@ -1,6 +1,10 @@
 name: Hosted Staging Adversarial Security Smoke
 
 on:
+  pull_request:
+    paths:
+      - "scripts/staging_adversarial_smoke.py"
+      - ".github/workflows/staging-adversarial-smoke.yml"
   workflow_dispatch:
     inputs:
       include_expiry_test:
@@ -17,7 +21,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-harness:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile hosted adversarial harness
+        run: python -m py_compile scripts/staging_adversarial_smoke.py
+
   hosted-adversarial:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
