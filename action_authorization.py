@@ -932,33 +932,6 @@ async def execute_authorized_action(
             status_code=403, detail="Required approval is missing."
         )
 
-    # Re-evaluate the exact stored request against the current policy.
-    current_policy = await evaluate_current_policy(authorization)
-
-    if current_policy["policy_version"] != authorization["policy_version"]:
-        raise HTTPException(
-            status_code=403,
-            detail="Policy version changed. Reauthorize this action."
-        )
-
-    if current_policy["decision"] == "deny":
-        raise HTTPException(
-            status_code=403,
-            detail="Current policy denies this action. Execution blocked."
-        )
-
-    if current_policy["decision"] == "require_approval":
-        if approval is None or approval["status"] != "approved":
-            raise HTTPException(
-                status_code=403,
-                detail="Current policy requires human approval."
-            )
-        if approval["policy_version"] != current_policy["policy_version"]:
-            raise HTTPException(
-                status_code=403,
-                detail="Approval policy version is outdated. Execution blocked."
-            )
-
     if authorization["action"] != "send_email":
         raise HTTPException(
             status_code=422,
@@ -971,6 +944,14 @@ async def execute_authorized_action(
     try:
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
+
+            # Authorization may expire while waiting for the shared write
+            # lock; enforce expiry again at the execution linearization point.
+            if datetime.now(timezone.utc) >= expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired."
+                )
 
             # Revalidate agent identity while holding the same SQLite write
             # reservation used to create the execution record. Agent rotation
@@ -995,6 +976,35 @@ async def execute_authorized_action(
                     status_code=401,
                     detail="Agent credential is no longer valid. Execution blocked."
                 )
+
+            # Re-evaluate policy only after taking the same transaction-scoped
+            # lock used by permission mutations. This makes revocation and
+            # execution a single ordered decision rather than a stale pre-check.
+            current_policy = await evaluate_current_policy(authorization)
+
+            if current_policy["policy_version"] != authorization["policy_version"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Policy version changed. Reauthorize this action."
+                )
+
+            if current_policy["decision"] == "deny":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Current policy denies this action. Execution blocked."
+                )
+
+            if current_policy["decision"] == "require_approval":
+                if approval is None or approval["status"] != "approved":
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Current policy requires human approval."
+                    )
+                if approval["policy_version"] != current_policy["policy_version"]:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Approval policy version is outdated. Execution blocked."
+                    )
 
             existing = db.execute("""
                 SELECT * FROM action_executions
