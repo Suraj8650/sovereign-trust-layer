@@ -289,7 +289,7 @@ async def health():
 
 
 @app.post("/v1/chat")
-async def chat(
+def chat(
     request: ChatRequest,
     x_api_key: str | None = Header(
         default=None,
@@ -307,8 +307,8 @@ async def chat(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
-            policy_response = await client.post(
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
+            policy_response = client.post(
                 f"{OPA_URL}/v1/data/trust/decision",
                 json=policy_input
             )
@@ -373,8 +373,8 @@ async def chat(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            ai_response = await client.post(
+        with httpx.Client(timeout=15.0, trust_env=False) as client:
+            ai_response = client.post(
                 f"{AI_URL}/generate",
                 json={"prompt": request.prompt}
             )
