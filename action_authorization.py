@@ -525,7 +525,19 @@ def approval_response(row):
     }
 
 
-async def evaluate_current_policy(row):
+def canonical_permission_snapshot(permissions):
+    """Stable representation used to detect permission changes across policy evaluation."""
+    return json.dumps(
+        sorted(
+            permissions,
+            key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")),
+        ),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+async def evaluate_current_policy(row, permissions=None):
     resource = row["resource"]
 
     # Old records created before the resource migration cannot be
@@ -551,7 +563,7 @@ async def evaluate_current_policy(row):
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
             "action_arguments": json.loads(row["action_arguments_json"]),
-            "permissions": permissions_for_tenant(row["tenant_id"]),
+            "permissions": permissions if permissions is not None else permissions_for_tenant(row["tenant_id"]),
         }
     }
 
@@ -938,6 +950,13 @@ async def execute_authorized_action(
             detail="No execution adapter is configured for this action."
         )
 
+    # Evaluate OPA before taking the database write lock. OPA is an external
+    # network dependency and must never be awaited while a transaction lock is
+    # held: another request on this event loop could otherwise block the loop
+    # while waiting for that same lock.
+    permissions_snapshot = permissions_for_tenant(tenant_id)
+    current_policy = await evaluate_current_policy(authorization, permissions_snapshot)
+
     execution_id = str(uuid.uuid4())
     created_at = utc_now()
 
@@ -977,10 +996,27 @@ async def execute_authorized_action(
                     detail="Agent credential is no longer valid. Execution blocked."
                 )
 
-            # Re-evaluate policy only after taking the same transaction-scoped
-            # lock used by permission mutations. This makes revocation and
-            # execution a single ordered decision rather than a stale pre-check.
-            current_policy = await evaluate_current_policy(authorization)
+            # Policy evaluation ran before acquiring the transaction lock.
+            # Compare the permission snapshot under the lock so a concurrent
+            # grant/revocation cannot slip between policy evaluation and the
+            # execution reservation. Permission mutations use this same lock.
+            current_permissions = permissions_for_tenant(tenant_id)
+            if not secrets.compare_digest(
+                canonical_permission_snapshot(permissions_snapshot),
+                canonical_permission_snapshot(current_permissions),
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Action permissions changed during policy evaluation. Reauthorize this action."
+                )
+
+            # OPA may take several seconds. Recheck expiry after that await and
+            # at the execution linearization point, before reserving execution.
+            if datetime.now(timezone.utc) >= expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired."
+                )
 
             if current_policy["policy_version"] != authorization["policy_version"]:
                 raise HTTPException(
