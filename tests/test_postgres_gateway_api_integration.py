@@ -302,6 +302,46 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 410, response.text)
 
+    def test_expired_authorization_cannot_be_approved(self):
+        from gateway_database import connect_gateway_db
+
+        held = self.authorize("high")
+        self.assertEqual(held.status_code, 200, held.text)
+        self.assertEqual(held.json()["decision"], "require_approval")
+        authorization_id = held.json()["authorization_id"]
+        approval_id = held.json()["approval_id"]
+
+        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute(
+                "UPDATE action_authorizations SET expires_at = ? WHERE authorization_id = ?",
+                (expired_at, authorization_id),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        decision = self.client.post(
+            f"/v1/approvals/{approval_id}/decision",
+            headers={"X-Approver-Key": "ci-approver-key"},
+            json={"decision": "approve"},
+        )
+        self.assertEqual(decision.status_code, 410, decision.text)
+
+        status = self.client.get(
+            f"/v1/approvals/{approval_id}",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertEqual(status.json()["status"], "pending")
+
+        execution = self.execute(
+            authorization_id,
+            "pg-expired-approval-" + str(uuid.uuid4()),
+        )
+        self.assertEqual(execution.status_code, 410, execution.text)
+
     def test_postgres_audit_chain_verifies(self):
         response = self.client.get(
             "/v1/audit/verify",
