@@ -1,0 +1,102 @@
+name: STL Staging Health Monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: stl-staging-health-monitor
+  cancel-in-progress: true
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe gateway liveness and dependency readiness
+        id: probe
+        shell: bash
+        run: |
+          set +e
+          failures=""
+          check_endpoint() {
+            name="$1"
+            url="$2"
+            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 90 "$url" 2>/dev/null)"
+            rc=$?
+            if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
+              failures="\${failures}\${name}: HTTP \${code:-no-response} (curl exit \${rc})"$'\\n'
+            fi
+          }
+          check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
+          check_endpoint "gateway-readiness" "https://sovereign-staging-gateway-xv6n.onrender.com/ready"
+          if [ -n "$failures" ]; then
+            {
+              echo "status=degraded"
+              echo "details<<EOF"
+              printf '%s' "$failures"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "status=healthy" >> "$GITHUB_OUTPUT"
+          echo "details=Both /health and /ready returned HTTP 200." >> "$GITHUB_OUTPUT"
+
+      - name: Open or update one incident issue; close it after recovery
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          HEALTH_STATUS: \${{ steps.probe.outputs.status }}
+          HEALTH_DETAILS: \${{ steps.probe.outputs.details }}
+        with:
+          script: |
+            const title = "[STAGING] Sovereign gateway health degraded";
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner, repo, state: "open", per_page: 100
+            });
+            const incident = issues.find(item => !item.pull_request && item.title === title);
+            const status = process.env.HEALTH_STATUS || "unknown";
+            const details = process.env.HEALTH_DETAILS || "Health probe did not produce a result.";
+            const timestamp = new Date().toISOString();
+            if (status !== "healthy") {
+              const body = [
+                "Automated staging health monitor detected a problem.",
+                "",
+                "**Status:** " + status,
+                "**Checked:** " + timestamp,
+                "",
+                "\`\`\`text",
+                details,
+                "\`\`\`",
+                "",
+                "Endpoints:",
+                "- https://sovereign-staging-gateway-xv6n.onrender.com/health",
+                "- https://sovereign-staging-gateway-xv6n.onrender.com/ready",
+                "",
+                "This monitor checks staging only. Investigate Render deploys, gateway logs, PostgreSQL readiness and OPA health. Do not disable fail-closed policy enforcement."
+              ].join("\\n");
+              if (incident) {
+                await github.rest.issues.update({
+                  owner, repo, issue_number: incident.number, body
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner, repo, title, body, labels: ["staging", "operations"]
+                });
+              }
+            } else if (incident) {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: incident.number,
+                body: "Staging health recovered at " + timestamp + ". " + details
+              });
+              await github.rest.issues.update({
+                owner, repo, issue_number: incident.number, state: "closed"
+              });
+            }
