@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import subprocess
+import secrets
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -171,6 +172,12 @@ def upgrade_checkpoint(checkpoint_hash):
         if row is None:
             raise OpenTimestampsError("Checkpoint proof was not found")
         checkpoint = json.loads(row["checkpoint_json"])
+        canonical_bytes = canonical_checkpoint_bytes(checkpoint)
+        calculated_hash = hashlib.sha256(canonical_bytes).hexdigest()
+        if not secrets.compare_digest(calculated_hash, checkpoint_hash):
+            raise OpenTimestampsError(
+                "Stored checkpoint does not match its checkpoint hash"
+            )
         proof = bytes(row["proof"])
     finally:
         db.close()
@@ -186,12 +193,17 @@ def upgrade_checkpoint(checkpoint_hash):
             proof = proof_path.read_bytes()
 
         verify_code, verify_output = _run_ots(["verify", str(proof_path)])
+        # Only the verifier's explicit success attestation can advance status.
+        # Calendar output or a generic mention of a Bitcoin block is insufficient.
         output = (upgrade_output + "\n" + verify_output).strip()
-        lowered = output.lower()
-        if "success! bitcoin block" in lowered or "bitcoin block" in lowered and verify_code == 0:
+        verify_lowered = (verify_output or "").lower()
+        if verify_code == 0 and "success! bitcoin block" in verify_lowered:
             status = "bitcoin_verified"
-            details = output[-1600:]
-        elif "pending confirmation" in lowered or "timestamp not complete" in lowered:
+            details = verify_output[-1600:]
+        elif (
+            "pending confirmation" in output.lower()
+            or "timestamp not complete" in output.lower()
+        ):
             status = "pending_confirmation"
             details = output[-1600:]
         elif upgrade_code != 0 and verify_code != 0:
