@@ -70,7 +70,9 @@ Not verified:
 - The staging gateway's Render environment-variable inventory does not include an `LLM_API_KEY`; no separate hosted model-agent runtime is configured.
 - No real external action is enabled.
 
-**Required:** configure the provider credential in a dedicated secret manager or agent runtime (never in chat or source control), run the adapter against staging, and capture sanitized evidence. Keep the action executor simulation-only.
+A manual `Live Model Agent Through STL Staging` workflow and runner are now included in PR #56. It creates a temporary agent with a narrow synthetic permission, makes one real OpenAI-compatible provider request, routes the fixed `.test` action through STL, verifies simulation-only execution, and revokes the temporary agent.
+
+**Required:** add `STL_STAGING_MASTER_ADMIN_KEY` and `STL_STAGING_MODEL_PROVIDER_API_KEY` as GitHub Actions secrets, then manually run that workflow. The master key provisions/rotates dedicated staging-only test tenants; the provider key is never committed or printed. Keep the action executor simulation-only.
 
 ## 4. Production deployment and data recovery
 
@@ -110,7 +112,7 @@ The pilot plan is in `docs/DESIGN_PARTNER_PILOT_PLAN.md`. Do not claim market va
 | Cross-tenant isolation | **CI evidence passed; hosted harness added** | Configure dedicated staging test credentials and run the hosted workflow |
 | Approval expiry | **CI passed in PR #56; not deployed** | Review, merge, staging deploy, hosted verification |
 | Revocation and replay | **CI E2E evidence passed** | Repeat on hosted staging with isolated test identities |
-| Real AI-provider integration | **Blocked on provider credential/runtime** | Securely configure key and run live provider session |
+| Real AI-provider integration | **Workflow ready; provider secret missing** | Add provider secret and run the live staging model-agent workflow |
 | Production backups and recovery | **Partially verified** | Actual provider PITR and isolated retained-backup restore |
 | Production deployment and monitoring | **Not ready** | Production architecture, alerting, operational runbooks and security review |
 | Commercial demand | **Not yet validated** | Customer interviews, pilot outcomes and willingness-to-pay evidence |
