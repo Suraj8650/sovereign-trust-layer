@@ -16,6 +16,8 @@ from pathlib import Path
 import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gateway_database import connect_gateway_db
 
 BASE = "http://127.0.0.1:8000"
