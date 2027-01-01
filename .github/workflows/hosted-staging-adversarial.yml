@@ -50,12 +50,18 @@ jobs:
           }
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
               for label in ("A", "B"):
-                  suffix = uuid.uuid4().hex[:12]
+                  suffix = label.lower()
                   body = {
-                      "organization_id": str(uuid.uuid4()),
-                      "tenant_id": f"ci-hosted-{label.lower()}-{suffix}",
+                      # Stable synthetic identities keep repeated runs bounded;
+                      # provisioning rotates the prior test credentials.
+                      "organization_id": (
+                          "00000000-0000-4000-8000-00000000000a"
+                          if label == "A"
+                          else "00000000-0000-4000-8000-00000000000b"
+                      ),
+                      "tenant_id": f"ci-hosted-adversarial-{suffix}",
                       "display_name": f"STL hosted adversarial tenant {label}",
-                      "approver_id": f"ci-approver-{label.lower()}-{suffix}",
+                      "approver_id": f"ci-approver-{suffix}",
                   }
                   request = urllib.request.Request(
                       base + "/v1/internal/provisioning/tenants",
