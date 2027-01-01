@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile hosted adversarial harness
-        run: python -m py_compile scripts/staging_adversarial_smoke.py
+        run: python -m py_compile scripts/staging_adversarial_smoke.py scripts/staging_model_agent_smoke.py
 
   hosted-adversarial:
     if: github.event_name == 'workflow_dispatch'
