@@ -96,3 +96,65 @@ These PRs form a dependency stack. Their existence is not a claim that the appli
 ## Product promise
 
 The product's core purpose is not to generate answers. It is to provide a consistent authorization boundary around intelligent systems: **who is acting, for which tenant, under what policy, with whose approval, against which resource, and with what recorded outcome.**
+
+
+## Run a real local AI-agent integration test (Ollama)
+
+The repository includes `examples/stl_ollama_agent.py`. It uses a local Ollama model to propose a synthetic action, sends the request through the STL authorization endpoint, waits for a human approval when required, and then calls only the gateway's simulation executor. It does not send email or perform external actions.
+
+1. Start the disposable local gateway stack from the repository root:
+
+   ```bash
+   docker compose up --build
+   ```
+
+2. Install Ollama for your operating system from https://ollama.com/download, open a terminal, and download a local model:
+
+   ```bash
+   ollama pull qwen3:4b
+   ```
+
+3. Open the local Trust Console at http://localhost:8000/console/. Set:
+   - Gateway API URL: `http://localhost:8000`
+   - Tenant API key: `demo-key`
+   - Approver API key: `demo-approver-key`
+
+   These demo credentials are only for the disposable local Compose environment. Never use them on the hosted staging gateway or with customer data.
+
+4. Register an agent with ID `stl-demo-agent`, display name `STL Ollama Demo Agent`. Copy the one-time `agt_...` credential shown by registration. Do not publish or commit it.
+
+5. Create a permission for:
+   - Agent ID: `stl-demo-agent`
+   - Action: `send_email`
+   - Resource: `demo-invoice-001`
+   - Allow high-risk without approval: **No**
+
+6. In a second terminal, set the credentials and run the agent.
+
+   Windows PowerShell:
+
+   ```powershell
+   $env:STL_GATEWAY_URL = "http://localhost:8000"
+   $env:STL_TENANT_KEY = "demo-key"
+   $env:STL_AGENT_ID = "stl-demo-agent"
+   $env:STL_AGENT_KEY = "agt_PASTE_THE_CREDENTIAL_HERE"
+   $env:STL_RISK_LEVEL = "high"
+   python examples/stl_ollama_agent.py "Prepare a synthetic invoice follow-up"
+   ```
+
+   macOS/Linux:
+
+   ```bash
+   export STL_GATEWAY_URL="http://localhost:8000"
+   export STL_TENANT_KEY="demo-key"
+   export STL_AGENT_ID="stl-demo-agent"
+   export STL_AGENT_KEY="agt_PASTE_THE_CREDENTIAL_HERE"
+   export STL_RISK_LEVEL="high"
+   python examples/stl_ollama_agent.py "Prepare a synthetic invoice follow-up"
+   ```
+
+7. The agent should receive `require_approval`, print an approval ID, and pause. In the Trust Console, inspect that approval and approve it using the local approver credential. Return to the terminal and press Enter. The agent then calls the gateway simulation executor. Confirm the response says the action was simulated; no email is sent.
+
+To test an automatic low-risk path, repeat with `STL_RISK_LEVEL=low`. The same permission should authorize it without human approval. Critical-risk requests are intentionally denied by the current policy.
+
+This is a controlled integration test, not a production deployment. Keep all data synthetic and do not expose the demo credentials or agent credential.
