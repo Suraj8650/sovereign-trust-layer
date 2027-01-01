@@ -148,7 +148,7 @@ def main() -> int:
                 "context": "Hosted replay resistance test; synthetic only",
             },
         )
-        expect(low.status_code == 200 and low.json().get("decision") == "allow", "Low-risk synthetic authorization did not allow.")
+        expect(low.status_code == 200 and low.json().get("decision") == "allow", f"Low-risk synthetic authorization did not allow: HTTP {low.status_code}; response={low.text[:500]}")
         low_id = low.json()["authorization_id"]
         idem = "hosted-replay-" + suffix
         first = post_with_transient_retry(
