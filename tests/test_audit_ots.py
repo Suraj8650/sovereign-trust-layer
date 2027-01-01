@@ -57,7 +57,14 @@ class OpenTimestampsUnitTests(unittest.TestCase):
     def test_checkpoint_digest_is_sha256_of_exact_canonical_bytes(self):
         checkpoint = {"format": "stl-audit-checkpoint-v1", "sequence_number": 7}
         payload = audit_ots.canonical_checkpoint_bytes(checkpoint)
-        self.assertEqual(hashlib.sha256(payload).hexdigest(), hashlib.sha256(payload).hexdigest())
+        self.assertEqual(
+            payload,
+            b'{"format":"stl-audit-checkpoint-v1","sequence_number":7}',
+        )
+        self.assertEqual(
+            hashlib.sha256(payload).hexdigest(),
+            "b3c8386ae20fb0366c4f547022e8f5338ae3b3047c42013f9a08ea1eece1a3c8",
+        )
 
 
 @unittest.skipUnless(postgres_enabled(), "Requires isolated PostgreSQL integration database")
