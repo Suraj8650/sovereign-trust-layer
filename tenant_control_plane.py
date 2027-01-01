@@ -8,6 +8,8 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from gateway_database import connect_gateway_db, postgres_enabled
+from audit_integrity import append_audit_event
+from postgres_audit_integrity import append_postgres_audit_event
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,6 +31,11 @@ def now_utc():
 
 def get_db():
     return connect_gateway_db(path=DB_PATH, timeout=10)
+
+ 
+def append_control_plane_audit(db, event_type, tenant_id, actor_id, payload, timestamp):
+    append_event = append_postgres_audit_event if postgres_enabled() else append_audit_event
+    append_event(db, event_type, tenant_id, actor_id, payload, timestamp)
 
 
 def digest(value):
@@ -479,6 +486,7 @@ def create_permission(
 
     try:
         with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
             require_tenant_agent(db, tenant_id, request.agent_id)
 
             db.execute("""
@@ -517,6 +525,20 @@ def create_permission(
                 request.action,
                 request.resource,
             )).fetchone()
+            append_control_plane_audit(
+                db,
+                "action_permission.granted_or_updated",
+                tenant_id,
+                tenant_id,
+                {
+                    "permission_id": row["permission_id"],
+                    "agent_id": request.agent_id,
+                    "action": request.action,
+                    "resource": request.resource,
+                    "allow_high_risk": bool(row["allow_high_risk"]),
+                },
+                timestamp,
+            )
 
     except HTTPException:
         raise
@@ -573,22 +595,48 @@ def revoke_permission(
 ):
     tenant_id = authenticate_tenant(x_api_key)
 
+    timestamp = now_utc()
     with get_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        permission = db.execute("""
+            SELECT agent_id, action, resource, allow_high_risk
+            FROM action_permissions
+            WHERE permission_id = ? AND tenant_id = ? AND status = 'active'
+        """, (permission_id, tenant_id)).fetchone()
+        if permission is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Active permission not found.",
+            )
+
         cursor = db.execute("""
             UPDATE action_permissions
             SET status = 'revoked', updated_at = ?
             WHERE permission_id = ? AND tenant_id = ?
               AND status = 'active'
         """, (
-            now_utc(),
+            timestamp,
             permission_id,
             tenant_id,
         ))
-
-    if cursor.rowcount != 1:
-        raise HTTPException(
-            status_code=404,
-            detail="Active permission not found.",
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Permission changed during revocation.",
+            )
+        append_control_plane_audit(
+            db,
+            "action_permission.revoked",
+            tenant_id,
+            tenant_id,
+            {
+                "permission_id": permission_id,
+                "agent_id": permission["agent_id"],
+                "action": permission["action"],
+                "resource": permission["resource"],
+                "allow_high_risk": bool(permission["allow_high_risk"]),
+            },
+            timestamp,
         )
 
     return {
