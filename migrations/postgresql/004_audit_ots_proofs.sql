@@ -1,7 +1,7 @@
 -- Additive OpenTimestamps proof storage. Existing audit records are untouched.
 CREATE TABLE IF NOT EXISTS audit_ots_proofs (
     checkpoint_hash TEXT PRIMARY KEY,
-    sequence_number BIGINT NOT NULL UNIQUE,
+    sequence_number BIGINT NOT NULL,
     checkpoint_json TEXT NOT NULL,
     proof BYTEA NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending_confirmation', 'bitcoin_verified')),
