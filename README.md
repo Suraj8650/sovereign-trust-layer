@@ -92,7 +92,7 @@ curl -i -X POST http://localhost:8000/v1/chat \
 
 ## API
 
-- `GET /health` (liveness only)\n- `GET /ready` (SQLite integrity, audit-chain integrity, and OPA dependency readiness)
+- `GET /health` (liveness only)\n- `GET /ready` (configured database/audit-schema reachability and OPA dependency readiness; full audit-chain verification is a separate authenticated operation)
 - `POST /v1/chat` with `X-API-Key`, `jurisdiction`, and `prompt`.
 - `POST /v1/authorize` with `X-API-Key` and `X-Agent-Key`.
 - `POST /v1/execute/{authorization_id}` with `X-API-Key`, `X-Agent-Key`, and `Idempotency-Key`.
@@ -101,7 +101,7 @@ curl -i -X POST http://localhost:8000/v1/chat \
 
 ## Audit integrity and external trust anchoring
 
-Security-relevant events are recorded in an append-only, hash-chained SQLite audit ledger. Verify the chain with `GET /v1/audit/verify` using the control-plane master key. See [Audit Integrity and Resilience](docs/AUDIT_INTEGRITY.md).
+Security-relevant events are recorded in an append-only, hash-chained audit ledger using the configured gateway database backend (SQLite for local development or PostgreSQL when `GATEWAY_DATABASE_URL` is configured). Verify the chain with `GET /v1/audit/verify` using the control-plane master key. See [Audit Integrity and Resilience](docs/AUDIT_INTEGRITY.md).
 
 The gateway can submit verified audit-chain checkpoints to an independently operated HTTPS anchor service and verify Ed25519-signed receipts using a separately provisioned public key. The external provider is not included or configured by default. See [External Trust Anchoring](docs/EXTERNAL_TRUST_ANCHORING.md).
 
@@ -109,7 +109,7 @@ The gateway can submit verified audit-chain checkpoints to an independently oper
 
 - Keyword-based sensitive-data detection is deliberately basic, not a complete PII detector.
 - Local Compose enables legacy demo keys for compatibility. Production deployments must leave `ALLOW_LEGACY_ENV_CREDENTIALS` unset or set it to `false`, configure a strong `MASTER_ADMIN_KEY` through a secret manager, and use database-managed credentials.
-- Current SQLite storage, demo policy configuration, and simulated action executor are not production infrastructure.
+- Local development still defaults to SQLite; the staging gateway is configured for PostgreSQL. The current PostgreSQL adapter uses a transaction-scoped global advisory write lock as a correctness-first bridge, not a final high-throughput concurrency design. Demo policy configuration and the simulated action executor are not production infrastructure.
 - Rate limiting, TLS termination, external secret management, high availability, production database operations, and independent security review remain required.
 - Caller-supplied jurisdiction is not independently verified.
 - No production customer data should be processed until the documented release gates are met.
@@ -149,20 +149,24 @@ Mission 013 adds offline Ed25519 license verification, deployment binding, an ex
 
 Mission 014 adds non-root gateway/control-plane containers, read-only runtime filesystems, reduced Linux capabilities, readiness healthchecks, a hardened self-hosted gateway Compose example, and verified backup/restore utilities for the current gateway SQLite database and the PostgreSQL customer control plane. See [Production Deployment and Operations](docs/MISSION_014_PRODUCTION_OPERATIONS.md).
 
-**Important database boundary:** the customer control plane uses PostgreSQL, but the Trust Gateway still uses SQLite. Treat the gateway as single-instance; no multi-replica SQLite deployment is supported. The backup tools and hardened container defaults are an operations foundation, not proof of production readiness. Gateway PostgreSQL migration, real infrastructure configuration, encrypted off-host backups, restore drills, external providers, monitoring, independent security review and a real deployment remain release gates.
+**Important database boundary:** the Trust Gateway now has a PostgreSQL runtime adapter and the staging Render service is configured to use PostgreSQL. Keep staging at one instance until multi-process concurrency and HA tests pass. Local Compose can still use SQLite. The backup tools and hardened container defaults are an operations foundation, not proof of production readiness. Database role/TLS validation, encrypted off-host backups, restore drills, external providers, monitoring, independent security review and production operations remain release gates.
 
 
 ## Gateway PostgreSQL migration foundation
 
 Mission 015 adds a PostgreSQL schema and a verified one-time migration utility for gateway SQLite data, including tenant credentials (hashes), agents, approvals, authorizations, executions, audit events and external anchor receipts. It verifies source integrity and the audit chain, refuses populated targets, imports in one transaction, restores identity sequences, and verifies row-count and audit-chain parity. PostgreSQL 16 integration coverage is included in CI. See [Gateway PostgreSQL Migration](docs/MISSION_015_GATEWAY_POSTGRESQL.md).
 
-**Runtime status:** the gateway code in the staged PostgreSQL branch can select PostgreSQL through `GATEWAY_DATABASE_URL`, and the API/ledger integration tests pass against ephemeral PostgreSQL 16 in CI. Migration 003 adds canonical action-digest fields. The live Render service remains SQLite-backed because no persistent staging database has been provisioned and cutover has not been approved. Multi-process race proofs, pooled Neon endpoint validation, backup/restore, and multi-replica/HA validation remain mandatory.
+**Runtime status:** the staging Render service has `GATEWAY_DATABASE_URL` configured; its `/ready` endpoint has repeatedly returned HTTP 200, and the readiness code checks PostgreSQL connectivity and the required audit tables when that variable is present. OTS proof submission, persistence, retrieval and upgrade have also been exercised on staging. The current release is single-instance staging only. Multi-process race proofs, pooled endpoint saturation tests, database role/TLS checks, backup/restore, and multi-replica/HA validation remain mandatory. See [Staging Readiness Status](docs/STAGING_READINESS_STATUS.md) for the dated evidence and remaining release gates.
 
 
 ## MCP integration demonstration
 
 A controlled MCP email sandbox is available in [examples/mcp-email-sandbox](examples/mcp-email-sandbox/README.md). It routes tool calls through agent identity and action authorization, binds canonical email arguments to the approval digest, verifies those arguments again at execution, supports human approval and execution-time revocation checks, and writes only to a local synthetic mailbox. No SMTP provider or real recipient is contacted. The gateway executor remains simulation-only; the MCP adapter writes to the fake mailbox only after the gateway execution endpoint succeeds. This is an integration demonstrator, not a production email delivery or production-readiness claim.
 
+
+## Staging readiness and release gates
+
+See [Staging Readiness Status](docs/STAGING_READINESS_STATUS.md) for the verified staging commit, deployment, health/readiness evidence, CI results, OTS status, and remaining production release gates.
 
 ## Customer pilot materials
 - [60-second customer pitch and 5-minute demo](docs/ONE_MINUTE_PITCH.md)
