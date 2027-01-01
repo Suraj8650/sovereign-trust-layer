@@ -4,6 +4,7 @@ Run only against a fresh disposable Compose stack. No external services are
 called; the gateway executor is simulation-only and the MCP sink is local.
 """
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from gateway_database import connect_gateway_db
 
 BASE = "http://127.0.0.1:8000"
 TENANT = os.getenv("TEST_TENANT_API_KEY", "demo-key")
@@ -24,6 +26,41 @@ AGENT_ID = "mcp-demo-agent"
 
 def request(method, path, **kwargs):
     return httpx.request(method, BASE + path, timeout=10.0, **kwargs)
+
+
+def ensure_managed_tenant():
+    if not os.getenv("GATEWAY_DATABASE_URL"):
+        return
+    key_hash = hashlib.sha256(TENANT.encode("utf-8")).hexdigest()
+    with connect_gateway_db(timeout=5) as db:
+        db.execute("BEGIN IMMEDIATE")
+        tenant = db.execute(
+            "SELECT tenant_id FROM tenants WHERE tenant_id = ?",
+            ("ci-tenant",),
+        ).fetchone()
+        if tenant is None:
+            db.execute(
+                "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                "VALUES (?, ?, 'active', ?)",
+                ("ci-tenant", "CI MCP integration tenant", "2027-01-01T00:00:00+00:00"),
+            )
+        key = db.execute(
+            "SELECT key_id FROM tenant_api_keys "
+            "WHERE tenant_id = ? AND key_hash = ? AND status = 'active'",
+            ("ci-tenant", key_hash),
+        ).fetchone()
+        if key is None:
+            db.execute(
+                "INSERT INTO tenant_api_keys "
+                "(key_id, tenant_id, key_hash, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (
+                    str(uuid.uuid4()),
+                    "ci-tenant",
+                    key_hash,
+                    "2027-01-01T00:00:00+00:00",
+                ),
+            )
 
 
 def wait_for_gateway():
@@ -187,6 +224,7 @@ async def run_mcp_demo(agent_key: str):
 
 def main():
     wait_for_gateway()
+    ensure_managed_tenant()
     tenant_headers = {"X-API-Key": TENANT}
 
     registered = request(
@@ -205,6 +243,19 @@ def main():
         **tenant_headers,
         "X-Agent-Key": agent_key,
     }
+
+    permission = request(
+        "POST",
+        "/v1/control/permissions",
+        headers=tenant_headers,
+        json={
+            "agent_id": AGENT_ID,
+            "action": "send_email",
+            "resource": "*",
+            "allow_high_risk": False,
+        },
+    )
+    assert permission.status_code == 201, permission.text
 
     def authorize(risk):
         return request(
