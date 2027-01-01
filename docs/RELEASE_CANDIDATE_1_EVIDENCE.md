@@ -8,7 +8,7 @@ This report separates verified test evidence from work that still needs a real p
 
 ## 1. Verified security and reliability evidence
 
-The live staging commit is `08f39d81557bff5184c1c06842abcdd265d13777` on Render service `sovereign-staging-gateway-xv6n` (Singapore, Free plan, one instance). Its latest deployment `dep-dcrm7rafngtc73ecl3g0` completed successfully.
+The code-bearing MISSION 027 security deployment `027c83635db20caca44c686babc29ac8534037ff` is live on Render service `sovereign-staging-gateway-xv6n` (Singapore, Free plan, one instance). Deployment `dep-dcrmmqjncjis73bsftsg` completed successfully. Later staging-branch commits add documentation and manual test-workflow wiring; they do not change gateway authorization logic.
 
 The following GitHub Actions runs completed successfully on that commit:
 
@@ -47,17 +47,17 @@ Historical staging Docker builds on 31 December failed on an invalid Docker HEAL
 
 The current authorization lifetime is 15 minutes. Execution rejects an expired authorization. A code review found that the approval-decision endpoint did not independently check the linked authorization expiry, so an approver could record an approval on a stale request even though execution would later fail.
 
-A staging-only fix and PostgreSQL regression test are in draft PR #56:
+The fix was merged into the staging branch as MISSION 027 and deployed in commit `027c83635db20caca44c686babc29ac8534037ff`:
 - Reject approval decisions with HTTP 410 once the linked authorization expires.
 - Perform the expiry check inside the same database write transaction as the decision.
 - Preserve 404 for unknown approvals and 409 for already-decided approvals.
 - Verify the approval remains pending and execution remains blocked after expiry.
 
-**CI evidence now passes** for the expiry regression and the full PostgreSQL adapter integration (run 53116107363), agent identity boundaries (run 53116102425), and the hosted adversarial harness syntax check (run 53116202753). The earlier identity run caught a 404/409 regression for unknown approval IDs; that behavior was corrected and the rerun passed.
+**CI evidence passed** for the PostgreSQL expiry regression and full adapter integration (run 53116107363), agent identity boundaries (run 53116102425), dynamic permission enforcement (run 53116372042), and hosted harness compilation (run 53116372122). The earlier identity run caught a 404/409 regression for unknown approval IDs; that behavior was corrected and the rerun passed.
 
-PR #56 also adds a manual hosted-staging adversarial workflow. It is not yet run against the live service: it requires dedicated Tenant A/Tenant B API keys and Tenant A approver key to be stored as GitHub Actions secrets. The optional full expiry drill waits for the real 15-minute authorization lifetime.
+The live staging adversarial checks and optional real 15-minute expiry drill are now jobs in the existing `Agent Identity Security Tests` workflow. They can be run from GitHub Actions by selecting branch `mission-021-render-staging-infrastructure`. They require `STL_STAGING_MASTER_ADMIN_KEY` as a GitHub Actions secret; the workflow provisions and rotates dedicated staging-only test tenants automatically.
 
-**The fix is not yet merged or deployed.** Release approval requires PR #56 review, merge into the staging branch, a successful staging deployment, and a hosted adversarial run with dedicated test credentials.
+**The code fix is deployed, but hosted adversarial/expiry verification remains pending** until the master-key secret is configured and the manual workflow is run.
 
 ## 3. Real model-provider integration
 
@@ -70,9 +70,9 @@ Not verified:
 - The staging gateway's Render environment-variable inventory does not include an `LLM_API_KEY`; no separate hosted model-agent runtime is configured.
 - No real external action is enabled.
 
-A manual `Live Model Agent Through STL Staging` workflow and runner are now included in PR #56. It creates a temporary agent with a narrow synthetic permission, makes one real OpenAI-compatible provider request, routes the fixed `.test` action through STL, verifies simulation-only execution, and revokes the temporary agent.
+The `Agent Identity Security Tests` workflow also contains an optional live-model job. When manually run on the staging branch with `run_live_model_agent=true`, it creates a temporary agent with one narrow synthetic permission, makes one real OpenAI-compatible provider request, routes the fixed `.test` action through STL, verifies simulation-only execution, and revokes the temporary agent.
 
-**Required:** add `STL_STAGING_MASTER_ADMIN_KEY` and `STL_STAGING_MODEL_PROVIDER_API_KEY` as GitHub Actions secrets, then manually run that workflow. The master key provisions/rotates dedicated staging-only test tenants; the provider key is never committed or printed. Keep the action executor simulation-only.
+**Required:** add `STL_STAGING_MASTER_ADMIN_KEY` and `STL_STAGING_MODEL_PROVIDER_API_KEY` as GitHub Actions secrets. The master key provisions/rotates dedicated staging-only test tenants; the provider key is never committed or printed. Keep the action executor simulation-only.
 
 ## 4. Production deployment and data recovery
 
@@ -109,10 +109,10 @@ The pilot plan is in `docs/DESIGN_PARTNER_PILOT_PLAN.md`. Do not claim market va
 
 | Workstream | Status | Release gate |
 |---|---|---|
-| Cross-tenant isolation | **CI evidence passed; hosted harness added** | Configure dedicated staging test credentials and run the hosted workflow |
-| Approval expiry | **CI passed in PR #56; not deployed** | Review, merge, staging deploy, hosted verification |
+| Cross-tenant isolation | **CI evidence passed; hosted job ready** | Add master-key secret and run Agent Identity Security Tests on staging branch |
+| Approval expiry | **Merged, deployed, CI passed** | Run the optional hosted 15-minute expiry drill |
 | Revocation and replay | **CI E2E evidence passed** | Repeat on hosted staging with isolated test identities |
-| Real AI-provider integration | **Workflow ready; provider secret missing** | Add provider secret and run the live staging model-agent workflow |
+| Real AI-provider integration | **Job ready; provider secret missing** | Add provider secret and dispatch with run_live_model_agent=true |
 | Production backups and recovery | **Partially verified** | Actual provider PITR and isolated retained-backup restore |
 | Production deployment and monitoring | **Not ready** | Production architecture, alerting, operational runbooks and security review |
 | Commercial demand | **Not yet validated** | Customer interviews, pilot outcomes and willingness-to-pay evidence |
