@@ -2,11 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
+from pathlib import Path
+import sys
 import threading
 import uuid
 
 import httpx
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gateway_database import connect_gateway_db
 
 
