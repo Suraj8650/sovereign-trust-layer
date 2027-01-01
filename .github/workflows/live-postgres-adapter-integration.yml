@@ -71,7 +71,7 @@ jobs:
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_audit_anchoring.py tests/test_audit_ots.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py tests/test_action_digest_binding.py tests/test_mcp_gateway_e2e.py
+        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_audit_anchoring.py tests/test_audit_ots.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py tests/test_multi_instance_gateway_api.py tests/test_action_digest_binding.py tests/test_mcp_gateway_e2e.py
       - name: Test real PostgreSQL connection, transaction lock and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
@@ -98,6 +98,36 @@ jobs:
           exit 1
       - name: Test full gateway API on PostgreSQL
         run: python -m unittest discover -s tests -p "test_postgres_gateway_api_integration.py" -v
+      - name: Start two independent PostgreSQL-backed gateway instances
+        run: |
+          uvicorn main:app --host 127.0.0.1 --port 8001 --log-level warning > /tmp/gateway-multi-a.log 2>&1 &
+          echo $! > /tmp/gateway-multi-a.pid
+          uvicorn main:app --host 127.0.0.1 --port 8002 --log-level warning > /tmp/gateway-multi-b.log 2>&1 &
+          echo $! > /tmp/gateway-multi-b.pid
+      - name: Wait for both gateway instances
+        run: |
+          for port in 8001 8002; do
+            ready=0
+            for i in $(seq 1 45); do
+              if curl -fsS "http://127.0.0.1:$port/ready" >/dev/null; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              cat /tmp/gateway-multi-a.log /tmp/gateway-multi-b.log
+              exit 1
+            fi
+          done
+      - name: Test multi-instance PostgreSQL authorization and execution races
+        run: python tests/test_multi_instance_gateway_api.py
+      - name: Stop multi-instance gateway processes
+        if: always()
+        run: |
+          for pidfile in /tmp/gateway-multi-a.pid /tmp/gateway-multi-b.pid; do
+            if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; fi
+          done
       - name: Test canonical action digest and approval tamper resistance
         run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
       - name: Start PostgreSQL-backed gateway for MCP test

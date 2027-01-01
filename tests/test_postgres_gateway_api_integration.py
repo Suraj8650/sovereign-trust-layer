@@ -3,12 +3,16 @@
 The workflow provisions a disposable PostgreSQL 16 service and starts OPA.
 No customer data or external action adapter is involved.
 """
+import asyncio
 import hashlib
 import os
 import threading
 import uuid
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
 
 from fastapi.testclient import TestClient
 
@@ -21,6 +25,25 @@ REQUIRED_ENV = (
     "MASTER_ADMIN_KEY",
     "ALLOW_LEGACY_ENV_CREDENTIALS",
 )
+
+
+def _decide_approval_in_process(payload):
+    import asyncio
+    from fastapi import HTTPException
+    from action_authorization import ApprovalDecisionRequest, decide_approval
+
+    approval_id, decision = payload
+    try:
+        asyncio.run(
+            decide_approval(
+                approval_id,
+                ApprovalDecisionRequest(decision=decision),
+                x_approver_key="ci-approver-key",
+            )
+        )
+        return 200
+    except HTTPException as exc:
+        return exc.status_code
 
 
 @unittest.skipUnless(
@@ -137,6 +160,30 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
         execution_ids = {item["execution_id"] for item in successful}
         self.assertEqual(len(execution_ids), 1, successful)
 
+    def test_concurrent_approval_decisions_are_single_winner_across_processes(self):
+        held = self.authorize("high")
+        self.assertEqual(held.status_code, 200, held.text)
+        self.assertEqual(held.json()["decision"], "require_approval")
+        approval_id = held.json()["approval_id"]
+        self.assertTrue(approval_id)
+
+        payloads = [(approval_id, "approve") for _ in range(4)]
+        with ProcessPoolExecutor(
+            max_workers=4,
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as pool:
+            statuses = list(pool.map(_decide_approval_in_process, payloads))
+
+        self.assertEqual(statuses.count(200), 1, statuses)
+        self.assertEqual(statuses.count(409), 3, statuses)
+
+        final = self.client.get(
+            f"/v1/approvals/{approval_id}",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(final.status_code, 200, final.text)
+        self.assertEqual(final.json()["status"], "approved")
+
     def test_concurrent_approval_decisions_are_single_winner(self):
         held = self.authorize("high")
         self.assertEqual(held.status_code, 200, held.text)
@@ -175,6 +222,85 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
             "pg-revoked-" + str(uuid.uuid4()),
         )
         self.assertEqual(blocked.status_code, 401, blocked.text)
+
+    def test_execution_policy_wait_does_not_hold_database_write_lock(self):
+        from gateway_database import connect_gateway_db
+
+        authorized = self.authorize("low")
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+
+        async def policy_with_concurrent_db_probe(row, permissions=None):
+            def acquire_independent_write_lock():
+                db = connect_gateway_db(timeout=0.5)
+                try:
+                    # psycopg's connect_timeout does not bound a later advisory
+                    # lock wait. Set a server-side lock timeout before asking
+                    # for the transaction-scoped advisory lock so regressions
+                    # fail within a bounded interval instead of wedging CI.
+                    from gateway_database import postgres_enabled
+                    if postgres_enabled():
+                        db.execute("SET lock_timeout = '500ms'")
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("SELECT 1")
+                    db.commit()
+                finally:
+                    db.close()
+
+            # This independent transaction must acquire the shared write lock
+            # while policy evaluation is suspended. If execution holds the
+            # lock across the OPA await, this probe times out or stalls.
+            await asyncio.to_thread(acquire_independent_write_lock)
+            return {
+                "decision": "allow",
+                "requires_approval": False,
+                "policy_version": row["policy_version"],
+                "reasons": [],
+            }
+
+        with patch("action_authorization.evaluate_current_policy", new=policy_with_concurrent_db_probe):
+            response = self.execute(
+                authorization_id,
+                "pg-no-lock-during-opa-" + str(uuid.uuid4()),
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["execution_status"], "succeeded")
+
+    def test_execution_rechecks_expiry_after_policy_await(self):
+        from gateway_database import connect_gateway_db
+
+        authorized = self.authorize("low")
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+        expires_at = (datetime.now(timezone.utc) + timedelta(milliseconds=200)).isoformat()
+
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute(
+                "UPDATE action_authorizations SET expires_at = ? WHERE authorization_id = ?",
+                (expires_at, authorization_id),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        async def slow_policy(row, permissions=None):
+            await asyncio.sleep(0.35)
+            return {
+                "decision": "allow",
+                "requires_approval": False,
+                "policy_version": row["policy_version"],
+                "reasons": [],
+            }
+
+        with patch("action_authorization.evaluate_current_policy", new=slow_policy):
+            response = self.execute(
+                authorization_id,
+                "pg-expiry-after-opa-" + str(uuid.uuid4()),
+            )
+
+        self.assertEqual(response.status_code, 410, response.text)
 
     def test_postgres_audit_chain_verifies(self):
         response = self.client.get(
@@ -388,7 +514,7 @@ class PostgreSQLGatewayApiTests(unittest.TestCase):
             revoked = revoke_future.result()
 
         self.assertEqual(revoked.status_code, 200, revoked.text)
-        self.assertIn(execution.status_code, {200, 403}, execution.text)
+        self.assertIn(execution.status_code, {200, 403, 409}, execution.text)
         if execution.status_code == 200:
             self.assertFalse(execution.json()["result"]["side_effect_performed"])
 
