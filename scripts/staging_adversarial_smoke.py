@@ -151,7 +151,7 @@ def main() -> int:
             headers={**agent_headers, "Idempotency-Key": idem},
             json={},
         )
-        expect(replay.status_code == 200 and replay.json().get("replayed") is True, "Same-key replay was not safely deduplicated.")
+        expect(replay.status_code == 200 and replay.json().get("replayed") is True, f"Same-key replay was not safely deduplicated: HTTP {replay.status_code}; response={replay.text[:500]}")
         different_key = client.post(
             f"/v1/execute/{low_id}",
             headers={**agent_headers, "Idempotency-Key": idem + "-different"},
