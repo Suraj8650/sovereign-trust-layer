@@ -56,7 +56,6 @@ jobs:
       - name: Verify hosted model agent against isolated staging
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
-          STL_STAGING_TENANT_A_API_KEY: ${{ env.STL_STAGING_TENANT_A_API_KEY }}
           STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
           LLM_BASE_URL: ${{ inputs.provider_base_url }}
           LLM_MODEL: ${{ inputs.model_name }}
