@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import APIRouter, Header, HTTPException
+import httpx\nfrom fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from gateway_database import connect_gateway_db, postgres_enabled
@@ -211,6 +211,26 @@ def save_tenant_provider_credential(
     tenant_id = _tenant(x_api_key)
     provider = request.provider
     model = request.model or PROVIDERS[provider]["default_model"]
+
+    # Validate the key against the fixed provider origin before persisting it.
+    # Never log or return the submitted credential or provider error body.
+    try:
+        with httpx.Client(timeout=10.0, trust_env=False, follow_redirects=False) as client:
+            validation = client.get(
+                f"{PROVIDERS[provider]['base_url']}/models",
+                headers={"Authorization": f"Bearer {request.api_key}"},
+            )
+            if validation.status_code in {401, 403}:
+                raise HTTPException(status_code=422, detail="Provider rejected this API key.")
+            validation.raise_for_status()
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Provider key validation is unavailable; credential was not stored.",
+        ) from exc
+
     version, key = _encryption_key()
     credential_id = str(uuid.uuid4())
     nonce, ciphertext, version = encrypt_provider_secret(
