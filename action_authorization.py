@@ -1302,3 +1302,54 @@ def execute_authorized_action(
         "result": result,
         "replayed": False,
     }
+
+
+@router.get("/v1/executions/{execution_id}")
+def get_execution_status(
+    execution_id: str,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+):
+    """Return tenant-scoped execution metadata without exposing action payloads."""
+    tenant_id = authenticate_tenant(x_api_key)
+    try:
+        with get_database() as db:
+            execution = db.execute("""
+                SELECT e.execution_id, e.authorization_id, e.status,
+                       e.created_at, e.completed_at,
+                       a.agent_id, a.action, a.request_digest
+                FROM action_executions e
+                JOIN action_authorizations a
+                  ON a.authorization_id = e.authorization_id
+                 AND a.tenant_id = e.tenant_id
+                WHERE e.execution_id = ? AND e.tenant_id = ?
+            """, (execution_id, tenant_id)).fetchone()
+            if execution is None:
+                raise HTTPException(status_code=404, detail="Execution not found.")
+            events = db.execute("""
+                SELECT event_type, timestamp
+                FROM execution_events
+                WHERE execution_id = ? AND tenant_id = ?
+                ORDER BY event_id ASC
+            """, (execution_id, tenant_id)).fetchall()
+    except HTTPException:
+        raise
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503, detail="Execution status storage unavailable."
+        ) from exc
+
+    return {
+        "execution_id": execution["execution_id"],
+        "authorization_id": execution["authorization_id"],
+        "agent_id": execution["agent_id"],
+        "action": execution["action"],
+        "request_digest": execution["request_digest"],
+        "status": execution["status"],
+        "created_at": execution["created_at"],
+        "completed_at": execution["completed_at"],
+        "result_recorded": execution["status"] in {"succeeded", "failed"},
+        "events": [
+            {"event_type": event["event_type"], "timestamp": event["timestamp"]}
+            for event in events
+        ],
+    }
