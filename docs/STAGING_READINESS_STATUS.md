@@ -40,7 +40,7 @@ The hosted live-model-agent and hosted adversarial checks were skipped on this r
 - Live commit: `08f39d81557bff5184c1c06842abcdd265d13777`
 - Render deploy: `dep-dcrm7rafngtc73ecl3g0` — status `live`
 - Region / plan / instances: Singapore / Free / one instance
-- Health-check path: `/ready`
+- Render platform health-check path: `/health`; bounded dependency-readiness endpoint used by CI/operator monitoring: `/ready`.
 - Render environment-variable audit confirms `GATEWAY_DATABASE_URL` is configured; its value is intentionally not recorded.
 - After the deploy, Render logs show repeated `GET /ready` HTTP 200 responses, repeated `GET /health` HTTP 200 responses, OPA startup readiness, and repeated healthy OPA watchdog probes.
 - The deploy is staging-only. No production service or production database was changed.

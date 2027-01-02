@@ -4,7 +4,8 @@ This runbook applies only to the staging gateway:
 
 - Render service: `sovereign-staging-gateway-xv6n`
 - Staging URL: `https://sovereign-staging-gateway-xv6n.onrender.com`
-- Render health-check path: `/ready`
+- Render platform health-check path: `/health`
+- Dependency-readiness endpoint: `/ready`
 - Branch: `mission-021-render-staging-infrastructure`
 - Database: Neon staging branch `sovereign-staging`
 
@@ -14,10 +15,10 @@ Never point these procedures at the Neon `production` branch or a production Ren
 
 Check both endpoints:
 
-- `GET /health` — process liveness only.
-- `GET /ready` — dependency readiness, including configured database/audit schema and OPA.
+- `GET /health` — process liveness; this is the health-check path configured in `render.yaml` for Render.
+- `GET /ready` — bounded dependency readiness, including the configured database/audit schema and OPA.
 
-A healthy staging release should show HTTP 200 from both. Render uses `/ready` as its deploy health-check path.
+A healthy staging release should show HTTP 200 from both. Render's platform health check uses `/health`; operator and CI checks use `/ready` to confirm dependencies.
 
 In Render logs, confirm:
 - bundled OPA starts and its health endpoint becomes ready;
@@ -91,6 +92,6 @@ Render application logs and CPU/memory metrics have been inspected for staging. 
 
 A constrained OpenAI-compatible adapter is available at `examples/model-agent/agent.py`. It accepts only synthetic `.test` recipients, routes every proposal through STL authorization, stops for human approval, and rejects non-HTTPS external model-provider endpoints. Its contract tests run in the MCP sandbox workflow.
 
-The adapter requires a provider API key configured in the environment where the agent runs. Never commit or paste this key into source control or chat. The staging gateway itself still starts the bundled mock AI service, so a live model-provider run has not yet been verified.
+A hosted model-provider staging smoke has passed using a temporary synthetic agent and a real HTTPS model-provider request through STL authorization. The test was simulation-only, restricted to a synthetic `.test` identity, and created no external side effect. This is staging evidence, not proof of production readiness.
 
-The action executor remains simulation-only. The MCP email demo uses a synthetic sandbox mailbox and sends no real email. Do not connect real email, payment, file-write, or other irreversible tools until a live model-powered agent has been tested through the gateway and the external-action outbox, approval, idempotency, revocation, and recovery semantics have passed independent review.
+The staging gateway itself still starts the bundled mock AI service. The action executor remains simulation-only. The MCP email demo uses a synthetic sandbox mailbox and sends no real email. Do not connect real email, payment, file-write, or other irreversible tools until a live model-powered agent has been tested through the gateway and the external-action outbox, approval, idempotency, revocation, and recovery semantics have passed independent review.

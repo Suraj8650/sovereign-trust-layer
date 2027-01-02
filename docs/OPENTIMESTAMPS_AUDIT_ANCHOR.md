@@ -46,7 +46,12 @@ curl -X POST "$GATEWAY_URL/v1/audit/ots/checkpoints" \
 ```
 
 The response includes `checkpoint_hash`, `sequence_number`, and
-`status=pending_confirmation`. Save the checkpoint hash.
+`status=pending_confirmation`. Save the checkpoint hash. Checkpoint creation
+fails closed when the verified audit chain contains zero events: create at least
+one legitimate audit event first. A checkpoint with sequence number `0` only
+commits to an empty ledger and is not evidence of recorded agent or business
+activity. Existing sequence-zero proof records are retained as historical
+records; do not relabel them as activity evidence.
 
 ### Check status
 

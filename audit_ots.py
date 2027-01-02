@@ -84,10 +84,16 @@ def _checkpoint_from_database():
                 "Refusing to timestamp an invalid audit chain: "
                 + str(result.get("reason"))
             )
+        event_count = int(result["event_count"])
+        if event_count <= 0:
+            raise OpenTimestampsError(
+                "Refusing to timestamp an empty audit chain; record at least one "
+                "verified audit event before creating an OpenTimestamps checkpoint"
+            )
         checkpoint = {
             "format": "stl-audit-checkpoint-v1",
             "ledger_id": LEDGER_ID,
-            "sequence_number": int(result["event_count"]),
+            "sequence_number": event_count,
             "head_hash": result["head_hash"],
             "created_at": datetime.now(timezone.utc).isoformat(),
         }

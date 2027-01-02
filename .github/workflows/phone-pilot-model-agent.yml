@@ -53,3 +53,34 @@ jobs:
           LLM_MODEL: ${{ inputs.model_name }}
         run: python scripts/staging_model_agent_smoke.py
 
+      - name: Submit and upgrade the resulting audit checkpoint
+        env:
+          STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+        run: |
+          set +x
+          if [ -z "$STL_STAGING_MASTER_ADMIN_KEY" ]; then
+            echo "SKIP: STL_STAGING_MASTER_ADMIN_KEY is not configured; no OTS checkpoint was requested."
+            echo "- OpenTimestamps checkpoint: skipped (staging master-key secret unavailable)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          SUBMITTED=$(curl --silent --show-error --fail --max-time 90 \
+            -X POST "https://sovereign-staging-gateway-xv6n.onrender.com/v1/audit/ots/checkpoints" \
+            -H "X-Master-Key: $STL_STAGING_MASTER_ADMIN_KEY")
+          CHECKPOINT_HASH=$(printf '%s' "$SUBMITTED" | jq -r '.checkpoint_hash')
+          SEQUENCE=$(printf '%s' "$SUBMITTED" | jq -r '.sequence_number')
+          test "$CHECKPOINT_HASH" != "null"
+          test "$SEQUENCE" -gt 0
+          echo "Submitted non-empty audit checkpoint: sequence $SEQUENCE"
+
+          UPGRADED=$(curl --silent --show-error --fail --max-time 120 \
+            -X POST "https://sovereign-staging-gateway-xv6n.onrender.com/v1/audit/ots/checkpoints/$CHECKPOINT_HASH/upgrade" \
+            -H "X-Master-Key: $STL_STAGING_MASTER_ADMIN_KEY")
+          STATUS=$(printf '%s' "$UPGRADED" | jq -r '.status')
+          case "$STATUS" in
+            pending_confirmation|bitcoin_verified) ;;
+            *) echo "Unexpected OTS status: $STATUS"; exit 1 ;;
+          esac
+          echo "- OpenTimestamps checkpoint: submitted and upgrade attempted (sequence $SEQUENCE; status $STATUS)." >> "$GITHUB_STEP_SUMMARY"
+          echo "OTS upgrade attempted; current status: $STATUS"
+
