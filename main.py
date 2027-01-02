@@ -32,6 +32,10 @@ from delegated_authority import router as delegated_authority_router
 from tenant_credential_admin import (
     router as tenant_credential_admin_router,
 )
+from tenant_provider_credentials import (
+    router as tenant_provider_credentials_router,
+    active_provider_for_tenant,
+)
 
 from identity_auth import authenticate_tenant
 from gateway_database import postgres_enabled  # retained for runtime guards and compatibility tests
