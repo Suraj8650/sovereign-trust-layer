@@ -51,9 +51,67 @@ input:focus,select:focus,textarea:focus{transform:translateY(-1px);background:rg
 .hero .core{filter:drop-shadow(0 0 18px rgba(119,154,255,.14))}
 .grid .panel{overflow:hidden}
 @media(prefers-reduced-motion:reduce){.panel.motion-ready,.hero.motion-ready{opacity:1;transform:none;filter:none}.panel.motion-ready.motion-visible,.hero.motion-ready.motion-visible{animation:none}button:hover:before{animation:none}}
+
+/* GOLD SPECTRUM / PILOT VISUAL LAYER */
+:root{
+ --gold:#e8c77f;--gold-bright:#ffe8ae;--gold-dim:#9d7a42;
+ --spectrum:linear-gradient(105deg,#f4d58d 0%,#fff0bf 17%,#9be8ef 34%,#a99aff 51%,#f18bc9 68%,#9fe7c8 84%,#f4d58d 100%);
+ --line:rgba(226,198,137,.17);
+}
+body{
+ background:
+  radial-gradient(ellipse at 78% 8%,rgba(209,166,91,.13),transparent 31%),
+  radial-gradient(ellipse at 7% 38%,rgba(112,84,164,.13),transparent 33%),
+  radial-gradient(ellipse at 50% 100%,rgba(50,124,132,.08),transparent 42%),#050609;
+}
+body:after{
+ background:conic-gradient(from 20deg,transparent 0 20%,rgba(235,194,119,.075) 25%,transparent 31% 46%,rgba(129,111,255,.07) 52%,transparent 58% 72%,rgba(89,220,208,.055) 78%,transparent 84%);
+ animation:aurora 42s linear infinite;
+}
+.ambient-scene{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;opacity:.8}
+.ambient-scene .light{position:absolute;width:42vw;height:42vw;min-width:260px;min-height:260px;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.11;animation:ambientDrift 24s ease-in-out infinite alternate}
+.ambient-scene .light.one{top:-20%;right:-8%;background:radial-gradient(circle,#f1c77b,transparent 68%)}
+.ambient-scene .light.two{top:28%;left:-23%;background:radial-gradient(circle,#8f78ff,transparent 68%);animation-delay:-8s}
+.ambient-scene .light.three{bottom:-34%;right:18%;background:radial-gradient(circle,#5ed9d1,transparent 68%);animation-delay:-14s}
+.ambient-scene .orbit-line{position:absolute;width:min(72vw,900px);height:min(72vw,900px);border:1px solid rgba(231,199,132,.075);border-radius:50%;top:4%;left:50%;transform:translateX(-50%) rotate(-22deg);box-shadow:0 0 80px rgba(231,199,132,.025),inset 0 0 80px rgba(131,112,255,.025);animation:orbit 90s linear infinite}
+.ambient-scene .orbit-line:before,.ambient-scene .orbit-line:after{content:"";position:absolute;inset:9%;border:1px solid rgba(133,211,218,.07);border-radius:50%;transform:rotate(58deg)}
+.ambient-scene .orbit-line:after{inset:19%;border-color:rgba(206,154,230,.065);transform:rotate(-42deg)}
+body>header,body>#notice,body>main{position:relative;z-index:1}
+header{background:rgba(5,6,9,.76);border-bottom-color:rgba(226,198,137,.16)}
+.brand:before{border-color:rgba(241,211,151,.8);box-shadow:0 0 24px rgba(232,199,127,.22),0 0 44px rgba(142,123,255,.12)}
+.brand span{background:var(--spectrum);background-size:220% auto;animation:spectralBorder 12s linear infinite;-webkit-background-clip:text;background-clip:text}
+.status:before{background:var(--gold-bright);box-shadow:0 0 12px rgba(255,226,166,.85)}
+h1{background:linear-gradient(100deg,#fff7e5 0%,#e8c77f 36%,#d6c4ff 68%,#f4d4a0 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero{border-color:rgba(226,198,137,.25);background:linear-gradient(112deg,rgba(22,20,20,.97),rgba(10,12,17,.94) 58%,rgba(26,21,34,.86));box-shadow:0 25px 90px rgba(0,0,0,.34),0 0 42px rgba(224,184,111,.045)}
+.hero:before{height:1px;background:var(--spectrum);background-size:220% 100%;animation:spectralBorder 9s linear infinite}
+.hero:after{background:linear-gradient(90deg,transparent,rgba(255,225,166,.68),rgba(158,145,255,.4),transparent);height:1px;animation:scan 9s ease-in-out infinite}
+.hero h2{color:#fff4dc}
+.hero .eyebrow{color:#d5bd8c}
+.core:before{border-color:rgba(232,199,127,.42);box-shadow:0 0 32px rgba(232,199,127,.09),inset 0 0 25px rgba(232,199,127,.06)}
+.core:after{border-color:rgba(171,151,255,.48)}
+.core i{background:radial-gradient(circle at 35% 30%,#fff9e9,#f3d58f 22%,#b79cff 54%,#20213b 78%);box-shadow:0 0 20px #efd59b,0 0 58px rgba(171,143,255,.48)}
+.core b{background:conic-gradient(from 0deg,transparent,#f3d58f,transparent,#9be8ef,transparent,#b39aff,transparent,#f18bc9,transparent)}
+.panel{border-color:rgba(222,196,143,.14);background:linear-gradient(145deg,rgba(17,18,23,.96),rgba(9,12,18,.97))}
+.panel:hover{border-color:rgba(232,199,127,.38);box-shadow:0 18px 48px rgba(0,0,0,.26),0 0 28px rgba(232,199,127,.055)}
+.panel h2:before{background:var(--spectrum);box-shadow:0 0 12px rgba(232,199,127,.38)}
+.metric{color:#f4e6c7}
+button{background:linear-gradient(105deg,#f7e5b5 0%,#dfc17f 35%,#b5a7f6 68%,#f1c9df 100%);color:#14100a;box-shadow:0 6px 24px rgba(222,184,111,.12)}
+button:hover{box-shadow:0 8px 28px rgba(222,184,111,.22),0 0 24px rgba(169,151,255,.13)}
+button.secondary{background:rgba(39,35,31,.76);border-color:rgba(226,198,137,.2);color:#f0dfbd}
+input:focus,select:focus,textarea:focus{border-color:rgba(232,199,127,.7);box-shadow:0 0 0 3px rgba(232,199,127,.09),0 0 18px rgba(165,139,255,.07)}
+.pilot-ribbon{display:inline-flex;align-items:center;gap:8px;margin-top:17px;padding:7px 10px;border:1px solid rgba(232,199,127,.24);border-radius:999px;background:rgba(232,199,127,.055);color:#e9d3a5;font-size:9px;letter-spacing:1.55px;text-transform:uppercase}
+.pilot-ribbon:before{content:"";width:6px;height:6px;border-radius:50%;background:#e8c77f;box-shadow:0 0 10px #e8c77f;animation:dotPulse 2s ease-in-out infinite}
+#notice{background:rgba(22,20,19,.96);border-bottom-color:rgba(232,199,127,.22);color:#f1dcae}
+footer{border-top-color:rgba(226,198,137,.18)}
+@keyframes ambientDrift{0%{transform:translate3d(-5%,0,0) scale(.9)}100%{transform:translate3d(8%,12%,0) scale(1.16)}}
+@keyframes goldSweep{0%{background-position:-180% 0}100%{background-position:180% 0}}
+@media(max-width:640px){.ambient-scene .orbit-line{width:115vw;height:115vw;top:17%}.ambient-scene .light{opacity:.075;filter:blur(55px)}.pilot-ribbon{font-size:8px;letter-spacing:1px}}
+@media(prefers-reduced-motion:reduce){.ambient-scene .light,.ambient-scene .orbit-line,.brand span,.hero:before{animation:none!important}.ambient-scene{opacity:.35}}
+
 </style>
 </head>
 <body>
+<div class="ambient-scene" aria-hidden="true"><span class="light one"></span><span class="light two"></span><span class="light three"></span><span class="orbit-line"></span></div>
 <header>
   <div class="brand">SOVEREIGN <span>TRUST</span></div>
   <div class="status">TRUST CONSOLE &nbsp; / &nbsp; SYSTEM ACTIVE</div>
@@ -62,7 +120,7 @@ input:focus,select:focus,textarea:focus{transform:translateY(-1px);background:rg
 <main>
   <h1>AI Trust Control Center</h1>
   <p class="subtitle">Identity · Permissions · Authorization · Human Approval · Execution</p>
-  <section class="hero"><div class="hero-copy"><div class="eyebrow">SOVEREIGN CONTROL PLANE &nbsp; / &nbsp; 01</div><h2>Trust is not assumed. It is engineered.</h2><p>A command environment for the next generation of autonomous systems. Every identity verified. Every action governed. Every decision accountable.</p></div><div class="core" aria-hidden="true"><i></i><b></b></div></section>
+  <section class="hero"><div class="hero-copy"><div class="eyebrow">SOVEREIGN CONTROL PLANE &nbsp; / &nbsp; 01</div><h2>Trust is not assumed. It is engineered.</h2><p>A command environment for the next generation of autonomous systems. Every identity verified. Every action governed. Every decision accountable.</p><div class="pilot-ribbon">Pilot environment &nbsp; · &nbsp; Simulated execution only</div></div><div class="core" aria-hidden="true"><i></i><b></b></div></section>
 
   <section class="panel">
     <h2>Gateway connection</h2>
