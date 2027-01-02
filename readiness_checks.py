@@ -18,7 +18,7 @@ def check_readiness_storage():
             rows = db.execute(
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_schema = 'public' AND table_name IN "
-                "('audit_events', 'audit_chain_state', 'audit_anchor_receipts')"
+                "('audit_events', 'audit_chain_state', 'audit_anchor_receipts', 'execution_outbox', 'tenant_provider_credentials', 'tenant_provider_preferences')"
             ).fetchall()
             present = {row["table_name"] for row in rows}
             required = {
@@ -35,7 +35,7 @@ def check_readiness_storage():
 
         rows = db.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' "
-            "AND name IN ('audit_events', 'audit_chain_state', 'audit_anchor_receipts')"
+            "AND name IN ('audit_events', 'audit_chain_state', 'audit_anchor_receipts', 'execution_outbox', 'tenant_provider_credentials', 'tenant_provider_preferences')"
         ).fetchall()
         present = {row["name"] for row in rows}
         required = {
