@@ -1266,8 +1266,8 @@ def execute_authorized_action(
         ) from exc
     if not dispatch_started:
         raise HTTPException(
-            status_code=503,
-            detail="Execution is durably queued but dispatch lease could not be acquired.",
+            status_code=409,
+            detail="Execution has already been claimed for dispatch; duplicate execution blocked.",
         )
 
     try:
