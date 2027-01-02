@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 import httpx
@@ -135,7 +136,7 @@ class ExternalAnchorTests(unittest.TestCase):
             )
 
     def test_checkpoint_refuses_empty_audit_chain(self):
-        with unittest.mock.patch.object(
+        with patch.object(
             audit_anchoring,
             "verify_audit_chain",
             return_value={
