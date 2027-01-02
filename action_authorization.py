@@ -1323,7 +1323,7 @@ def execute_authorized_action(
                 })
             ))
             provider_reference = result.get("provider_reference")
-            if not isinstance(provider_reference, str) or len(provider_reference) > 256:
+            if not isinstance(provider_reference, str) or not re.fullmatch(r"[A-Za-z0-9:._-]{1,256}", provider_reference):
                 provider_reference = None
             outbox_completed = db.execute("""
                 UPDATE execution_outbox
