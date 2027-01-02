@@ -49,7 +49,7 @@
 
 ## Open verification actions
 
-- [ ] Compare this inventory against the actual deployed PostgreSQL catalog and all 17 tables visible in the staging preview; explain any table not in the reviewed migrations.
+- [ ] Compare this inventory against the actual deployed PostgreSQL catalog and all tables visible in the staging preview; explain any table not in the reviewed migrations.
 - [ ] Inspect column types and constraints for every deployed table; confirm whether JSON fields contain free text, model output, personal data, or tool payloads.
 - [ ] Confirm the purpose and owner of `playing_with_neon`; do not delete it until dependencies and ownership are established.
 - [ ] Verify raw credentials are absent from all rows, audit records, logs, snapshots and exports; test with controlled synthetic canaries.
