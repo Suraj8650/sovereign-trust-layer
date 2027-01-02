@@ -36,6 +36,7 @@ jobs:
     name: Hosted staging security and agent verification
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    environment: STAGING
     env:
       STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
       STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
