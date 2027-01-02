@@ -658,6 +658,34 @@ def revoke_permission(
                 status_code=409,
                 detail="Permission changed during revocation.",
             )
+
+        # Permanently revoke delegations derived from this permission. A later
+        # re-grant/upsert must never resurrect an old delegation implicitly.
+        delegated_rows = db.execute("""
+            SELECT delegation_id, delegator_agent_id, delegate_agent_id
+            FROM agent_delegations
+            WHERE tenant_id = ? AND source_permission_id = ? AND status = 'active'
+        """, (tenant_id, permission_id)).fetchall()
+        db.execute("""
+            UPDATE agent_delegations
+            SET status = 'revoked', revoked_at = ?
+            WHERE tenant_id = ? AND source_permission_id = ? AND status = 'active'
+        """, (timestamp, tenant_id, permission_id))
+        for delegation in delegated_rows:
+            append_control_plane_audit(
+                db,
+                "agent_delegation.revoked_source_permission",
+                tenant_id,
+                tenant_id,
+                {
+                    "delegation_id": delegation["delegation_id"],
+                    "source_permission_id": permission_id,
+                    "delegator_agent_id": delegation["delegator_agent_id"],
+                    "delegate_agent_id": delegation["delegate_agent_id"],
+                },
+                timestamp,
+            )
+
         append_control_plane_audit(
             db,
             "action_permission.revoked",
