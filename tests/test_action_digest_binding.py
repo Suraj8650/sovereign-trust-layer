@@ -183,5 +183,53 @@ class ActionDigestBindingTests(unittest.TestCase):
         self.assertFalse(executed.json()["result"]["side_effect_performed"])
 
 
+    def test_permission_is_scoped_to_exact_declared_purpose(self):
+        permission = self.client.post(
+            "/v1/control/permissions",
+            headers={"X-API-Key": "ci-tenant-key"},
+            json={
+                "agent_id": self.agent_id,
+                "action": "read_record",
+                "resource": "record:case-001",
+                "purpose": "case_review",
+                "allow_high_risk": False,
+            },
+        )
+        self.assertEqual(permission.status_code, 201, permission.text)
+        self.assertEqual(permission.json()["permission"]["purpose"], "case_review")
+
+        def authorize(purpose):
+            return self.client.post(
+                "/v1/authorize",
+                headers=self.headers,
+                json={
+                    "agent_id": self.agent_id,
+                    "action": "read_record",
+                    "resource": "record:case-001",
+                    "jurisdiction": "IN-DPDP",
+                    "risk_level": "low",
+                    "purpose": purpose,
+                    "action_arguments": {"record_id": "case-001"},
+                },
+            )
+
+        allowed = authorize("case_review")
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        self.assertEqual(allowed.json()["decision"], "allow")
+        self.assertEqual(allowed.json()["purpose"], "case_review")
+
+        wrong_purpose = authorize("bulk_export")
+        self.assertEqual(wrong_purpose.status_code, 200, wrong_purpose.text)
+        self.assertEqual(wrong_purpose.json()["decision"], "deny")
+        self.assertNotEqual(
+            allowed.json()["request_digest"],
+            wrong_purpose.json()["request_digest"],
+        )
+
+        missing_purpose = authorize("")
+        self.assertEqual(missing_purpose.status_code, 200, missing_purpose.text)
+        self.assertEqual(missing_purpose.json()["decision"], "deny")
+
+
 if __name__ == "__main__":
     unittest.main()
