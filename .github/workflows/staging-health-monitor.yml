@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Probe gateway liveness
+      - name: Probe gateway liveness and dependency readiness
         id: probe
         shell: bash
         run: |
@@ -36,6 +36,7 @@ jobs:
             fi
           }
           check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
+          check_endpoint "gateway-readiness" "https://sovereign-staging-gateway-xv6n.onrender.com/ready"
           if [ -n "$failures" ]; then
             {
               echo "status=degraded"
@@ -46,7 +47,7 @@ jobs:
             exit 1
           fi
           echo "status=healthy" >> "$GITHUB_OUTPUT"
-          echo "details=Gateway /health returned HTTP 200." >> "$GITHUB_OUTPUT"
+          echo "details=Both /health and /ready returned HTTP 200." >> "$GITHUB_OUTPUT"
 
       - name: Open or update one incident issue; close it after recovery
         if: always() && github.event_name != 'pull_request'
@@ -83,8 +84,9 @@ jobs:
                 "",
                 "Endpoints:",
                 "- https://sovereign-staging-gateway-xv6n.onrender.com/health",
+                "- https://sovereign-staging-gateway-xv6n.onrender.com/ready",
                 "",
-                "This monitor checks staging gateway liveness only; it does not certify database or OPA readiness. Investigate those dependencies separately when diagnosing an incident. Do not disable fail-closed policy enforcement."
+                "This monitor checks staging gateway liveness and bounded readiness. Investigate Render deploys and gateway logs when either probe fails. Do not disable fail-closed policy enforcement."
               ].join("\n");
               if (incident) {
                 await github.rest.issues.update({
