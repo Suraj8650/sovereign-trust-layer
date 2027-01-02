@@ -19,14 +19,16 @@ permissions:
   id-token: write
 
 concurrency:
-  group: sovereign-phone-pilot-smoke
+  # Share the same lock as the hosted adversarial workflow because both rotate
+  # the same dedicated synthetic staging tenants.
+  group: stl-hosted-staging-release-verification
   cancel-in-progress: false
 
 jobs:
   hosted-model-agent:
     name: Run isolated model-agent staging smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     environment: staging
     steps:
       - name: Checkout staging branch
@@ -45,14 +47,25 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: Provision or rotate dedicated synthetic staging tenants
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
+        run: python scripts/staging_provision_test_tenants.py
+
       - name: Verify hosted model agent against isolated staging
         env:
           STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
-          STL_STAGING_TENANT_A_API_KEY: ${{ secrets.STL_STAGING_TENANT_A_API_KEY }}
+          STL_STAGING_TENANT_A_API_KEY: ${{ env.STL_STAGING_TENANT_A_API_KEY }}
           STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
           LLM_BASE_URL: ${{ inputs.provider_base_url }}
           LLM_MODEL: ${{ inputs.model_name }}
-        run: python scripts/staging_model_agent_smoke.py
+        run: |
+          if [ -z "$STL_STAGING_MODEL_PROVIDER_API_KEY" ]; then
+            echo "STL_STAGING_MODEL_PROVIDER_API_KEY is required for this manual live-model test."
+            exit 1
+          fi
+          python scripts/staging_model_agent_smoke.py
 
       - name: Submit and upgrade the resulting audit checkpoint
         id: ots
