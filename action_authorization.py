@@ -586,7 +586,7 @@ def evaluate_current_policy(row, permissions=None):
             "risk_level": row["risk_level"],
             "purpose": row["purpose"],
             "action_arguments": json.loads(row["action_arguments_json"]),
-            "permissions": permissions if permissions is not None else permissions_for_tenant(row["tenant_id"]),
+            "permissions": permissions if permissions is not None else permissions_for_tenant(row["tenant_id"], row["agent_id"]),
         }
     }
 
@@ -1028,7 +1028,7 @@ def execute_authorized_action(
     # network dependency and must never run while a transaction lock is
     # held: another request on this request path could otherwise stall other requests
     # while waiting for that same lock.
-    permissions_snapshot = permissions_for_tenant(tenant_id)
+    permissions_snapshot = permissions_for_tenant(tenant_id, authorization["agent_id"])
     current_policy = evaluate_current_policy(authorization, permissions_snapshot)
 
     execution_id = str(uuid.uuid4())
@@ -1074,7 +1074,7 @@ def execute_authorized_action(
             # Compare the permission snapshot under the lock so a concurrent
             # grant/revocation cannot slip between policy evaluation and the
             # execution reservation. Permission mutations use this same lock.
-            current_permissions = permissions_for_tenant(tenant_id)
+            current_permissions = permissions_for_tenant(tenant_id, authorization["agent_id"])
             if not secrets.compare_digest(
                 canonical_permission_snapshot(permissions_snapshot),
                 canonical_permission_snapshot(current_permissions),
