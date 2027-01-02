@@ -239,11 +239,49 @@ def recover_expired_leases() -> dict:
     return {"safe_pre_dispatch_requeued": recovered, "dispatching_quarantined": uncertain}
 
 
-def reconcile_terminal_outcome(outbox_id: str, tenant_id: str, outcome: str,
-                               evidence_id: str, provider_reference: str | None = None) -> bool:
-    """Record externally verified terminal outcome; never schedules a retry."""
+def reconcile_terminal_outcome(
+    outbox_id: str,
+    tenant_id: str,
+    outcome: str,
+    evidence_id: str,
+    evidence_verifier,
+) -> bool:
+    """Record a provider-verified terminal outcome; never schedules a retry.
+
+    evidence_verifier is a trusted provider-adapter callback. It must validate
+    provider-authenticated evidence bound to the tenant and idempotency key,
+    and return {verified: True, outcome: ..., evidence_id: ...}. Human-entered
+    text alone is not evidence and cannot resolve an uncertain execution.
+    """
     if outcome not in {"succeeded", "failed"} or not evidence_id or len(evidence_id) > 256:
         raise ValueError("A terminal outcome and provider evidence identifier are required")
+    if not callable(evidence_verifier):
+        raise ValueError("A trusted provider evidence verifier is required")
+    with _db() as db:
+        pending = db.execute("""
+            SELECT execution_id, idempotency_key FROM execution_outbox
+            WHERE outbox_id=? AND tenant_id=? AND status='uncertain'
+        """, (outbox_id, tenant_id)).fetchone()
+    if pending is None:
+        return False
+    verification = evidence_verifier({
+        "tenant_id": tenant_id,
+        "execution_id": pending["execution_id"],
+        "idempotency_key": pending["idempotency_key"],
+        "evidence_id": evidence_id,
+        "expected_outcome": outcome,
+    })
+    if (
+        not isinstance(verification, dict)
+        or verification.get("verified") is not True
+        or verification.get("outcome") != outcome
+        or verification.get("evidence_id") != evidence_id
+    ):
+        raise ValueError("Provider evidence did not verify the requested terminal outcome")
+    provider_reference = verification.get("provider_reference")
+    if not isinstance(provider_reference, str) or len(provider_reference) > 256:
+        provider_reference = None
+
     timestamp = now_utc()
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -262,7 +300,38 @@ def reconcile_terminal_outcome(outbox_id: str, tenant_id: str, outcome: str,
               outbox_id, tenant_id))
         if result.rowcount != 1:
             return False
-        _audit(db, "action.outbox_reconciled", tenant_id, "reconciliation-operator",
+        db.execute("""
+            UPDATE action_executions
+            SET status=?, result_json=?, completed_at=?
+            WHERE execution_id=? AND tenant_id=? AND status='started'
+        """, (
+            outcome,
+            __import__("json").dumps({
+                "reconciled": True,
+                "provider_reference_present": bool(provider_reference),
+                "evidence_id": evidence_id,
+            }),
+            timestamp, row["execution_id"], tenant_id,
+        ))
+        db.execute("""
+            INSERT INTO execution_events (
+                execution_id, authorization_id, tenant_id,
+                event_type, timestamp, details_json
+            )
+            SELECT e.execution_id, e.authorization_id, e.tenant_id,
+                   'execution_reconciled', ?, ?
+            FROM action_executions e
+            WHERE e.execution_id=? AND e.tenant_id=?
+        """, (
+            timestamp,
+            __import__("json").dumps({
+                "outcome": outcome,
+                "evidence_id": evidence_id,
+                "provider_reference_present": bool(provider_reference),
+            }),
+            row["execution_id"], tenant_id,
+        ))
+        _audit(db, "action.outbox_reconciled", tenant_id, "provider-reconciliation",
                {"execution_id": row["execution_id"], "outbox_id": outbox_id,
                 "outcome": outcome, "evidence_id": evidence_id}, timestamp)
         return True
