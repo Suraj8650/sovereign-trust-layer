@@ -306,7 +306,7 @@ def reconcile_terminal_outcome(
             WHERE execution_id=? AND tenant_id=? AND status='started'
         """, (
             outcome,
-            __import__("json").dumps({
+            json.dumps({
                 "reconciled": True,
                 "provider_reference_present": bool(provider_reference),
                 "evidence_id": evidence_id,
