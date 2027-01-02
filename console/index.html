@@ -733,11 +733,14 @@ async function executeAction(){
     });
   }
   const metricIds = ["agentCount","permissionCount","lastDecision","gatewayStatus"];
+  const animatingMetrics = new WeakSet();
   const animateMetric = el => {
+    if (animatingMetrics.has(el)) return;
     const raw = (el.textContent || "").trim();
-    if (!raw || raw === "—" || !/^\d+$/.test(raw) || reduced) return;
+    if (!raw || raw === "—" || !/^\\d+$/.test(raw) || reduced) return;
     const target = Number(raw);
     if (!Number.isFinite(target) || target > 100000) return;
+    animatingMetrics.add(el);
     const started = performance.now();
     const duration = 650;
     const tick = now => {
@@ -745,7 +748,10 @@ async function executeAction(){
       const eased = 1-Math.pow(1-p,3);
       el.textContent = String(Math.round(target*eased));
       if (p<1) requestAnimationFrame(tick);
-      else el.textContent = String(target);
+      else {
+        el.textContent = String(target);
+        animatingMetrics.delete(el);
+      }
     };
     requestAnimationFrame(tick);
     el.classList.remove("metric-update");
