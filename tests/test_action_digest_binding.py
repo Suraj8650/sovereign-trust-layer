@@ -1,5 +1,6 @@
 """PostgreSQL API tests proving approval is bound to canonical action arguments."""
 import hashlib
+import json
 import os
 import unittest
 import uuid
