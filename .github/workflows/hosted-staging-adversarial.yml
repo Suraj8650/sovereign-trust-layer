@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       run_live_model_agent:
-        description: "Run a real model-provider request if STL_STAGING_MODEL_PROVIDER_API_KEY is configured"
+        description: "Run a real model-provider request using the selected provider key"
         required: true
         type: boolean
         default: false
@@ -42,7 +42,14 @@ jobs:
       STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
       STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry || 'false' }}
       STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+      # Provider-specific keys are optional. The legacy generic key remains a
+      # backward-compatible Groq fallback for the key already configured.
+      STL_STAGING_GROQ_API_KEY: ${{ secrets.STL_STAGING_GROQ_API_KEY }}
+      STL_STAGING_OPENAI_API_KEY: ${{ secrets.STL_STAGING_OPENAI_API_KEY }}
       STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
+      STL_LLM_PROVIDER: ${{ vars.STL_LLM_PROVIDER || 'groq' }}
+      STL_LLM_BASE_URL_OVERRIDE: ${{ vars.STL_LLM_BASE_URL }}
+      STL_LLM_MODEL_OVERRIDE: ${{ vars.STL_LLM_MODEL }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -56,17 +63,44 @@ jobs:
         run: python scripts/staging_provision_test_tenants.py
       - name: Run hosted adversarial security suite
         run: python scripts/staging_adversarial_smoke.py
-      - name: Execute constrained live Groq model-agent test
-        if: inputs.run_live_model_agent || (github.event_name == 'push' && env.STL_STAGING_MODEL_PROVIDER_API_KEY != '')
+      - name: Execute constrained live model-agent test
+        if: inputs.run_live_model_agent || (github.event_name == 'push' && (env.STL_STAGING_GROQ_API_KEY != '' || env.STL_STAGING_OPENAI_API_KEY != '' || env.STL_STAGING_MODEL_PROVIDER_API_KEY != ''))
+        shell: bash
         run: |
-          if [ -z "$STL_STAGING_MODEL_PROVIDER_API_KEY" ]; then
-            echo "Live model test requested, but STL_STAGING_MODEL_PROVIDER_API_KEY is not configured."
+          set -euo pipefail
+
+          case "${STL_LLM_PROVIDER,,}" in
+            groq)
+              PROVIDER_KEY="$STL_STAGING_GROQ_API_KEY"
+              if [ -z "$PROVIDER_KEY" ]; then
+                PROVIDER_KEY="$STL_STAGING_MODEL_PROVIDER_API_KEY"
+              fi
+              DEFAULT_BASE_URL="https://api.groq.com/openai/v1"
+              DEFAULT_MODEL="llama-3.3-70b-versatile"
+              ;;
+            openai)
+              PROVIDER_KEY="$STL_STAGING_OPENAI_API_KEY"
+              DEFAULT_BASE_URL="https://api.openai.com/v1"
+              DEFAULT_MODEL="gpt-4o-mini"
+              ;;
+            *)
+              echo "Unsupported STL_LLM_PROVIDER. Supported values: groq, openai."
+              exit 1
+              ;;
+          esac
+
+          if [ -z "$PROVIDER_KEY" ]; then
+            echo "Live model test requested, but no secret is configured for provider '$STL_LLM_PROVIDER'."
+            echo "Add STL_STAGING_GROQ_API_KEY or STL_STAGING_OPENAI_API_KEY to the STAGING environment."
             exit 1
           fi
+
+          echo "::add-mask::$PROVIDER_KEY"
+          echo "STL_STAGING_MODEL_PROVIDER_API_KEY=$PROVIDER_KEY" >> "$GITHUB_ENV"
+          echo "LLM_BASE_URL=${STL_LLM_BASE_URL_OVERRIDE:-$DEFAULT_BASE_URL}" >> "$GITHUB_ENV"
+          echo "LLM_MODEL=${STL_LLM_MODEL_OVERRIDE:-$DEFAULT_MODEL}" >> "$GITHUB_ENV"
+          echo "Selected model provider: $STL_LLM_PROVIDER"
           python scripts/staging_model_agent_smoke.py
-        env:
-          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.groq.com/openai/v1' }}
-          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'llama-3.3-70b-versatile' }}
       - name: Record verification summary
         if: always()
         run: |
@@ -75,6 +109,7 @@ jobs:
             echo "- Target: isolated Render staging gateway"
             echo "- Tenant isolation, approval, replay and revocation suite: see preceding job step"
             echo "- Real authorization expiry requested: ${{ inputs.include_expiry || 'false' }}"
-            echo "- Live Groq model-agent test: explicitly requested on dispatch or automatically enabled on push when its secret exists"
+            echo "- Model provider selection: ${{ vars.STL_LLM_PROVIDER || 'groq' }}"
+            echo "- Supported hosted providers: Groq and OpenAI (separate optional secrets)"
             echo "- All executions are constrained to synthetic .test resources and gateway simulation."
           } >> "$GITHUB_STEP_SUMMARY"
