@@ -1210,48 +1210,46 @@ def execute_authorized_action(
     try:
         result = action_adapter.execute(adapter_context)
         if not isinstance(result, dict):
-            raise AdapterExecutionError("adapter_invalid_result")
+            raise RuntimeError("adapter returned an invalid result")
     except Exception as exc:
-        # Do not return connector exception text: adapters may include secrets,
-        # recipient data, provider payloads, or other sensitive details.
-        failed_at = utc_now()
+        # An adapter exception is ambiguous by default: the provider may have
+        # accepted the side effect before the connection/process failed. Never
+        # convert that uncertainty into "failed", because doing so could invite
+        # an unsafe retry. Keep the durable reservation in "started" and append
+        # an explicit outcome-unknown event. Reconciliation is a separate,
+        # operator-controlled workflow and is not implemented yet.
+        unknown_at = utc_now()
         try:
             with get_database() as db:
-                db.execute("""
-                    UPDATE action_executions
-                    SET status = 'failed', result_json = ?, completed_at = ?
-                    WHERE execution_id = ? AND tenant_id = ? AND status = 'started'
-                """, (
-                    json.dumps({"error_code": "adapter_execution_failed"}),
-                    failed_at, execution_id, tenant_id
-                ))
                 db.execute("""
                     INSERT INTO execution_events (
                         execution_id, authorization_id, tenant_id,
                         event_type, timestamp, details_json
                     )
-                    VALUES (?, ?, ?, 'execution_failed', ?, ?)
+                    VALUES (?, ?, ?, 'execution_outcome_unknown', ?, ?)
                 """, (
-                    execution_id, authorization_id, tenant_id, failed_at,
-                    json.dumps({"error_code": "adapter_execution_failed"})
+                    execution_id, authorization_id, tenant_id, unknown_at,
+                    json.dumps({"reason_code": "adapter_result_unconfirmed"})
                 ))
                 append_audit_event(
-                    db, "action.execution_failed", tenant_id,
+                    db, "action.execution_outcome_unknown", tenant_id,
                     authorization["agent_id"],
-                    {"execution_id": execution_id,
-                     "authorization_id": authorization_id,
-                     "request_digest": authorization["request_digest"],
-                     "error_code": "adapter_execution_failed"},
-                    failed_at,
+                    {
+                        "execution_id": execution_id,
+                        "authorization_id": authorization_id,
+                        "request_digest": authorization["request_digest"],
+                        "reason_code": "adapter_result_unconfirmed",
+                    },
+                    unknown_at,
                 )
-        except sqlite3.Error:
+        except sqlite3.Error as storage_exc:
             raise HTTPException(
                 status_code=503,
-                detail="Execution failed and failure state could not be recorded."
-            ) from exc
+                detail="Execution outcome is unknown and its uncertainty could not be recorded.",
+            ) from storage_exc
         raise HTTPException(
             status_code=502,
-            detail="Action adapter failed. Execution is not safe to retry without reconciliation."
+            detail="Execution outcome is unknown. The execution remains blocked from retry pending reconciliation.",
         ) from exc
 
     completed_at = utc_now()
