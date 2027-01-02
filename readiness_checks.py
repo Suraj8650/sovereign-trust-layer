@@ -22,10 +22,12 @@ def check_readiness_storage():
             ).fetchall()
             present = {row["table_name"] for row in rows}
             required = {
-                "audit_events", "audit_chain_state", "audit_anchor_receipts"
+                "audit_events", "audit_chain_state", "audit_anchor_receipts",
+                "execution_outbox", "tenant_provider_credentials",
+                "tenant_provider_preferences",
             }
             if present != required:
-                raise RuntimeError("PostgreSQL audit schema is incomplete")
+                raise RuntimeError("PostgreSQL gateway schema is incomplete")
             db.execute("SELECT 1").fetchone()
             return {
                 "backend": "postgresql",
@@ -39,10 +41,12 @@ def check_readiness_storage():
         ).fetchall()
         present = {row["name"] for row in rows}
         required = {
-            "audit_events", "audit_chain_state", "audit_anchor_receipts"
+            "audit_events", "audit_chain_state", "audit_anchor_receipts",
+            "execution_outbox", "tenant_provider_credentials",
+            "tenant_provider_preferences",
         }
         if present != required:
-            raise RuntimeError("SQLite audit schema is incomplete")
+            raise RuntimeError("SQLite gateway schema is incomplete")
         result = db.execute("PRAGMA quick_check").fetchone()
         if not result or result[0] != "ok":
             raise RuntimeError("SQLite database integrity check failed")
