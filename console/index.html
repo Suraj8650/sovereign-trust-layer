@@ -342,6 +342,11 @@ function show(id,data){
   $(id).textContent=typeof data==="string"?data:JSON.stringify(data,null,2);
   log(id,data);
 }
+function showSensitiveOnce(id,data){
+  // One-time credentials are rendered for the operator but never copied into
+  // the console activity log or retained in the activityLog array.
+  $(id).textContent=JSON.stringify(data,null,2);
+}
 function notice(message){
   $("notice").textContent=message;
   $("notice").style.display="block";
@@ -424,7 +429,7 @@ async function provisionOrganization(){
         approver_id:value("newApproverId")||"organization-approver"
       })
     });
-    show("provisionResult",data);
+    showSensitiveOnce("provisionResult",data);
     notice("Organization provisioned. Secure the one-time credentials now.");
   }catch(e){
     show("provisionResult",e.message);
