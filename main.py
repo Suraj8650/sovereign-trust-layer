@@ -36,6 +36,7 @@ from tenant_provider_credentials import (
     router as tenant_provider_credentials_router,
     active_provider_for_tenant,
 )
+from execution_outbox import recover_expired_leases
 
 from identity_auth import authenticate_tenant
 from gateway_database import postgres_enabled  # retained for runtime guards and compatibility tests
@@ -89,6 +90,17 @@ app.include_router(tenant_provider_credentials_router)
 
 
 app.include_router(license_verification_router)
+
+
+@app.on_event("startup")
+def recover_stale_execution_leases():
+    """Reconcile lease expiry safely before serving requests after restart."""
+    result = recover_expired_leases()
+    logging.getLogger(__name__).info(
+        "execution outbox recovery completed safe_pre_dispatch_requeued=%s dispatching_quarantined=%s",
+        result["safe_pre_dispatch_requeued"],
+        result["dispatching_quarantined"],
+    )
 
 
 @app.get("/console", include_in_schema=False)
