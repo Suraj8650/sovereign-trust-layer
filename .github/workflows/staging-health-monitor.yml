@@ -24,19 +24,27 @@ jobs:
         id: probe
         shell: bash
         run: |
-          set +e
           failures=""
           check_endpoint() {
             name="$1"
             url="$2"
-            code="$(curl --silent --show-error --fail-with-body --output /dev/null --write-out '%{http_code}' --connect-timeout 15 --retry 8 --retry-connrefused --retry-all-errors --retry-delay 5 --retry-max-time 180 --max-time 30 "$url" 2>/dev/null)"
-            rc=$?
-            if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
-              failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc})"$'\n'
+            error_file="$(mktemp)"
+            if code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --connect-timeout 15 --retry 8 --retry-connrefused --retry-all-errors --retry-delay 5 --retry-max-time 180 --max-time 30 "$url" 2>"$error_file")"; then
+              rc=0
+            else
+              rc=$?
             fi
+            if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
+              error_detail="$(tr '\n' ' ' < "$error_file" | cut -c1-400)"
+              failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc}) ${error_detail}"$'\n'
+              echo "::warning::${name} failed: HTTP ${code:-no-response}; curl exit ${rc}; ${error_detail}"
+            fi
+            rm -f "$error_file"
           }
+
           check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
           check_endpoint "gateway-readiness" "https://sovereign-staging-gateway-xv6n.onrender.com/ready"
+
           if [ -n "$failures" ]; then
             {
               echo "status=degraded"
@@ -86,7 +94,7 @@ jobs:
                 "- https://sovereign-staging-gateway-xv6n.onrender.com/health",
                 "- https://sovereign-staging-gateway-xv6n.onrender.com/ready",
                 "",
-                "This monitor checks staging only. Investigate Render deploys, gateway logs, PostgreSQL readiness and OPA health. Do not disable fail-closed policy enforcement."
+                "This monitor checks staging gateway liveness and bounded readiness. Investigate Render deploys and gateway logs when either probe fails. Do not disable fail-closed policy enforcement."
               ].join("\n");
               if (incident) {
                 await github.rest.issues.update({

@@ -38,6 +38,22 @@ jobs:
           docker compose logs
           exit 1
 
+      - name: Wait for database and policy readiness
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do
+            CODE=$(curl -s -o /tmp/ready.json -w "%{http_code}" http://localhost:8000/ready || true)
+            if [ "$CODE" = "200" ] && grep -q '"status":"ready"' /tmp/ready.json; then
+              cat /tmp/ready.json
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Gateway did not become ready within 60 seconds."
+          cat /tmp/ready.json || true
+          docker compose logs
+          exit 1
+
       - name: Verify console root redirect
         run: |
           CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/)

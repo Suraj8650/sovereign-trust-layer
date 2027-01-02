@@ -22,6 +22,7 @@ from agent_identity import (
 )
 from tenant_control_plane import (
     router as tenant_control_plane_router,
+    get_db,
 )
 from tenant_credential_admin import (
     router as tenant_credential_admin_router,
@@ -154,6 +155,37 @@ async def health():
         "service": "trust-gateway",
         "version": app.version
     }
+
+@app.get("/ready")
+async def readiness():
+    """Bounded readiness check for the gateway's database and policy engine."""
+    components = {}
+
+    try:
+        db = get_db()
+        try:
+            db.execute("SELECT 1").fetchone()
+        finally:
+            db.close()
+        components["database"] = "ready"
+    except Exception:
+        components["database"] = "unavailable"
+
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            response = await client.get(f"{OPA_URL}/health")
+            response.raise_for_status()
+        components["policy_engine"] = "ready"
+    except httpx.HTTPError:
+        components["policy_engine"] = "unavailable"
+
+    if any(value != "ready" for value in components.values()):
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "not_ready", "components": components},
+        )
+
+    return {"status": "ready", "components": components}
 
 
 @app.post("/v1/chat")
