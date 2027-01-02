@@ -67,7 +67,7 @@ input:focus,select:focus,textarea:focus{transform:translateY(-1px);background:rg
   <section class="panel">
     <h2>Gateway connection</h2>
     <label>Gateway API URL</label>
-    <input id="base" value="https://sovereign-staging-gateway-xv6n.onrender.com" placeholder="https://your-gateway.example.com">
+    <input id="base" value="" placeholder="Leave blank to use this page's gateway origin, or enter another gateway URL">
     <div class="layout">
       <div>
         <label>Tenant API key</label>
@@ -398,32 +398,9 @@ async function executeAction(){
       observer.observe(el);
     });
   }
-  const metricIds = ["agentCount","permissionCount","lastDecision","gatewayStatus"];
-  const animateMetric = el => {
-    const raw = (el.textContent || "").trim();
-    if (!raw || raw === "—" || !/^\d+$/.test(raw) || reduced) return;
-    const target = Number(raw);
-    if (!Number.isFinite(target) || target > 100000) return;
-    const started = performance.now();
-    const duration = 650;
-    const tick = now => {
-      const p = Math.min(1,(now-started)/duration);
-      const eased = 1-Math.pow(1-p,3);
-      el.textContent = String(Math.round(target*eased));
-      if (p<1) requestAnimationFrame(tick);
-      else el.textContent = String(target);
-    };
-    requestAnimationFrame(tick);
-    el.classList.remove("metric-update");
-    void el.offsetWidth;
-    el.classList.add("metric-update");
-  };
-  metricIds.forEach(id => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    new MutationObserver(() => animateMetric(el)).observe(el,{childList:true,characterData:true,subtree:true});
-  });
-})();
+  // Counters update directly from API responses. Avoid observing and re-animating
+  // our own text mutations, which can create overlapping animation loops.
+
 </script>
 </body>
 </html>
