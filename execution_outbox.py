@@ -213,6 +213,10 @@ def recover_expired_leases() -> dict:
     uncertain = 0
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
+        safe_rows = db.execute("""
+            SELECT outbox_id, execution_id, tenant_id FROM execution_outbox
+            WHERE status='leased' AND lease_expires_at <= ?
+        """, (timestamp,)).fetchall()
         safe = db.execute("""
             UPDATE execution_outbox
             SET status='pending', lease_owner=NULL, lease_token=NULL,
@@ -220,6 +224,11 @@ def recover_expired_leases() -> dict:
             WHERE status='leased' AND lease_expires_at <= ?
         """, (timestamp, timestamp))
         recovered = safe.rowcount
+        for row in safe_rows:
+            _audit(db, "action.outbox_pre_dispatch_requeued", row["tenant_id"],
+                   "outbox-recovery",
+                   {"execution_id": row["execution_id"],
+                    "outbox_id": row["outbox_id"]}, timestamp)
         rows = db.execute("""
             SELECT outbox_id, execution_id, tenant_id FROM execution_outbox
             WHERE status='dispatching' AND lease_expires_at <= ?
