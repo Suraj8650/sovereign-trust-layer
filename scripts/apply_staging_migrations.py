@@ -1,4 +1,4 @@
-"""Apply the two additive, idempotent PostgreSQL migrations required by staging.
+"""Apply the additive, idempotent PostgreSQL migrations required by staging.
 
 This runner is copied only into the dedicated staging image. It refuses to run
 unless the image explicitly marks itself as staging and never prints the DB URL.
@@ -13,6 +13,7 @@ from pathlib import Path
 import psycopg
 
 MIGRATIONS = (
+    Path("/app/migrations/postgresql/007_execution_outbox_provider_credentials.sql"),
     Path("/app/migrations/postgresql/005_purpose_bound_authorization.sql"),
     Path("/app/migrations/postgresql/006_delegated_authority.sql"),
 )
