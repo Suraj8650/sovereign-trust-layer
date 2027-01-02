@@ -1,5 +1,7 @@
 """Cryptographic boundary tests for tenant provider credential encryption."""
-import base64\nimport unittest\nfrom unittest.mock import patch
+import base64
+import unittest
+from unittest.mock import patch
 
 from tenant_provider_credentials import (
     encrypt_provider_secret,
