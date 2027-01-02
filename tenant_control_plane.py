@@ -72,6 +72,14 @@ def initialize_control_plane():
                 raise RuntimeError(
                     "PostgreSQL tenant control-plane schema is incomplete; apply reviewed migrations"
                 )
+            permission_columns = db.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'action_permissions'"
+            ).fetchall()
+            if "purpose" not in {row["column_name"] for row in permission_columns}:
+                raise RuntimeError(
+                    "PostgreSQL action permission purpose schema is missing; apply migration 005"
+                )
         finally:
             db.close()
         return
@@ -136,6 +144,7 @@ def initialize_control_plane():
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
                 resource TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
                 allow_high_risk INTEGER NOT NULL DEFAULT 0
                     CHECK(allow_high_risk IN (0, 1)),
                 status TEXT NOT NULL
@@ -150,6 +159,12 @@ def initialize_control_plane():
                 )
             )
         """)
+
+        permission_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(action_permissions)").fetchall()
+        }
+        if "purpose" not in permission_columns:
+            db.execute("ALTER TABLE action_permissions ADD COLUMN purpose TEXT NOT NULL DEFAULT ''")
 
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_permissions_tenant
@@ -182,6 +197,7 @@ class PermissionCreateRequest(BaseModel):
     agent_id: str = Field(min_length=1, max_length=128)
     action: str = Field(min_length=1, max_length=128)
     resource: str = Field(min_length=1, max_length=512)
+    purpose: str = Field(default="", max_length=256)
     allow_high_risk: bool = False
 
 
@@ -277,7 +293,7 @@ def get_action_permissions(tenant_id):
     with get_db() as db:
         rows = db.execute("""
             SELECT tenant_id, agent_id, action, resource,
-                   allow_high_risk
+                   purpose, allow_high_risk
             FROM action_permissions
             WHERE tenant_id = ? AND status = 'active'
         """, (tenant_id,)).fetchall()
@@ -288,6 +304,7 @@ def get_action_permissions(tenant_id):
             "agent_id": row["agent_id"],
             "action": row["action"],
             "resource": row["resource"],
+            "purpose": row["purpose"],
             "allow_high_risk": bool(row["allow_high_risk"]),
         }
         for row in rows
@@ -506,12 +523,13 @@ def create_permission(
             db.execute("""
                 INSERT INTO action_permissions (
                     permission_id, tenant_id, agent_id,
-                    action, resource, allow_high_risk,
+                    action, resource, purpose, allow_high_risk,
                     status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                 ON CONFLICT(tenant_id, agent_id, action, resource)
                 DO UPDATE SET
+                    purpose = excluded.purpose,
                     allow_high_risk = excluded.allow_high_risk,
                     status = 'active',
                     updated_at = excluded.updated_at
@@ -521,6 +539,7 @@ def create_permission(
                 request.agent_id,
                 request.action,
                 request.resource,
+                request.purpose,
                 int(request.allow_high_risk),
                 timestamp,
                 timestamp,
@@ -528,7 +547,7 @@ def create_permission(
 
             row = db.execute("""
                 SELECT permission_id, tenant_id, agent_id,
-                       action, resource, allow_high_risk,
+                       action, resource, purpose, allow_high_risk,
                        status, created_at, updated_at
                 FROM action_permissions
                 WHERE tenant_id = ? AND agent_id = ?
@@ -549,6 +568,7 @@ def create_permission(
                     "agent_id": request.agent_id,
                     "action": request.action,
                     "resource_hash": digest(request.resource),
+                    "purpose_ref": digest(request.purpose),
                     "allow_high_risk": bool(row["allow_high_risk"]),
                 },
                 timestamp,
@@ -581,7 +601,7 @@ def list_permissions(
 
     with get_db() as db:
         rows = db.execute("""
-            SELECT permission_id, agent_id, action, resource,
+            SELECT permission_id, agent_id, action, resource, purpose,
                    allow_high_risk, status, created_at, updated_at
             FROM action_permissions
             WHERE tenant_id = ?
@@ -613,7 +633,7 @@ def revoke_permission(
     with get_db() as db:
         db.execute("BEGIN IMMEDIATE")
         permission = db.execute("""
-            SELECT agent_id, action, resource, allow_high_risk
+            SELECT agent_id, action, resource, purpose, allow_high_risk
             FROM action_permissions
             WHERE permission_id = ? AND tenant_id = ? AND status = 'active'
         """, (permission_id, tenant_id)).fetchone()
@@ -648,6 +668,7 @@ def revoke_permission(
                 "agent_id": permission["agent_id"],
                 "action": permission["action"],
                 "resource_hash": digest(permission["resource"]),
+                "purpose_ref": digest(permission["purpose"]),
                 "allow_high_risk": bool(permission["allow_high_risk"]),
             },
             timestamp,
