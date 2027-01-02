@@ -221,6 +221,8 @@ footer{color:#71839b;border-top-color:#cdd9e8}
       <input id="permAction" value="send_email">
       <label>Resource</label>
       <input id="permResource" placeholder="invoice-123">
+      <label>Allowed purpose</label>
+      <input id="permPurpose" placeholder="invoice_processing">
       <label>Allow high-risk without approval?</label>
       <select id="highRisk"><option value="false">No — require approval</option><option value="true">Yes — explicitly allow</option></select>
       <button onclick="createPermission()">Create permission</button>
@@ -235,6 +237,8 @@ footer{color:#71839b;border-top-color:#cdd9e8}
       <input id="authAction" value="send_email">
       <label>Resource</label>
       <input id="authResource" placeholder="invoice-123">
+      <label>Purpose</label>
+      <input id="authPurpose" placeholder="invoice_processing">
       <label>Jurisdiction</label>
       <select id="jurisdiction"><option>IN-DPDP</option><option>EU-GDPR</option></select>
       <label>Risk level</label>
@@ -482,6 +486,7 @@ async function createPermission(){
         agent_id:value("permAgent"),
         action:value("permAction"),
         resource:value("permResource"),
+        purpose:value("permPurpose"),
         allow_high_risk:value("highRisk")==="true"
       })
     });
@@ -495,7 +500,7 @@ async function loadPermissions(){
     const items=data.permissions||[];
     $("permissionCount").textContent=items.filter(p=>p.status==="active").length;
     $("permissionsTable").textContent=items.length?
-      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
+      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | purpose:${p.purpose||"legacy"} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
       "No permissions found.";
   }catch(e){$("permissionsTable").textContent=e.message;}
 }
@@ -507,6 +512,7 @@ async function authorize(){
         agent_id:value("authAgent"),
         action:value("authAction"),
         resource:value("authResource"),
+        purpose:value("authPurpose"),
         jurisdiction:value("jurisdiction"),
         risk_level:value("risk"),
         context:value("context")||null
