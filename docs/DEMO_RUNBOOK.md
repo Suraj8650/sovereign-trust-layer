@@ -65,7 +65,7 @@ The console's delegated-authority panel performs the create/list/revoke API call
 
 ### 1. Connect the console
 
-Open `/console/` on the gateway origin. Enter the tenant API key and approver API key for the demo tenant. Credentials are held in the current browser tab only.
+Open the static Trust Console at https://sovereign-trust-layer-1.onrender.com/?v=20270102-gold-spectrum. Confirm the Gateway API URL is `https://sovereign-staging-gateway-xv6n.onrender.com`, then enter the tenant API key and approver API key for the demo tenant. Credentials are held in the current browser tab only.
 
 ### 2. Register an agent
 
