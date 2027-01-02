@@ -241,6 +241,22 @@ footer{color:#71839b;border-top-color:#cdd9e8}
     </section>
 
     <section class="panel">
+      <h2>Tenant model provider</h2>
+      <label>Provider</label>
+      <select id="providerName">
+        <option value="groq">Groq</option>
+        <option value="openai">OpenAI</option>
+      </select>
+      <label>Model (optional)</label>
+      <input id="providerModel" placeholder="Leave blank for provider default">
+      <label>Provider API key</label>
+      <input id="providerSecret" type="password" autocomplete="off" placeholder="Paste tenant-owned provider key">
+      <button onclick="saveProviderCredential()">Validate & connect provider</button>
+      <button class="secondary" onclick="loadProviders()">Refresh provider status</button>
+      <div id="providerResult" class="result">No provider status loaded.</div>
+      <p class="warning">The key is sent once over HTTPS, validated against the provider, encrypted before storage, and never displayed again. The gateway encryption key must be configured by the operator before connecting BYOK.</p>
+    </section>
+    <section class="panel">
       <h2>Agent registry</h2>
       <button class="refresh-btn" onclick="loadAgents()">Refresh agents</button>
       <div id="agentsTable" class="result">Connect to load agents.</div>
@@ -334,7 +350,7 @@ async function connect(){
     const health=await api("/health",{headers:{}});
     $("gatewayStatus").textContent=health.status||"Online";
     $("connection").textContent=`Connected · ${health.service||"Gateway"} · ${health.version||""}`;
-    await Promise.all([loadAgents(),loadPermissions()]);
+    await Promise.all([loadAgents(),loadPermissions(),loadProviders()]);
     notice("Gateway connected.");
   }catch(e){
     $("gatewayStatus").textContent="Error";
@@ -356,6 +372,33 @@ async function registerAgent(){
     notice("Agent registered. Copy its credential and store it securely.");
     await loadAgents();
   }catch(e){show("agentResult",e.message);}
+}
+async function saveProviderCredential(){
+  const secret=value("providerSecret");
+  if(!secret)throw new Error("Provider API key is required.");
+  try{
+    const data=await api("/v1/providers/credentials",{
+      method:"POST",
+      body:JSON.stringify({
+        provider:value("providerName"),
+        api_key:secret,
+        model:value("providerModel")||null
+      })
+    });
+    $("providerSecret").value="";
+    show("providerResult",data);
+    await loadProviders();
+    notice("Provider credential validated and stored.");
+  }catch(e){
+    $("providerSecret").value="";
+    show("providerResult",e.message);
+  }
+}
+async function loadProviders(){
+  try{
+    const data=await api("/v1/providers");
+    $("providerResult").textContent=JSON.stringify(data,null,2);
+  }catch(e){$("providerResult").textContent=e.message;}
 }
 async function loadAgents(){
   try{
