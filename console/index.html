@@ -489,6 +489,10 @@ let activityLog = [];
 
 const $ = id => document.getElementById(id);
 const value = id => $(id).value.trim();
+/* Local Compose should call its own gateway; hosted console defaults to staging. */
+if (typeof window !== "undefined" && ["localhost","127.0.0.1"].includes(window.location.hostname)) {
+  $("base").value = window.location.origin;
+}
 
 function baseUrl(){
   const configured=value("base");
