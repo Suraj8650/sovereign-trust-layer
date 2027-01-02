@@ -1,5 +1,6 @@
 """PostgreSQL API tests proving approval is bound to canonical action arguments."""
 import hashlib
+import json
 import os
 import unittest
 import uuid
@@ -286,6 +287,89 @@ class ActionDigestBindingTests(unittest.TestCase):
             self.assertEqual(replay.status_code, 409, replay.text)
         finally:
             action_authorization.get_action_adapter = original_get_adapter
+
+    def test_pending_outbox_execution_resumes_only_before_dispatch(self):
+        from execution_outbox import enqueue_execution
+
+        action_arguments = {
+            "recipient": "alice@example.test",
+            "subject": "Synthetic pre-dispatch recovery",
+            "body": "No real email is sent by this test.",
+        }
+        authorized = self.client.post(
+            "/v1/authorize",
+            headers=self.headers,
+            json={
+                "agent_id": self.agent_id,
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "jurisdiction": "IN-DPDP",
+                "risk_level": "low",
+                "purpose": "",
+                "action_arguments": action_arguments,
+            },
+        )
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        auth = authorized.json()
+        self.assertEqual(auth["decision"], "allow")
+        execution_id = str(uuid.uuid4())
+        idempotency_key = "resume-pending-" + uuid.uuid4().hex
+        created_at = "2027-01-02T00:00:00+00:00"
+
+        # Simulate a process crash after the atomic execution/outbox reservation
+        # but before a dispatch lease was acquired.
+        with connect_gateway_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                INSERT INTO action_executions (
+                    execution_id, authorization_id, tenant_id,
+                    idempotency_key, status, created_at
+                ) VALUES (?, ?, ?, ?, 'started', ?)
+            """, (
+                execution_id, auth["authorization_id"], "ci-tenant",
+                idempotency_key, created_at,
+            ))
+            db.execute("""
+                INSERT INTO execution_events (
+                    execution_id, authorization_id, tenant_id,
+                    event_type, timestamp, details_json
+                ) VALUES (?, ?, ?, 'execution_started', ?, ?)
+            """, (
+                execution_id, auth["authorization_id"], "ci-tenant",
+                created_at, json.dumps({"request_digest": auth["request_digest"]}),
+            ))
+            enqueue_execution(
+                db, execution_id, "ci-tenant", idempotency_key, created_at
+            )
+
+        resumed = self.client.post(
+            f"/v1/execute/{auth['authorization_id']}",
+            headers={**self.headers, "Idempotency-Key": idempotency_key},
+            json={"action_arguments": action_arguments},
+        )
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(resumed.json()["execution_id"], execution_id)
+        self.assertFalse(resumed.json()["replayed"])
+
+        status = self.client.get(
+            f"/v1/executions/{execution_id}",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertEqual(status.json()["status"], "succeeded")
+        self.assertEqual(status.json()["delivery"]["status"], "succeeded")
+        self.assertEqual(
+            [event["event_type"] for event in status.json()["events"]],
+            ["execution_started", "execution_dispatch_resume_attempted", "execution_succeeded"],
+        )
+
+        replay = self.client.post(
+            f"/v1/execute/{auth['authorization_id']}",
+            headers={**self.headers, "Idempotency-Key": idempotency_key},
+            json={"action_arguments": action_arguments},
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["replayed"])
 
     def test_permission_is_scoped_to_exact_declared_purpose(self):
         permission = self.client.post(

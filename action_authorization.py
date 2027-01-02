@@ -1120,6 +1120,7 @@ def execute_authorized_action(
                         detail="Approval policy version is outdated. Execution blocked."
                     )
 
+            resume_pending = False
             existing = db.execute("""
                 SELECT * FROM action_executions
                 WHERE authorization_id = ?
@@ -1139,54 +1140,91 @@ def execute_authorized_action(
                         "result": json.loads(existing["result_json"]),
                         "replayed": True,
                     }
-                raise HTTPException(
-                    status_code=409,
-                    detail="Execution already started; duplicate execution blocked."
+                if existing["status"] == "started":
+                    outbox = db.execute("""
+                        SELECT status FROM execution_outbox
+                        WHERE execution_id = ? AND tenant_id = ?
+                    """, (existing["execution_id"], tenant_id)).fetchone()
+                    if outbox is not None and outbox["status"] == "pending":
+                        # Safe to resume: the durable record proves dispatch
+                        # has not begun. Identity, digest, expiry, policy and
+                        # approval have all been revalidated above.
+                        execution_id = existing["execution_id"]
+                        resume_pending = True
+                    else:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Execution is already leased, dispatching, uncertain, or terminal; duplicate execution blocked."
+                        )
+                else:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Execution already has a terminal non-success state."
+                    )
+
+            if resume_pending:
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_dispatch_resume_attempted', ?, ?)
+                """, (
+                    execution_id, authorization_id, tenant_id, created_at,
+                    json.dumps({"request_digest": authorization["request_digest"]}),
+                ))
+                append_audit_event(
+                    db, "action.execution_dispatch_resume_attempted", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "authorization_id": authorization_id,
+                     "request_digest": authorization["request_digest"]},
+                    created_at,
                 )
+            else:
+                key_used = db.execute("""
+                    SELECT execution_id FROM action_executions
+                    WHERE tenant_id = ? AND idempotency_key = ?
+                """, (tenant_id, idempotency_key)).fetchone()
 
-            key_used = db.execute("""
-                SELECT execution_id FROM action_executions
-                WHERE tenant_id = ? AND idempotency_key = ?
-            """, (tenant_id, idempotency_key)).fetchone()
+                if key_used is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency key has already been used."
+                    )
 
-            if key_used is not None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Idempotency key has already been used."
-                )
-
-            db.execute("""
-                INSERT INTO action_executions (
+                db.execute("""
+                    INSERT INTO action_executions (
+                        execution_id, authorization_id, tenant_id,
+                        idempotency_key, status, created_at
+                    )
+                    VALUES (?, ?, ?, ?, 'started', ?)
+                """, (
                     execution_id, authorization_id, tenant_id,
-                    idempotency_key, status, created_at
-                )
-                VALUES (?, ?, ?, ?, 'started', ?)
-            """, (
-                execution_id, authorization_id, tenant_id,
-                idempotency_key, created_at
-            ))
+                    idempotency_key, created_at
+                ))
 
-            db.execute("""
-                INSERT INTO execution_events (
-                    execution_id, authorization_id, tenant_id,
-                    event_type, timestamp, details_json
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_started', ?, ?)
+                """, (
+                    execution_id, authorization_id, tenant_id, created_at,
+                    json.dumps({"request_digest": authorization["request_digest"]}),
+                ))
+                enqueue_execution(
+                    db, execution_id, tenant_id, idempotency_key, created_at
                 )
-                VALUES (?, ?, ?, 'execution_started', ?, ?)
-            """, (
-                execution_id, authorization_id, tenant_id, created_at,
-                json.dumps({"request_digest": authorization["request_digest"]}),
-            ))
-            enqueue_execution(
-                db, execution_id, tenant_id, idempotency_key, created_at
-            )
-            append_audit_event(
-                db, "action.execution_started", tenant_id,
-                authorization["agent_id"],
-                {"execution_id": execution_id,
-                 "authorization_id": authorization_id,
-                 "request_digest": authorization["request_digest"]},
-                created_at,
-            )
+                append_audit_event(
+                    db, "action.execution_started", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "authorization_id": authorization_id,
+                     "request_digest": authorization["request_digest"]},
+                    created_at,
+                )
 
     except HTTPException:
         raise
@@ -1228,8 +1266,8 @@ def execute_authorized_action(
         ) from exc
     if not dispatch_started:
         raise HTTPException(
-            status_code=503,
-            detail="Execution is durably queued but dispatch lease could not be acquired.",
+            status_code=409,
+            detail="Execution has already been claimed for dispatch; duplicate execution blocked.",
         )
 
     try:
