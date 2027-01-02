@@ -66,7 +66,7 @@ A constrained OpenAI-compatible model-agent adapter exists at `examples/model-ag
 Verified: adapter contract tests, HTTPS checks, payload binding, approval stop behavior, and the disposable MCP sandbox E2E flow.
 
 Not verified:
-- A live model-provider request has not been run.
+- One controlled live model-provider request passed on 2 January 2027 in [Phone Pilot — Hosted Model Agent Smoke, run 53263841278](https://github.com/Suraj8650/sovereign-trust-layer/actions/runs/53263841278). The workflow log confirms the configured provider key and Groq-compatible endpoint were used, the request completed through staging authorization, the action was restricted to `alice@example.test`, execution remained simulation-only, and the workflow cleanup revoked the temporary agent.
 - The staging gateway's Render environment-variable inventory does not include an `LLM_API_KEY`; no separate hosted model-agent runtime is configured.
 - No real external action is enabled.
 
@@ -112,7 +112,7 @@ The pilot plan is in `docs/DESIGN_PARTNER_PILOT_PLAN.md`. Do not claim market va
 | Cross-tenant isolation | **CI evidence passed; hosted job ready** | Add master-key secret and run Agent Identity Security Tests on staging branch |
 | Approval expiry | **Merged, deployed, CI passed** | Run the optional hosted 15-minute expiry drill |
 | Revocation and replay | **CI E2E evidence passed** | Repeat on hosted staging with isolated test identities |
-| Real AI-provider integration | **Job ready; provider secret missing** | Add provider secret, set STL_ENABLE_LIVE_MODEL_AGENT=true, and run the staging workflow |
+| Real AI-provider integration | **One controlled staging smoke passed** | Repeat after relevant changes; keep the separate adversarial identity workflow's provisioning secret/configuration as its own gate |
 | Production backups and recovery | **Partially verified** | Actual provider PITR and isolated retained-backup restore |
 | Production deployment and monitoring | **Not ready** | Production architecture, alerting, operational runbooks and security review |
 | Commercial demand | **Not yet validated** | Customer interviews, pilot outcomes and willingness-to-pay evidence |

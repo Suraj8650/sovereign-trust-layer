@@ -54,7 +54,7 @@ The backup/restore item above is a CI rehearsal against disposable PostgreSQL in
 - A constrained OpenAI-compatible model-agent adapter is available at `examples/model-agent/agent.py`.
 - The adapter validates the model proposal, fixes the action/resource/risk in trusted code, restricts the recipient to a synthetic `.test` address, requires STL authorization, never self-approves, and treats gateway execution as simulation-only.
 - Its contract tests and the MCP sandbox integration tests pass.
-- A live model-provider session has not been verified. The staging gateway uses the bundled mock AI service; a provider credential must be configured securely in the agent runtime before a real model-provider-to-STL test can run.
+- One live model-provider session was verified on 2 January 2027 by [Phone Pilot — Hosted Model Agent Smoke, run 53263841278](https://github.com/Suraj8650/sovereign-trust-layer/actions/runs/53263841278). The run used the Groq-compatible HTTPS endpoint and model `openai/gpt-oss-120b`, registered a temporary synthetic agent, completed a real provider request through STL authorization, restricted the proposed action to `alice@example.test`, confirmed simulation-only execution with no external side effect, and passed the cleanup step that revokes the temporary agent. This is one controlled staging smoke, not production readiness or permission to process customer data.
 - No real email, payment, CRM update, file write, or other external side effect is enabled.
 
 ## Commercial control-plane status
@@ -69,7 +69,7 @@ The backup/restore item above is a CI rehearsal against disposable PostgreSQL in
 1. Verify the managed staging database's actual backup/PITR retention and complete a restore drill from a real retained backup into an isolated database/branch. Record measured recovery evidence.
 2. Configure and test external alert routing and operational thresholds for readiness failures, repeated 5xx responses, database failures, resource saturation, and audit verification failures.
 3. Complete database least-privilege role/TLS validation, rate limiting, abuse controls, request-size limits, connection/statement/lock timeouts, and documented secret rotation.
-4. Run a live model-provider session against staging using a provider credential configured in a secure runtime environment. Never paste the key into chat or source control.
+4. Repeat the live model-provider smoke after relevant gateway/model changes, keep provider credentials in GitHub Actions secrets, and continue to restrict the agent to synthetic `.test` destinations and simulation-only execution. Never paste the key into chat or source control.
 5. Keep real external-action adapters disabled until outbox/idempotency, human approval, revocation, destination receipts and failure recovery have been independently reviewed and tested.
 6. Complete customer identity/control-plane deployment, support-access controls, customer data terms, incident response and customer operations before hosted onboarding.
 7. Obtain an independent security assessment and resolve or document all findings.
@@ -81,7 +81,7 @@ The backup/restore item above is a CI rehearsal against disposable PostgreSQL in
 - Production-ready hosted SaaS or public customer onboarding.
 - High availability, multi-region operation or production SLA.
 - Actual managed database PITR/retention verification and restore from a real retained backup.
-- Live model-provider integration run.
+- Repeated model-provider integration across customer-specific configurations and any real external-action execution.
 - Real-world external action execution.
 - Independent security assessment/certification or legal compliance certification.
 - Bitcoin confirmation for the current OpenTimestamps checkpoint (submission is not confirmation).
