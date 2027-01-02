@@ -54,6 +54,25 @@ class OpenTimestampsUnitTests(unittest.TestCase):
         )
         self.assertFalse(audit_ots._is_bitcoin_verified(0, ""))
 
+    def test_checkpoint_refuses_empty_audit_chain(self):
+        fake_db = unittest.mock.Mock()
+        with patch.object(audit_ots, "connect_gateway_db", return_value=fake_db):
+            with patch.object(
+                audit_ots,
+                "verify_postgres_audit_chain",
+                return_value={
+                    "valid": True,
+                    "event_count": 0,
+                    "head_hash": "0" * 64,
+                },
+            ):
+                with self.assertRaisesRegex(
+                    audit_ots.OpenTimestampsError,
+                    "empty audit chain",
+                ):
+                    audit_ots._checkpoint_from_database()
+        fake_db.close.assert_called_once()
+
     def test_checkpoint_digest_is_sha256_of_exact_canonical_bytes(self):
         checkpoint = {"format": "stl-audit-checkpoint-v1", "sequence_number": 7}
         payload = audit_ots.canonical_checkpoint_bytes(checkpoint)
