@@ -1211,12 +1211,22 @@ def execute_authorized_action(
         idempotency_key=idempotency_key,
         request_digest=authorization["request_digest"],
     )
-    outbox_lease = claim_pending_execution(
-        owner=f"gateway:{execution_id}", execution_id=execution_id
-    )
-    if outbox_lease is None or not mark_dispatching(
-        outbox_lease["outbox_id"], outbox_lease["lease_token"]
-    ):
+    try:
+        outbox_lease = claim_pending_execution(
+            owner=f"gateway:{execution_id}", execution_id=execution_id
+        )
+        dispatch_started = (
+            outbox_lease is not None
+            and mark_dispatching(
+                outbox_lease["outbox_id"], outbox_lease["lease_token"]
+            )
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Execution was reserved but durable dispatch storage is unavailable.",
+        ) from exc
+    if not dispatch_started:
         raise HTTPException(
             status_code=503,
             detail="Execution is durably queued but dispatch lease could not be acquired.",
@@ -1326,6 +1336,9 @@ def execute_authorized_action(
                 provider_reference, completed_at, completed_at,
                 execution_id, tenant_id, outbox_lease["lease_token"],
             ))
+            if db.execute("SELECT status FROM execution_outbox WHERE execution_id=? AND tenant_id=?",
+                           (execution_id, tenant_id)).fetchone()["status"] != "succeeded":
+                raise sqlite3.IntegrityError("Execution outbox lease was lost before completion")
             append_audit_event(
                 db, "action.outbox_succeeded", tenant_id,
                 authorization["agent_id"],
