@@ -1,59 +1,47 @@
 # Mission 016 — PostgreSQL Runtime Conversion
 
-## Scope and status
+## Current implementation status
 
-This mission introduces the first shared gateway database connection boundary.
-It is a staged compatibility foundation, **not yet a completed PostgreSQL
-runtime cutover**.
+The staged PostgreSQL runtime integration is implemented and exercised by the live PostgreSQL CI workflow. The gateway selects PostgreSQL when `GATEWAY_DATABASE_URL` is configured and retains SQLite for local development/legacy compatibility.
 
-Implemented in Phase A:
-- `gateway_database.py` selects PostgreSQL when `GATEWAY_DATABASE_URL` is
-  configured and otherwise retains the SQLite development/legacy path.
-- PostgreSQL connections use bounded connect timeouts and a stable application
-  name.
-- A small row/cursor compatibility layer preserves named and positional row
-  access and translates the gateway's existing qmark placeholders.
-- Legacy `BEGIN IMMEDIATE` critical sections acquire one transaction-scoped
-  PostgreSQL advisory lock. This deliberately preserves serialized write
-  behavior as a conservative bridge; it is not the final concurrency design.
-- A backend-aware reachability check is available for the next integration
-  phase.
+Implemented:
+- Shared backend-neutral gateway database connection primitives.
+- PostgreSQL connections with bounded connect timeouts and a stable application name.
+- Row/cursor compatibility and safe qmark-placeholder translation for existing gateway call sites.
+- Transaction-scoped PostgreSQL advisory locking for legacy `BEGIN IMMEDIATE` critical sections.
+- PostgreSQL-aware readiness and storage checks.
+- Reviewed PostgreSQL schema and migration tooling.
+- Gateway API integration against a real PostgreSQL service in CI.
+- Two independent PostgreSQL-backed gateway processes sharing one database in CI.
+- Multi-instance authorization/execution race tests, canonical action digest and approval tamper-resistance tests, payload-bound MCP action tests, restart recovery, and backup/isolated-restore rehearsal.
 
-## Required deployment preconditions
+The current staging Render service has `GATEWAY_DATABASE_URL` configured. The secret value is not stored in this document. See [Staging Readiness Status](STAGING_READINESS_STATUS.md) for the current deployment and run evidence.
 
-Before selecting PostgreSQL, operators must apply
-`migrations/postgresql/001_gateway_schema.sql` to a dedicated database and
-complete the verified SQLite importer where existing data must be preserved.
-The gateway must not silently create or mutate a production schema at startup.
-Set `GATEWAY_DATABASE_URL` only after the target schema and data are verified.
-Use TLS verification and a least-privilege database role in deployed
-environments; do not commit connection strings.
+## Concurrency design and limitations
 
-## Not yet switched
+The current adapter uses a transaction-scoped global advisory write lock as a correctness-first bridge for legacy critical sections. This serializes more writes than a final high-throughput design should. CI proves the tested authorization and execution invariants across independent gateway processes; it does not establish throughput, latency under production load, or multi-region behavior.
 
-Existing gateway modules still contain SQLite-specific schema initialization,
-metadata queries, and readiness logic. They are intentionally not switched by
-this foundation commit. Therefore **gateway API traffic remains on SQLite
-until the follow-on integration phases replace those call sites and pass the
-full PostgreSQL workflow suite**.
+Before scaling or production use, continue to validate:
+- consistent lock ordering across authorization, approval, execution, identity and permission changes;
+- bounded connection pools and explicit statement/lock timeouts;
+- least-privilege database roles and verified TLS settings;
+- migration serialization and schema compatibility;
+- backup/PITR, failover and recovery under realistic failure injection;
+- load, soak and contention behavior with production-like traffic.
 
-## Remaining phases
+## Deployment preconditions
 
-1. Wire every gateway persistence module to the shared connection boundary.
-2. Move schema initialization and readiness checks to PostgreSQL-aware paths;
-   retain SQLite compatibility for local development.
-3. Replace global advisory serialization with targeted row locks for agent
-   revocation/execution, approval decisions, idempotency reservations, audit
-   append, license limits, and anchor receipts.
-4. Add PostgreSQL integration tests for every API workflow, including
-   simultaneous and multi-process race tests.
-5. Add pool sizing, TLS enforcement, connection lifecycle/timeout policy,
-   migration serialization, backup/PITR and failover drills.
-6. Only then consider PostgreSQL cutover. Multi-replica/HA claims require
-   separate load, soak, fault-injection, and recovery evidence.
+Operators must apply the reviewed PostgreSQL schema and use the migration tooling before connecting a gateway to a new database. Use a separate migration role and least-privilege runtime role. Keep the connection string in the deployment secret manager; never commit or disclose it. Use a verified TLS connection and the provider's supported pooling mode. Schema migrations must use the direct/admin connection, not a transaction pooler.
 
 ## Validation boundary
 
-The Phase A tests exercise placeholder translation, row access compatibility,
-and transaction-lock mapping with a fake connection. They do not prove a live
-PostgreSQL server integration, gateway runtime compatibility, or HA.
+The current CI workflow uses a disposable PostgreSQL service and verifies the gateway runtime path end to end. The hosted staging smoke workflow also checks that the deployed service uses PostgreSQL and serves OpenAPI/readiness successfully.
+
+These results do not prove:
+- actual managed-provider PITR retention or restore from a real retained backup;
+- production database role/TLS configuration unless separately inspected;
+- high availability or multi-region failover;
+- production throughput or a production SLA;
+- independent security certification.
+
+Keep Render staging at one instance until operational database, alerting, recovery and performance gates are met.

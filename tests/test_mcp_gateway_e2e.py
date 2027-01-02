@@ -186,7 +186,22 @@ async def run_mcp_demo(agent_key: str):
 
 
 def main():
+    global TENANT, APPROVER
     wait_for_gateway()
+
+    provisioned = request(
+        "POST",
+        "/v1/control/tenants",
+        headers={"X-Master-Key": os.getenv("MASTER_ADMIN_KEY", "ci-master-key")},
+        json={
+            "tenant_id": "mcp-e2e-" + uuid.uuid4().hex[:12],
+            "display_name": "MCP end-to-end test tenant",
+            "approver_id": "mcp-e2e-approver",
+        },
+    )
+    assert provisioned.status_code == 201, provisioned.text
+    TENANT = provisioned.json()["credentials"]["tenant_api_key"]
+    APPROVER = provisioned.json()["credentials"]["approver_api_key"]
     tenant_headers = {"X-API-Key": TENANT}
 
     registered = request(
@@ -205,6 +220,19 @@ def main():
         **tenant_headers,
         "X-Agent-Key": agent_key,
     }
+
+    permission = request(
+        "POST",
+        "/v1/control/permissions",
+        headers=tenant_headers,
+        json={
+            "agent_id": AGENT_ID,
+            "action": "send_email",
+            "resource": "*",
+            "allow_high_risk": False,
+        },
+    )
+    assert permission.status_code == 201, permission.text
 
     def authorize(risk):
         return request(
@@ -283,7 +311,28 @@ def main():
     assert denied.status_code == 200, denied.text
     assert denied.json()["decision"] == "deny"
 
+    unauthorized = request(
+        "POST", "/v1/authorize", headers=headers,
+        json={
+            "agent_id": AGENT_ID,
+            "action": "delete_account",
+            "resource": "account:unauthorized-user",
+            "jurisdiction": "IN-DPDP",
+            "risk_level": "low",
+            "context": "explicit permission boundary test",
+        },
+    )
+    assert unauthorized.status_code == 200, unauthorized.text
+    assert unauthorized.json()["decision"] == "deny", unauthorized.text
+
     asyncio.run(run_mcp_demo(agent_key))
+
+    audit = request(
+        "GET", "/v1/audit/verify",
+        headers={"X-Master-Key": "ci-master-key"},
+    )
+    assert audit.status_code == 200, audit.text
+    assert audit.json()["status"] == "verified", audit.text
     print(
         "PASS: API + MCP stdio allow/deny/approval/revocation/replay; "
         "synthetic inbox only"

@@ -1,0 +1,27 @@
+# Zero-cost isolated staging stack. OPA and mock AI run inside the gateway container.
+# Creates one new Free web service; existing production/demo services are untouched.
+projects:
+  - name: Sovereign Trust Layer
+    environments:
+      - name: Staging
+        services:
+          - type: web
+            name: sovereign-staging-gateway
+            runtime: docker
+            region: singapore
+            plan: free
+            dockerfilePath: ./Dockerfile.staging
+            dockerContext: .
+            healthCheckPath: /health
+            autoDeployTrigger: commit
+            envVars:
+              - key: MASTER_ADMIN_KEY
+                generateValue: true
+              - key: GATEWAY_PROVISIONING_KEY
+                generateValue: true
+              - key: CREDENTIAL_HASH_PEPPER
+                sync: false
+              - key: AUDIT_PSEUDONYM_KEY
+                sync: false
+              - key: ALLOW_LEGACY_ENV_CREDENTIALS
+                value: "false"

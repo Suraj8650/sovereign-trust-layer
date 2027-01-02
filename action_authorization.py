@@ -1,6 +1,7 @@
 
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -17,11 +18,21 @@ from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter()
 
-from identity_auth import authenticate_tenant, authenticate_approver, verify_agent
+from identity_auth import (
+    authenticate_tenant,
+    authenticate_approver,
+    verify_agent,
+    ALLOW_LEGACY_ENV_CREDENTIALS,
+)
+from tenant_control_plane import get_action_permissions, tenant_is_managed
+from delegated_authority import get_delegated_action_permissions
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
+from action_adapters import ActionExecutionContext, AdapterExecutionError, get_action_adapter
+from execution_outbox import enqueue_execution, claim_pending_execution, mark_dispatching
 
-OPA_URL = os.getenv("OPA_URL", "http://localhost:8181").rstrip("/")
+OPA_URL = os.getenv("OPA_URL", "http://127.0.0.1:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
+AUDIT_PSEUDONYM_KEY = os.getenv("AUDIT_PSEUDONYM_KEY", "")
 APPROVAL_DB_PATH = os.getenv(
     "APPROVAL_DB_PATH", "/var/lib/trust/approvals.db"
 )
@@ -65,6 +76,38 @@ if not {
     raise RuntimeError("Approver tenant must exist in TENANT_API_KEYS")
 
 
+def permissions_for_tenant(tenant_id, agent_id=None):
+    """Resolve permissions from the tenant's database-backed control plane.
+
+    Environment permissions are retained only for explicitly enabled local
+    legacy tenants. A managed tenant with zero active permissions stays denied.
+    Database errors fail closed and never trigger the legacy fallback.
+    """
+    try:
+        if tenant_is_managed(tenant_id):
+            direct = get_action_permissions(tenant_id)
+            delegated = (
+                get_delegated_action_permissions(tenant_id, agent_id)
+                if agent_id is not None else []
+            )
+            return direct + delegated
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission storage unavailable. Action blocked.",
+        ) from exc
+
+    if ALLOW_LEGACY_ENV_CREDENTIALS:
+        return [
+            permission
+            for permission in ACTION_PERMISSIONS
+            if isinstance(permission, dict)
+            and permission.get("tenant_id") == tenant_id
+        ]
+
+    return []
+
+
 class ActionRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -73,6 +116,7 @@ class ActionRequest(BaseModel):
     resource: str = Field(min_length=1, max_length=512)
     jurisdiction: str = Field(min_length=1, max_length=32)
     risk_level: str
+    purpose: str = Field(default="", max_length=256)
     context: str | None = Field(default=None, max_length=1000)
     action_arguments: dict[str, Any] = Field(default_factory=dict)
 
@@ -123,21 +167,21 @@ def initialize_database():
             ).fetchall()
             column_names = {row["column_name"] for row in columns}
             required_columns = {
-                "resource", "request_digest", "action_arguments_json"
+                "resource", "request_digest", "action_arguments_json", "purpose"
             }
             if not required_columns.issubset(column_names):
                 raise RuntimeError(
-                    "PostgreSQL action_authorizations digest schema is missing; apply migration 003"
+                    "PostgreSQL action_authorizations digest/purpose schema is missing; apply migrations 003 and 005"
                 )
             approval_columns = db.execute(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'approvals'"
             ).fetchall()
-            if not {"request_digest", "action_arguments_json"}.issubset(
+            if not {"request_digest", "action_arguments_json", "purpose"}.issubset(
                 {row["column_name"] for row in approval_columns}
             ):
                 raise RuntimeError(
-                    "PostgreSQL approvals digest schema is missing; apply migration 003"
+                    "PostgreSQL approvals digest/purpose schema is missing; apply migrations 003 and 005"
                 )
         finally:
             db.close()
@@ -149,6 +193,7 @@ def initialize_database():
                 tenant_id TEXT NOT NULL,
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
                 resource_hash TEXT NOT NULL,
                 jurisdiction TEXT NOT NULL,
                 risk_level TEXT NOT NULL,
@@ -170,6 +215,8 @@ def initialize_database():
             db.execute("ALTER TABLE approvals ADD COLUMN request_digest TEXT NOT NULL DEFAULT ''")
         if "action_arguments_json" not in approval_columns:
             db.execute("ALTER TABLE approvals ADD COLUMN action_arguments_json TEXT NOT NULL DEFAULT '{}'")
+        if "purpose" not in approval_columns:
+            db.execute("ALTER TABLE approvals ADD COLUMN purpose TEXT NOT NULL DEFAULT ''")
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_approvals_tenant_status
             ON approvals (tenant_id, status)
@@ -195,6 +242,7 @@ def initialize_database():
                 tenant_id TEXT NOT NULL,
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
                 resource TEXT,
                 resource_hash TEXT NOT NULL,
                 jurisdiction TEXT NOT NULL,
@@ -227,6 +275,10 @@ def initialize_database():
         if "action_arguments_json" not in columns:
             db.execute(
                 "ALTER TABLE action_authorizations ADD COLUMN action_arguments_json TEXT NOT NULL DEFAULT '{}'"
+            )
+        if "purpose" not in columns:
+            db.execute(
+                "ALTER TABLE action_authorizations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''"
             )
 
         db.execute("""
@@ -289,10 +341,10 @@ def canonical_action_arguments(arguments):
 
 def action_request_digest(
     tenant_id, agent_id, action, resource, jurisdiction,
-    risk_level, policy_version, action_arguments_json,
+    risk_level, policy_version, action_arguments_json, purpose="",
 ):
     envelope = {
-        "schema": "sovereign-action-envelope-v1",
+        "schema": "sovereign-action-envelope-v2",
         "tenant_id": tenant_id,
         "agent_id": agent_id,
         "action": action,
@@ -300,6 +352,7 @@ def action_request_digest(
         "jurisdiction": jurisdiction,
         "risk_level": risk_level,
         "policy_version": policy_version,
+        "purpose": purpose,
         "action_arguments": json.loads(action_arguments_json),
     }
     canonical = json.dumps(
@@ -327,7 +380,7 @@ def validate_stored_action_digest(row):
     expected = action_request_digest(
         row["tenant_id"], row["agent_id"], row["action"], row["resource"],
         row["jurisdiction"], row["risk_level"], row["policy_version"],
-        canonical_stored_arguments,
+        canonical_stored_arguments, row["purpose"],
     )
     if not row["request_digest"] or not secrets.compare_digest(
         expected, row["request_digest"]
@@ -339,6 +392,12 @@ def validate_stored_action_digest(row):
     return canonical_stored_arguments
 
 
+def audit_reference(value):
+    if not AUDIT_PSEUDONYM_KEY:
+        raise RuntimeError("AUDIT_PSEUDONYM_KEY must be configured")
+    return hmac.new(AUDIT_PSEUDONYM_KEY.encode("utf-8"), str(value).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
 def write_action_audit(
     tenant_id, agent_id, action, resource_hash,
     risk_level, decision, reasons, policy_version, request_digest
@@ -346,15 +405,14 @@ def write_action_audit(
     record = {
         "timestamp": utc_now(),
         "event": "action_authorization",
-        "tenant_id": tenant_id,
-        "agent_id": agent_id,
-        "action": action,
+        "tenant_ref": audit_reference(tenant_id),
+        "agent_ref": audit_reference(agent_id),
+        "action_ref": audit_reference(action),
         "resource_hash": resource_hash,
         "risk_level": risk_level,
         "decision": decision,
-        "reasons": reasons,
+        "reason_count": len(reasons) if isinstance(reasons, list) else 0,
         "policy_version": policy_version,
-        "request_digest": request_digest,
     }
     path = Path(AUDIT_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -401,15 +459,15 @@ def create_pending_approval(
     with get_database() as db:
         db.execute("""
             INSERT INTO approvals (
-                approval_id, tenant_id, agent_id, action,
+                approval_id, tenant_id, agent_id, action, purpose,
                 resource_hash, jurisdiction, risk_level, status,
                 reasons_json, policy_version, request_digest,
                 action_arguments_json, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
         """, (
             approval_id, tenant_id, request.agent_id, request.action,
-            resource_digest(request.resource), request.jurisdiction,
+            request.purpose, resource_digest(request.resource), request.jurisdiction,
             request.risk_level, json.dumps(reasons), policy_version,
             request_digest, action_arguments_json, created_at
         ))
@@ -445,15 +503,15 @@ def store_authorization(
     with get_database() as db:
         db.execute("""
             INSERT INTO action_authorizations (
-                authorization_id, tenant_id, agent_id, action,
+                authorization_id, tenant_id, agent_id, action, purpose,
                 resource, resource_hash, jurisdiction, risk_level, decision,
                 approval_id, policy_version, request_digest,
                 action_arguments_json, created_at, expires_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             authorization_id, tenant_id, request.agent_id,
-            request.action, request.resource,
+            request.action, request.purpose, request.resource,
             resource_digest(request.resource),
             request.jurisdiction, request.risk_level, decision,
             approval_id, policy_version, request_digest,
@@ -478,6 +536,7 @@ def approval_response(row):
         "tenant_id": row["tenant_id"],
         "agent_id": row["agent_id"],
         "action": row["action"],
+        "purpose": row["purpose"],
         "resource_hash": row["resource_hash"],
         "request_digest": row["request_digest"],
         "action_arguments": json.loads(row["action_arguments_json"]),
@@ -492,7 +551,19 @@ def approval_response(row):
     }
 
 
-async def evaluate_current_policy(row):
+def canonical_permission_snapshot(permissions):
+    """Stable representation used to detect permission changes across policy evaluation."""
+    return json.dumps(
+        sorted(
+            permissions,
+            key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")),
+        ),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def evaluate_current_policy(row, permissions=None):
     resource = row["resource"]
 
     # Old records created before the resource migration cannot be
@@ -517,14 +588,15 @@ async def evaluate_current_policy(row):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
+            "purpose": row["purpose"],
             "action_arguments": json.loads(row["action_arguments_json"]),
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": permissions if permissions is not None else permissions_for_tenant(row["tenant_id"], row["agent_id"]),
         }
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.post(
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
+            response = client.post(
                 f"{OPA_URL}/v1/data/trust/action_decision",
                 json=policy_input
             )
@@ -562,7 +634,7 @@ async def evaluate_current_policy(row):
 
 
 @router.post("/v1/authorize")
-async def authorize_action(
+def authorize_action(
     request: ActionRequest,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
@@ -580,14 +652,15 @@ async def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
+            "purpose": request.purpose,
             "action_arguments": request.action_arguments,
-            "permissions": ACTION_PERMISSIONS,
+            "permissions": permissions_for_tenant(tenant_id, request.agent_id),
         }
     }
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.post(
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
+            response = client.post(
                 f"{OPA_URL}/v1/data/trust/action_decision",
                 json=policy_input
             )
@@ -619,7 +692,7 @@ async def authorize_action(
     request_digest = action_request_digest(
         tenant_id, request.agent_id, request.action, request.resource,
         request.jurisdiction, request.risk_level, result["policy_version"],
-        action_arguments_json,
+        action_arguments_json, request.purpose,
     )
 
     if (
@@ -673,13 +746,14 @@ async def authorize_action(
         "reasons": reasons,
         "tenant_id": tenant_id,
         "policy_version": result["policy_version"],
+        "purpose": request.purpose,
         "request_digest": request_digest,
         "action_executed": False,
     }
 
 
 @router.get("/v1/approvals/{approval_id}")
-async def get_approval(
+def get_approval(
     approval_id: str,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     x_approver_key: str | None = Header(default=None, alias="X-Approver-Key")
@@ -712,7 +786,7 @@ async def get_approval(
 
 
 @router.post("/v1/approvals/{approval_id}/decision")
-async def decide_approval(
+def decide_approval(
     approval_id: str,
     request: ApprovalDecisionRequest,
     x_approver_key: str | None = Header(
@@ -726,6 +800,52 @@ async def decide_approval(
     try:
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
+
+            existing_approval = db.execute("""
+                SELECT status FROM approvals
+                WHERE approval_id = ? AND tenant_id = ?
+            """, (approval_id, tenant_id)).fetchone()
+            if existing_approval is None:
+                raise HTTPException(
+                    status_code=404, detail="Approval not found."
+                )
+            if existing_approval["status"] != "pending":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Approval has already been decided."
+                )
+
+            # Approval is only meaningful while its linked authorization is
+            # still live. Check expiry inside the same write transaction as
+            # the decision so an approver cannot approve a stale request.
+            linked_authorization = db.execute("""
+                SELECT expires_at FROM action_authorizations
+                WHERE approval_id = ? AND tenant_id = ?
+            """, (approval_id, tenant_id)).fetchone()
+            if linked_authorization is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Linked authorization is unavailable. Approval blocked."
+                )
+            try:
+                authorization_expiry = datetime.fromisoformat(
+                    linked_authorization["expires_at"]
+                )
+                if authorization_expiry.tzinfo is None:
+                    authorization_expiry = authorization_expiry.replace(
+                        tzinfo=timezone.utc
+                    )
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Linked authorization expiry is invalid. Approval blocked."
+                )
+            if datetime.now(timezone.utc) >= authorization_expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired. Approval decision rejected."
+                )
+
             cursor = db.execute("""
                 UPDATE approvals
                 SET status = ?, decided_at = ?, decided_by = ?
@@ -787,7 +907,7 @@ async def decide_approval(
 
 
 @router.post("/v1/execute/{authorization_id}")
-async def execute_authorized_action(
+def execute_authorized_action(
     authorization_id: str,
     request: ExecutionRequest | None = None,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
@@ -825,7 +945,7 @@ async def execute_authorized_action(
         tenant_id, authorization["agent_id"], authorization["action"],
         authorization["resource"], authorization["jurisdiction"],
         authorization["risk_level"], authorization["policy_version"],
-        action_arguments_json,
+        action_arguments_json, authorization["purpose"],
     )
     if (
         not secrets.compare_digest(action_arguments_json, stored_arguments_json)
@@ -887,6 +1007,7 @@ async def execute_authorized_action(
             or approval["resource_hash"] != authorization["resource_hash"]
             or approval["risk_level"] != authorization["risk_level"]
             or approval["jurisdiction"] != authorization["jurisdiction"]
+            or approval["purpose"] != authorization["purpose"]
             or approval["request_digest"] != authorization["request_digest"]
             or approval["action_arguments_json"] != authorization["action_arguments_json"]
         ):
@@ -899,38 +1020,20 @@ async def execute_authorized_action(
             status_code=403, detail="Required approval is missing."
         )
 
-    # Re-evaluate the exact stored request against the current policy.
-    current_policy = await evaluate_current_policy(authorization)
-
-    if current_policy["policy_version"] != authorization["policy_version"]:
-        raise HTTPException(
-            status_code=403,
-            detail="Policy version changed. Reauthorize this action."
-        )
-
-    if current_policy["decision"] == "deny":
-        raise HTTPException(
-            status_code=403,
-            detail="Current policy denies this action. Execution blocked."
-        )
-
-    if current_policy["decision"] == "require_approval":
-        if approval is None or approval["status"] != "approved":
-            raise HTTPException(
-                status_code=403,
-                detail="Current policy requires human approval."
-            )
-        if approval["policy_version"] != current_policy["policy_version"]:
-            raise HTTPException(
-                status_code=403,
-                detail="Approval policy version is outdated. Execution blocked."
-            )
-
-    if authorization["action"] != "send_email":
+    try:
+        action_adapter = get_action_adapter(authorization["action"])
+    except AdapterExecutionError as exc:
         raise HTTPException(
             status_code=422,
             detail="No execution adapter is configured for this action."
-        )
+        ) from exc
+
+    # Evaluate OPA before taking the database write lock. OPA is an external
+    # network dependency and must never run while a transaction lock is
+    # held: another request on this request path could otherwise stall other requests
+    # while waiting for that same lock.
+    permissions_snapshot = permissions_for_tenant(tenant_id, authorization["agent_id"])
+    current_policy = evaluate_current_policy(authorization, permissions_snapshot)
 
     execution_id = str(uuid.uuid4())
     created_at = utc_now()
@@ -938,6 +1041,14 @@ async def execute_authorized_action(
     try:
         with get_database() as db:
             db.execute("BEGIN IMMEDIATE")
+
+            # Authorization may expire while waiting for the shared write
+            # lock; enforce expiry again at the execution linearization point.
+            if datetime.now(timezone.utc) >= expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired."
+                )
 
             # Revalidate agent identity while holding the same SQLite write
             # reservation used to create the execution record. Agent rotation
@@ -963,6 +1074,53 @@ async def execute_authorized_action(
                     detail="Agent credential is no longer valid. Execution blocked."
                 )
 
+            # Policy evaluation ran before acquiring the transaction lock.
+            # Compare the permission snapshot under the lock so a concurrent
+            # grant/revocation cannot slip between policy evaluation and the
+            # execution reservation. Permission mutations use this same lock.
+            current_permissions = permissions_for_tenant(tenant_id, authorization["agent_id"])
+            if not secrets.compare_digest(
+                canonical_permission_snapshot(permissions_snapshot),
+                canonical_permission_snapshot(current_permissions),
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Action permissions changed during policy evaluation. Reauthorize this action."
+                )
+
+            # OPA may take several seconds. Recheck expiry after that await and
+            # at the execution linearization point, before reserving execution.
+            if datetime.now(timezone.utc) >= expiry:
+                raise HTTPException(
+                    status_code=410,
+                    detail="Authorization expired."
+                )
+
+            if current_policy["policy_version"] != authorization["policy_version"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Policy version changed. Reauthorize this action."
+                )
+
+            if current_policy["decision"] == "deny":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Current policy denies this action. Execution blocked."
+                )
+
+            if current_policy["decision"] == "require_approval":
+                if approval is None or approval["status"] != "approved":
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Current policy requires human approval."
+                    )
+                if approval["policy_version"] != current_policy["policy_version"]:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Approval policy version is outdated. Execution blocked."
+                    )
+
+            resume_pending = False
             existing = db.execute("""
                 SELECT * FROM action_executions
                 WHERE authorization_id = ?
@@ -982,51 +1140,91 @@ async def execute_authorized_action(
                         "result": json.loads(existing["result_json"]),
                         "replayed": True,
                     }
-                raise HTTPException(
-                    status_code=409,
-                    detail="Execution already started; duplicate execution blocked."
+                if existing["status"] == "started":
+                    outbox = db.execute("""
+                        SELECT status FROM execution_outbox
+                        WHERE execution_id = ? AND tenant_id = ?
+                    """, (existing["execution_id"], tenant_id)).fetchone()
+                    if outbox is not None and outbox["status"] == "pending":
+                        # Safe to resume: the durable record proves dispatch
+                        # has not begun. Identity, digest, expiry, policy and
+                        # approval have all been revalidated above.
+                        execution_id = existing["execution_id"]
+                        resume_pending = True
+                    else:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Execution is already leased, dispatching, uncertain, or terminal; duplicate execution blocked."
+                        )
+                else:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Execution already has a terminal non-success state."
+                    )
+
+            if resume_pending:
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_dispatch_resume_attempted', ?, ?)
+                """, (
+                    execution_id, authorization_id, tenant_id, created_at,
+                    json.dumps({"request_digest": authorization["request_digest"]}),
+                ))
+                append_audit_event(
+                    db, "action.execution_dispatch_resume_attempted", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "authorization_id": authorization_id,
+                     "request_digest": authorization["request_digest"]},
+                    created_at,
                 )
+            else:
+                key_used = db.execute("""
+                    SELECT execution_id FROM action_executions
+                    WHERE tenant_id = ? AND idempotency_key = ?
+                """, (tenant_id, idempotency_key)).fetchone()
 
-            key_used = db.execute("""
-                SELECT execution_id FROM action_executions
-                WHERE tenant_id = ? AND idempotency_key = ?
-            """, (tenant_id, idempotency_key)).fetchone()
+                if key_used is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency key has already been used."
+                    )
 
-            if key_used is not None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Idempotency key has already been used."
-                )
-
-            db.execute("""
-                INSERT INTO action_executions (
+                db.execute("""
+                    INSERT INTO action_executions (
+                        execution_id, authorization_id, tenant_id,
+                        idempotency_key, status, created_at
+                    )
+                    VALUES (?, ?, ?, ?, 'started', ?)
+                """, (
                     execution_id, authorization_id, tenant_id,
-                    idempotency_key, status, created_at
-                )
-                VALUES (?, ?, ?, ?, 'started', ?)
-            """, (
-                execution_id, authorization_id, tenant_id,
-                idempotency_key, created_at
-            ))
+                    idempotency_key, created_at
+                ))
 
-            db.execute("""
-                INSERT INTO execution_events (
-                    execution_id, authorization_id, tenant_id,
-                    event_type, timestamp, details_json
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_started', ?, ?)
+                """, (
+                    execution_id, authorization_id, tenant_id, created_at,
+                    json.dumps({"request_digest": authorization["request_digest"]}),
+                ))
+                enqueue_execution(
+                    db, execution_id, tenant_id, idempotency_key, created_at
                 )
-                VALUES (?, ?, ?, 'execution_started', ?, ?)
-            """, (
-                execution_id, authorization_id, tenant_id, created_at,
-                json.dumps({"request_digest": authorization["request_digest"]}),
-            ))
-            append_audit_event(
-                db, "action.execution_started", tenant_id,
-                authorization["agent_id"],
-                {"execution_id": execution_id,
-                 "authorization_id": authorization_id,
-                 "request_digest": authorization["request_digest"]},
-                created_at,
-            )
+                append_audit_event(
+                    db, "action.execution_started", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "authorization_id": authorization_id,
+                     "request_digest": authorization["request_digest"]},
+                    created_at,
+                )
 
     except HTTPException:
         raise
@@ -1037,14 +1235,106 @@ async def execute_authorized_action(
             status_code=503, detail="Execution storage unavailable."
         )
 
-    # Safe MVP executor: simulation only. No email is sent.
-    result = {
-        "mode": "simulation",
-        "action": authorization["action"],
-        "accepted": True,
-        "side_effect_performed": False,
-        "message": "Simulation completed. No email was sent.",
-    }
+    # Adapter execution happens only after the gateway has reserved the
+    # authorization/idempotency tuple and revalidated current policy and approval.
+    adapter_context = ActionExecutionContext(
+        tenant_id=tenant_id,
+        agent_id=authorization["agent_id"],
+        execution_id=execution_id,
+        action=authorization["action"],
+        resource=authorization["resource"],
+        jurisdiction=authorization["jurisdiction"],
+        risk_level=authorization["risk_level"],
+        action_arguments=json.loads(stored_arguments_json),
+        idempotency_key=idempotency_key,
+        request_digest=authorization["request_digest"],
+    )
+    try:
+        outbox_lease = claim_pending_execution(
+            owner=f"gateway:{execution_id}", execution_id=execution_id
+        )
+        dispatch_started = (
+            outbox_lease is not None
+            and mark_dispatching(
+                outbox_lease["outbox_id"], outbox_lease["lease_token"]
+            )
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Execution was reserved but durable dispatch storage is unavailable.",
+        ) from exc
+    if not dispatch_started:
+        raise HTTPException(
+            status_code=409,
+            detail="Execution has already been claimed for dispatch; duplicate execution blocked.",
+        )
+
+    try:
+        result = action_adapter.execute(adapter_context)
+        if not isinstance(result, dict):
+            raise RuntimeError("adapter returned an invalid result")
+    except Exception as exc:
+        # An adapter exception is ambiguous by default: the provider may have
+        # accepted the side effect before the connection/process failed. Never
+        # convert that uncertainty into "failed", because doing so could invite
+        # an unsafe retry. Keep the durable reservation in "started" and append
+        # an explicit outcome-unknown event. Reconciliation is a separate,
+        # operator-controlled workflow and is not implemented yet.
+        unknown_at = utc_now()
+        try:
+            with get_database() as db:
+                db.execute("""
+                    INSERT INTO execution_events (
+                        execution_id, authorization_id, tenant_id,
+                        event_type, timestamp, details_json
+                    )
+                    VALUES (?, ?, ?, 'execution_outcome_unknown', ?, ?)
+                """, (
+                    execution_id, authorization_id, tenant_id, unknown_at,
+                    json.dumps({"reason_code": "adapter_result_unconfirmed"})
+                ))
+                append_audit_event(
+                    db, "action.execution_outcome_unknown", tenant_id,
+                    authorization["agent_id"],
+                    {
+                        "execution_id": execution_id,
+                        "authorization_id": authorization_id,
+                        "request_digest": authorization["request_digest"],
+                        "reason_code": "adapter_result_unconfirmed",
+                    },
+                    unknown_at,
+                )
+                db.execute("""
+                    UPDATE execution_outbox
+                    SET status='uncertain',
+                        last_error_code='adapter_result_unconfirmed',
+                        updated_at=?, lease_owner=NULL, lease_token=NULL,
+                        lease_expires_at=NULL
+                    WHERE execution_id=? AND tenant_id=?
+                      AND status='dispatching' AND lease_token=?
+                """, (
+                    unknown_at, execution_id, tenant_id,
+                    outbox_lease["lease_token"],
+                ))
+                append_audit_event(
+                    db, "action.outbox_uncertain", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "outbox_id": outbox_lease["outbox_id"],
+                     "reason_code": "adapter_result_unconfirmed"},
+                    unknown_at,
+                )
+        except sqlite3.Error as storage_exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Execution outcome is unknown and its uncertainty could not be recorded.",
+            ) from storage_exc
+        raise HTTPException(
+            status_code=502,
+            detail="Execution outcome is unknown. The execution remains blocked from retry pending reconciliation.",
+        ) from exc
+
     completed_at = utc_now()
 
     try:
@@ -1070,13 +1360,37 @@ async def execute_authorized_action(
                     "request_digest": authorization["request_digest"],
                 })
             ))
+            provider_reference = result.get("provider_reference")
+            if not isinstance(provider_reference, str) or not re.fullmatch(r"[A-Za-z0-9:._-]{1,256}", provider_reference):
+                provider_reference = None
+            outbox_completed = db.execute("""
+                UPDATE execution_outbox
+                SET status='succeeded', provider_reference=?,
+                    completed_at=?, updated_at=?, lease_owner=NULL,
+                    lease_token=NULL, lease_expires_at=NULL
+                WHERE execution_id=? AND tenant_id=?
+                  AND status='dispatching' AND lease_token=?
+            """, (
+                provider_reference, completed_at, completed_at,
+                execution_id, tenant_id, outbox_lease["lease_token"],
+            ))
+            if outbox_completed.rowcount != 1:
+                raise sqlite3.IntegrityError("Execution outbox lease was lost before completion")
+            append_audit_event(
+                db, "action.outbox_succeeded", tenant_id,
+                authorization["agent_id"],
+                {"execution_id": execution_id,
+                 "outbox_id": outbox_lease["outbox_id"],
+                 "provider_reference_present": bool(provider_reference)},
+                completed_at,
+            )
             append_audit_event(
                 db, "action.execution_succeeded", tenant_id,
                 authorization["agent_id"],
                 {"execution_id": execution_id,
                  "authorization_id": authorization_id,
                  "request_digest": authorization["request_digest"],
-                 "mode": "simulation", "side_effect_performed": False},
+                 "mode": result.get("mode", "adapter"), "side_effect_performed": bool(result.get("side_effect_performed", False))},
                 completed_at,
             )
     except sqlite3.Error:
@@ -1092,4 +1406,69 @@ async def execute_authorized_action(
         "execution_status": "succeeded",
         "result": result,
         "replayed": False,
+    }
+
+
+@router.get("/v1/executions/{execution_id}")
+def get_execution_status(
+    execution_id: str,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+):
+    """Return tenant-scoped execution metadata without exposing action payloads."""
+    tenant_id = authenticate_tenant(x_api_key)
+    try:
+        with get_database() as db:
+            execution = db.execute("""
+                SELECT e.execution_id, e.authorization_id, e.status,
+                       e.created_at, e.completed_at,
+                       a.agent_id, a.action, a.request_digest
+                FROM action_executions e
+                JOIN action_authorizations a
+                  ON a.authorization_id = e.authorization_id
+                 AND a.tenant_id = e.tenant_id
+                WHERE e.execution_id = ? AND e.tenant_id = ?
+            """, (execution_id, tenant_id)).fetchone()
+            if execution is None:
+                raise HTTPException(status_code=404, detail="Execution not found.")
+            events = db.execute("""
+                SELECT event_type, timestamp
+                FROM execution_events
+                WHERE execution_id = ? AND tenant_id = ?
+                ORDER BY event_id ASC
+            """, (execution_id, tenant_id)).fetchall()
+            delivery = db.execute("""
+                SELECT status, attempt_count, provider_reference, outcome_evidence_id
+                FROM execution_outbox
+                WHERE execution_id = ? AND tenant_id = ?
+            """, (execution_id, tenant_id)).fetchone()
+    except HTTPException:
+        raise
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503, detail="Execution status storage unavailable."
+        ) from exc
+
+    return {
+        "execution_id": execution["execution_id"],
+        "authorization_id": execution["authorization_id"],
+        "agent_id": execution["agent_id"],
+        "action": execution["action"],
+        "request_digest": execution["request_digest"],
+        "status": execution["status"],
+        "created_at": execution["created_at"],
+        "completed_at": execution["completed_at"],
+        "result_recorded": execution["status"] in {"succeeded", "failed"},
+        "delivery": (
+            {
+                "status": delivery["status"],
+                "attempt_count": delivery["attempt_count"],
+                "provider_reference_present": bool(delivery["provider_reference"]),
+                "reconciliation_evidence_present": bool(delivery["outcome_evidence_id"]),
+            }
+            if delivery else None
+        ),
+        "events": [
+            {"event_type": event["event_type"], "timestamp": event["timestamp"]}
+            for event in events
+        ],
     }

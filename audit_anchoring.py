@@ -52,7 +52,8 @@ def _require_anchor_config():
 
 
 def _load_public_key():
-    _require_anchor_config()
+    if not ANCHOR_PUBLIC_KEY_FILE or not Path(ANCHOR_PUBLIC_KEY_FILE).is_file():
+        raise AnchorConfigurationError("Anchor public key file is unavailable")
     try:
         key = serialization.load_pem_public_key(
             Path(ANCHOR_PUBLIC_KEY_FILE).read_bytes()
@@ -97,6 +98,12 @@ def build_checkpoint():
             raise AnchorVerificationError(
                 "Local audit chain is not valid: " + verified["reason"]
             )
+        event_count = int(verified["event_count"])
+        if event_count <= 0:
+            raise AnchorVerificationError(
+                "Refusing to anchor an empty audit chain; record at least one "
+                "verified audit event before creating an external checkpoint"
+            )
         previous = db.execute("""
             SELECT anchor_id, checkpoint_hash, sequence_number
             FROM audit_anchor_receipts
@@ -110,7 +117,7 @@ def build_checkpoint():
         checkpoint = {
             "format": "sovereign-audit-checkpoint-v1",
             "ledger_id": LEDGER_ID,
-            "sequence_number": verified["event_count"],
+            "sequence_number": event_count,
             "head_hash": verified["head_hash"],
             "previous_anchor_id": previous["anchor_id"] if previous else None,
             "previous_checkpoint_hash": (

@@ -8,6 +8,8 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from gateway_database import connect_gateway_db, postgres_enabled
+from audit_integrity import append_audit_event
+from postgres_audit_integrity import append_postgres_audit_event
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +23,7 @@ DB_PATH = os.getenv(
 
 MASTER_ADMIN_KEY = os.getenv("MASTER_ADMIN_KEY", "")
 GATEWAY_PROVISIONING_KEY = os.getenv("GATEWAY_PROVISIONING_KEY", "")
+CREDENTIAL_HASH_PEPPER = os.getenv("CREDENTIAL_HASH_PEPPER", "")
 
 
 def now_utc():
@@ -30,8 +33,20 @@ def now_utc():
 def get_db():
     return connect_gateway_db(path=DB_PATH, timeout=10)
 
+ 
+def append_control_plane_audit(db, event_type, tenant_id, actor_id, payload, timestamp):
+    append_event = append_postgres_audit_event if postgres_enabled() else append_audit_event
+    append_event(db, event_type, tenant_id, actor_id, payload, timestamp)
+
 
 def digest(value):
+    if not CREDENTIAL_HASH_PEPPER:
+        raise HTTPException(status_code=503, detail="Credential hashing key is not configured.")
+    return hmac.new(CREDENTIAL_HASH_PEPPER.encode("utf-8"), value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def legacy_digest(value):
+    """Verify credentials created before keyed hashing during lazy migration."""
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
@@ -56,6 +71,14 @@ def initialize_control_plane():
             if {row["table_name"] for row in rows} != required:
                 raise RuntimeError(
                     "PostgreSQL tenant control-plane schema is incomplete; apply reviewed migrations"
+                )
+            permission_columns = db.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'action_permissions'"
+            ).fetchall()
+            if "purpose" not in {row["column_name"] for row in permission_columns}:
+                raise RuntimeError(
+                    "PostgreSQL action permission purpose schema is missing; apply migration 005"
                 )
         finally:
             db.close()
@@ -121,6 +144,7 @@ def initialize_control_plane():
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
                 resource TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
                 allow_high_risk INTEGER NOT NULL DEFAULT 0
                     CHECK(allow_high_risk IN (0, 1)),
                 status TEXT NOT NULL
@@ -135,6 +159,12 @@ def initialize_control_plane():
                 )
             )
         """)
+
+        permission_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(action_permissions)").fetchall()
+        }
+        if "purpose" not in permission_columns:
+            db.execute("ALTER TABLE action_permissions ADD COLUMN purpose TEXT NOT NULL DEFAULT ''")
 
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_permissions_tenant
@@ -167,6 +197,7 @@ class PermissionCreateRequest(BaseModel):
     agent_id: str = Field(min_length=1, max_length=128)
     action: str = Field(min_length=1, max_length=128)
     resource: str = Field(min_length=1, max_length=512)
+    purpose: str = Field(default="", max_length=256)
     allow_high_risk: bool = False
 
 
@@ -195,16 +226,18 @@ def authenticate_tenant(api_key):
         )
 
     key_hash = digest(api_key)
-
+    old_hash = legacy_digest(api_key)
     try:
         with get_db() as db:
             row = db.execute("""
-                SELECT k.tenant_id, t.status AS tenant_status
+                SELECT k.key_id, k.key_hash, k.tenant_id, t.status AS tenant_status
                 FROM tenant_api_keys k
                 JOIN tenants t ON t.tenant_id = k.tenant_id
-                WHERE k.key_hash = ?
-                  AND k.status = 'active'
-            """, (key_hash,)).fetchone()
+                WHERE k.key_hash IN (?, ?) AND k.status = 'active'
+                ORDER BY CASE WHEN k.key_hash = ? THEN 0 ELSE 1 END LIMIT 1
+            """, (key_hash, old_hash, key_hash)).fetchone()
+            if row is not None and row["key_hash"] == old_hash:
+                db.execute("UPDATE tenant_api_keys SET key_hash = ? WHERE key_id = ? AND key_hash = ? AND status = 'active'", (key_hash, row["key_id"], old_hash))
     except sqlite3.Error as exc:
         raise HTTPException(
             status_code=503,
@@ -227,16 +260,20 @@ def authenticate_approver(api_key):
             detail="Approver credential required.",
         )
 
+    key_hash = digest(api_key)
+    old_hash = legacy_digest(api_key)
     try:
         with get_db() as db:
             row = db.execute("""
-                SELECT k.tenant_id, k.approver_id,
+                SELECT k.key_id, k.key_hash, k.tenant_id, k.approver_id,
                        t.status AS tenant_status
                 FROM tenant_approver_keys k
                 JOIN tenants t ON t.tenant_id = k.tenant_id
-                WHERE k.key_hash = ?
-                  AND k.status = 'active'
-            """, (digest(api_key),)).fetchone()
+                WHERE k.key_hash IN (?, ?) AND k.status = 'active'
+                ORDER BY CASE WHEN k.key_hash = ? THEN 0 ELSE 1 END LIMIT 1
+            """, (key_hash, old_hash, key_hash)).fetchone()
+            if row is not None and row["key_hash"] == old_hash:
+                db.execute("UPDATE tenant_approver_keys SET key_hash = ? WHERE key_id = ? AND key_hash = ? AND status = 'active'", (key_hash, row["key_id"], old_hash))
     except sqlite3.Error as exc:
         raise HTTPException(
             status_code=503,
@@ -256,7 +293,7 @@ def get_action_permissions(tenant_id):
     with get_db() as db:
         rows = db.execute("""
             SELECT tenant_id, agent_id, action, resource,
-                   allow_high_risk
+                   purpose, allow_high_risk
             FROM action_permissions
             WHERE tenant_id = ? AND status = 'active'
         """, (tenant_id,)).fetchall()
@@ -267,10 +304,21 @@ def get_action_permissions(tenant_id):
             "agent_id": row["agent_id"],
             "action": row["action"],
             "resource": row["resource"],
+            "purpose": row["purpose"],
             "allow_high_risk": bool(row["allow_high_risk"]),
         }
         for row in rows
     ]
+
+
+def tenant_is_managed(tenant_id):
+    """Return whether a tenant is present in the authoritative control plane."""
+    with get_db() as db:
+        row = db.execute(
+            "SELECT 1 FROM tenants WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchone()
+    return row is not None
 
 
 def require_tenant_agent(db, tenant_id, agent_id):
@@ -469,17 +517,19 @@ def create_permission(
 
     try:
         with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
             require_tenant_agent(db, tenant_id, request.agent_id)
 
             db.execute("""
                 INSERT INTO action_permissions (
                     permission_id, tenant_id, agent_id,
-                    action, resource, allow_high_risk,
+                    action, resource, purpose, allow_high_risk,
                     status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                 ON CONFLICT(tenant_id, agent_id, action, resource)
                 DO UPDATE SET
+                    purpose = excluded.purpose,
                     allow_high_risk = excluded.allow_high_risk,
                     status = 'active',
                     updated_at = excluded.updated_at
@@ -489,6 +539,7 @@ def create_permission(
                 request.agent_id,
                 request.action,
                 request.resource,
+                request.purpose,
                 int(request.allow_high_risk),
                 timestamp,
                 timestamp,
@@ -496,7 +547,7 @@ def create_permission(
 
             row = db.execute("""
                 SELECT permission_id, tenant_id, agent_id,
-                       action, resource, allow_high_risk,
+                       action, resource, purpose, allow_high_risk,
                        status, created_at, updated_at
                 FROM action_permissions
                 WHERE tenant_id = ? AND agent_id = ?
@@ -507,6 +558,21 @@ def create_permission(
                 request.action,
                 request.resource,
             )).fetchone()
+            append_control_plane_audit(
+                db,
+                "action_permission.granted_or_updated",
+                tenant_id,
+                tenant_id,
+                {
+                    "permission_id": row["permission_id"],
+                    "agent_id": request.agent_id,
+                    "action": request.action,
+                    "resource_hash": digest(request.resource),
+                    "purpose_ref": digest(request.purpose),
+                    "allow_high_risk": bool(row["allow_high_risk"]),
+                },
+                timestamp,
+            )
 
     except HTTPException:
         raise
@@ -535,7 +601,7 @@ def list_permissions(
 
     with get_db() as db:
         rows = db.execute("""
-            SELECT permission_id, agent_id, action, resource,
+            SELECT permission_id, agent_id, action, resource, purpose,
                    allow_high_risk, status, created_at, updated_at
             FROM action_permissions
             WHERE tenant_id = ?
@@ -563,22 +629,77 @@ def revoke_permission(
 ):
     tenant_id = authenticate_tenant(x_api_key)
 
+    timestamp = now_utc()
     with get_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        permission = db.execute("""
+            SELECT agent_id, action, resource, purpose, allow_high_risk
+            FROM action_permissions
+            WHERE permission_id = ? AND tenant_id = ? AND status = 'active'
+        """, (permission_id, tenant_id)).fetchone()
+        if permission is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Active permission not found.",
+            )
+
         cursor = db.execute("""
             UPDATE action_permissions
             SET status = 'revoked', updated_at = ?
             WHERE permission_id = ? AND tenant_id = ?
               AND status = 'active'
         """, (
-            now_utc(),
+            timestamp,
             permission_id,
             tenant_id,
         ))
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Permission changed during revocation.",
+            )
 
-    if cursor.rowcount != 1:
-        raise HTTPException(
-            status_code=404,
-            detail="Active permission not found.",
+        # Permanently revoke delegations derived from this permission. A later
+        # re-grant/upsert must never resurrect an old delegation implicitly.
+        delegated_rows = db.execute("""
+            SELECT delegation_id, delegator_agent_id, delegate_agent_id
+            FROM agent_delegations
+            WHERE tenant_id = ? AND source_permission_id = ? AND status = 'active'
+        """, (tenant_id, permission_id)).fetchall()
+        db.execute("""
+            UPDATE agent_delegations
+            SET status = 'revoked', revoked_at = ?
+            WHERE tenant_id = ? AND source_permission_id = ? AND status = 'active'
+        """, (timestamp, tenant_id, permission_id))
+        for delegation in delegated_rows:
+            append_control_plane_audit(
+                db,
+                "agent_delegation.revoked_source_permission",
+                tenant_id,
+                tenant_id,
+                {
+                    "delegation_id": delegation["delegation_id"],
+                    "source_permission_id": permission_id,
+                    "delegator_agent_id": delegation["delegator_agent_id"],
+                    "delegate_agent_id": delegation["delegate_agent_id"],
+                },
+                timestamp,
+            )
+
+        append_control_plane_audit(
+            db,
+            "action_permission.revoked",
+            tenant_id,
+            tenant_id,
+            {
+                "permission_id": permission_id,
+                "agent_id": permission["agent_id"],
+                "action": permission["action"],
+                "resource_hash": digest(permission["resource"]),
+                "purpose_ref": digest(permission["purpose"]),
+                "allow_high_risk": bool(permission["allow_high_risk"]),
+            },
+            timestamp,
         )
 
     return {

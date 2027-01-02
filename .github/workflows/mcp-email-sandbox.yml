@@ -5,12 +5,15 @@ on:
     branches:
       - mission-019-mcp-email-sandbox
       - mission-020-mcp-payload-bound-demo
+      - mission-021-render-staging-infrastructure
   pull_request:
     paths:
       - "examples/mcp-email-sandbox/**"
       - "examples/mcp_email_sandbox/**"
       - "tests/test_mcp_email_sandbox_store.py"
       - "tests/test_mcp_gateway_e2e.py"
+      - "examples/model-agent/**"
+      - "tests/test_model_agent_contract.py"
       - ".github/workflows/mcp-email-sandbox.yml"
   workflow_dispatch:
 
@@ -24,10 +27,12 @@ jobs:
           python-version: "3.12"
       - name: Install MCP adapter dependencies
         run: python -m pip install -r examples/mcp-email-sandbox/requirements.txt
-      - name: Compile adapter
-        run: python -m py_compile examples/mcp-email-sandbox/server.py examples/mcp-email-sandbox/sandbox_store.py
+      - name: Compile adapters
+        run: python -m py_compile examples/mcp-email-sandbox/server.py examples/mcp-email-sandbox/sandbox_store.py examples/model-agent/agent.py
       - name: Test sandbox idempotency and approval payload binding
         run: python -m unittest discover -s tests -p 'test_mcp_email_sandbox_store.py' -v
+      - name: Test constrained model-agent contract
+        run: python -m unittest discover -s tests -p 'test_model_agent_contract.py' -v
       - name: Start disposable gateway and OPA stack
         run: docker compose up -d --build
       - name: Verify allow, deny, approval, replay and revocation end to end

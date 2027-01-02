@@ -1,6 +1,9 @@
 """Live PostgreSQL integration checks for the shared gateway DB adapter and API."""
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
 import hashlib
 import os
+import threading
 import unittest
 import uuid
 from unittest.mock import patch
@@ -8,7 +11,18 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from gateway_database import connect_gateway_db, postgres_enabled
-from postgres_audit_integrity import verify_postgres_audit_chain
+from postgres_audit_integrity import record_postgres_audit_event, verify_postgres_audit_chain
+
+
+
+def _append_process_audit_event(item):
+    index, tenant_id = item
+    return record_postgres_audit_event(
+        "integration.concurrent_process_append",
+        tenant_id,
+        "multiprocess-concurrency-test",
+        {"worker": index},
+    )["event_seq"]
 
 
 class FakePolicyResponse:
@@ -30,13 +44,13 @@ class FakePolicyClient:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def __aenter__(self):
+    def __enter__(self):
         return self
 
-    async def __aexit__(self, exc_type, exc, traceback):
+    def __exit__(self, exc_type, exc, traceback):
         return False
 
-    async def post(self, *args, **kwargs):
+    def post(self, *args, **kwargs):
         return FakePolicyResponse()
 
 
@@ -61,6 +75,56 @@ class LivePostgresAdapterTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
+
+    def test_bounded_concurrent_connections(self):
+        barrier = threading.Barrier(8)
+
+        def probe(_):
+            db = connect_gateway_db(timeout=5)
+            try:
+                barrier.wait(timeout=8)
+                row = db.execute(
+                    "SELECT pg_backend_pid() AS backend_pid, 1 AS probe"
+                ).fetchone()
+                return row["backend_pid"], row["probe"]
+            finally:
+                db.close()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(probe, range(8)))
+
+        self.assertEqual(len(results), 8)
+        self.assertTrue(all(probe == 1 for _, probe in results))
+        self.assertEqual(len({pid for pid, _ in results}), 8)
+
+    def test_concurrent_audit_appends_serialize_chain_head(self):
+        """Concurrent writers must get unique contiguous sequence numbers."""
+        before = verify_postgres_audit_chain()
+        self.assertTrue(before["valid"], before)
+        baseline = before["event_count"]
+        barrier = threading.Barrier(8)
+        tenant_id = "concurrent-audit-" + uuid.uuid4().hex
+
+        def append(index):
+            barrier.wait(timeout=10)
+            return record_postgres_audit_event(
+                "integration.concurrent_append",
+                tenant_id,
+                "concurrency-test",
+                {"worker": index},
+            )["event_seq"]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            sequences = list(pool.map(append, range(16)))
+
+        expected = set(range(baseline + 1, baseline + 17))
+        self.assertEqual(set(sequences), expected)
+        self.assertEqual(len(set(sequences)), 16)
+
+        after = verify_postgres_audit_chain()
+        self.assertTrue(after["valid"], after)
+        self.assertEqual(after["event_count"], baseline + 16)
+
 
     def test_gateway_schema_tables_exist(self):
         db = connect_gateway_db(timeout=5)
@@ -162,7 +226,7 @@ class LivePostgresAdapterTests(unittest.TestCase):
         # Exercise the real authorization route with a deterministic policy
         # response. The approval, authorization and audit rows must all land
         # in the same configured PostgreSQL backend.
-        with patch("action_authorization.httpx.AsyncClient", FakePolicyClient):
+        with patch("action_authorization.httpx.Client", FakePolicyClient):
             authorization = self.client.post(
                 "/v1/authorize",
                 headers={
@@ -218,6 +282,110 @@ class LivePostgresAdapterTests(unittest.TestCase):
         audit = verify_postgres_audit_chain()
         self.assertTrue(audit["valid"], audit)
         self.assertGreaterEqual(audit["event_count"], 2)
+
+
+    def test_concurrent_tenant_isolation_for_agent_reads_and_revokes(self):
+        suffix = uuid.uuid4().hex[:12]
+        tenant_a = "pg-isolation-a-" + suffix
+        tenant_b = "pg-isolation-b-" + suffix
+        api_a = "tnt_isolation_a_" + uuid.uuid4().hex
+        api_b = "tnt_isolation_b_" + uuid.uuid4().hex
+        agent_id = "isolated-agent-" + suffix
+        timestamp = "2027-01-01T00:00:00+00:00"
+
+        db = connect_gateway_db(timeout=5)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            for tenant_id, display_name, api_key in (
+                (tenant_a, "Concurrent isolation tenant A", api_a),
+                (tenant_b, "Concurrent isolation tenant B", api_b),
+            ):
+                db.execute(
+                    "INSERT INTO tenants (tenant_id, display_name, status, created_at) "
+                    "VALUES (?, ?, 'active', ?)",
+                    (tenant_id, display_name + " " + suffix, timestamp),
+                )
+                db.execute(
+                    "INSERT INTO tenant_api_keys (key_id, tenant_id, key_hash, status, created_at) "
+                    "VALUES (?, ?, ?, 'active', ?)",
+                    (str(uuid.uuid4()), tenant_id, hashlib.sha256(api_key.encode()).hexdigest(), timestamp),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        registered = self.client.post(
+            "/v1/agents",
+            headers={"X-API-Key": api_a},
+            json={
+                "agent_id": agent_id,
+                "display_name": "Tenant A isolated agent",
+                "description": "Concurrent tenant isolation integration test",
+            },
+        )
+        self.assertEqual(registered.status_code, 201, registered.text)
+
+        barrier = threading.Barrier(8)
+
+        def probe(index):
+            barrier.wait(timeout=10)
+            if index % 3 == 0:
+                response = self.client.get(
+                    "/v1/agents", headers={"X-API-Key": api_a}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(
+                    any(item["agent_id"] == agent_id for item in response.json()["agents"])
+                )
+                return "owner-visible"
+            if index % 3 == 1:
+                response = self.client.get(
+                    "/v1/agents", headers={"X-API-Key": api_b}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(
+                    any(item["agent_id"] == agent_id for item in response.json()["agents"])
+                )
+                return "other-tenant-hidden"
+
+            response = self.client.post(
+                f"/v1/agents/{agent_id}/revoke",
+                headers={"X-API-Key": api_b},
+            )
+            self.assertEqual(response.status_code, 404, response.text)
+            return "cross-tenant-revoke-denied"
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(probe, range(8)))
+
+        self.assertEqual(outcomes.count("owner-visible"), 3)
+        self.assertEqual(outcomes.count("other-tenant-hidden"), 3)
+        self.assertEqual(outcomes.count("cross-tenant-revoke-denied"), 2)
+
+
+
+    def test_concurrent_audit_appends_serialize_across_processes(self):
+        """Independent worker processes must serialize on the PostgreSQL chain head."""
+        before = verify_postgres_audit_chain()
+        self.assertTrue(before["valid"], before)
+        baseline = before["event_count"]
+        tenant_id = "multiprocess-audit-" + uuid.uuid4().hex
+        items = [(index, tenant_id) for index in range(12)]
+
+        with ProcessPoolExecutor(
+            max_workers=4,
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as pool:
+            sequences = list(pool.map(_append_process_audit_event, items))
+
+        expected = set(range(baseline + 1, baseline + 13))
+        self.assertEqual(set(sequences), expected)
+        self.assertEqual(len(set(sequences)), 12)
+
+        after = verify_postgres_audit_chain()
+        self.assertTrue(after["valid"], after)
+        self.assertEqual(after["event_count"], baseline + 12)
+
 
 
 if __name__ == "__main__":

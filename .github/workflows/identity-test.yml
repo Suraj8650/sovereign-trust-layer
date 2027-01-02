@@ -7,7 +7,13 @@ env:
 
 on:
   push:
+  pull_request:
+    branches:
+      - mission-021-render-staging-infrastructure
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   agent-identity:
@@ -16,6 +22,13 @@ jobs:
     steps:
       - name: Checkout the exact commit that triggered this workflow
         uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile hosted staging verification runners
+        run: python -m py_compile scripts/staging_adversarial_smoke.py scripts/staging_model_agent_smoke.py scripts/staging_provision_test_tenants.py
 
       - name: Verify branch and required files
         run: |
@@ -344,3 +357,67 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
+
+  hosted-staging-adversarial:
+    if: github.event_name == 'workflow_dispatch'
+    needs: agent-identity
+    concurrency:
+      group: stl-staging-rc1-test-tenants
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install gateway client dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Provision or rotate dedicated staging test tenants
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
+        run: python scripts/staging_provision_test_tenants.py
+
+      - name: Run synthetic adversarial checks against staging
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_INCLUDE_EXPIRY_TEST: ${{ vars.STL_INCLUDE_EXPIRY_TEST || 'false' }}
+        run: python scripts/staging_adversarial_smoke.py
+
+  live-model-agent-staging:
+    if: github.event_name == 'workflow_dispatch' && vars.STL_ENABLE_LIVE_MODEL_AGENT == 'true'
+    needs: hosted-staging-adversarial
+    concurrency:
+      group: stl-staging-rc1-test-tenants
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install gateway client dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Provision or rotate dedicated staging test tenants
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
+        run: python scripts/staging_provision_test_tenants.py
+
+      - name: Run one real provider call through STL staging
+        env:
+          STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+          STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
+          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'gpt-4o-mini' }}
+        run: python scripts/staging_model_agent_smoke.py

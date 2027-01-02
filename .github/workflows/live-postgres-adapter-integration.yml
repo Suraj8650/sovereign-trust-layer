@@ -8,10 +8,16 @@ on:
       - mission-019-postgres-sql-placeholder-safety
       - mission-020-action-digest-binding
       - mission-020-mcp-payload-bound-demo
+      - mission-021-render-staging-infrastructure
+      - mission-022-purpose-bound-authorization
+      - mission-023-delegated-authority
+      - mission-023-opentimestamps-audit-anchor
   pull_request:
     branches:
       - mission-016-postgresql-runtime-conversion
       - mission-018-postgresql-audit-ledger
+      - mission-021-render-staging-infrastructure
+      - mission-023-opentimestamps-audit-anchor
   workflow_dispatch:
 
 permissions:
@@ -44,6 +50,9 @@ jobs:
       TEST_TENANT_API_KEY: ci-tenant-key
       TEST_APPROVER_API_KEY: ci-approver-key
       MASTER_ADMIN_KEY: ci-master-key
+      # Disposable CI-only keys. Never reuse deployed secrets here.
+      CREDENTIAL_HASH_PEPPER: ci-only-credential-hash-pepper
+      AUDIT_PSEUDONYM_KEY: ci-only-audit-pseudonym-key
       OPA_URL: http://localhost:8181
       AUDIT_FILE: /tmp/trust-test/audit.jsonl
     steps:
@@ -54,19 +63,31 @@ jobs:
           cache: "pip"
       - name: Install gateway dependencies
         run: python -m pip install -r requirements.txt
+      - name: Test bounded readiness storage checks and regression contract
+        run: |
+          python -m unittest discover -s tests -p "test_readiness_checks.py" -v
+          python -m unittest discover -s tests -p "test_postgres_readiness_contract.py" -v
       - name: Apply reviewed PostgreSQL gateway schema
         run: |
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/001_gateway_schema.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/002_audit_append_only.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/003_action_digest_binding.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/004_audit_ots_proofs.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/005_purpose_bound_authorization.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/006_delegated_authority.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/007_execution_outbox_provider_credentials.sql
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py tests/test_action_digest_binding.py tests/test_mcp_gateway_e2e.py
+        run: python -m py_compile scripts/apply_staging_migrations.py delegated_authority.py gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_audit_anchoring.py tests/test_audit_ots.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py scripts/staging_adversarial_smoke.py tests/test_multi_instance_gateway_api.py tests/test_action_digest_binding.py tests/test_delegated_authority.py tests/test_mcp_gateway_e2e.py
       - name: Test real PostgreSQL connection, transaction lock and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
         run: python -m unittest discover -s tests -p "test_postgres_audit_integrity.py" -v
+      - name: Test external audit checkpoint anchoring on PostgreSQL
+        run: python -m unittest discover -s tests -p "test_postgres_audit_anchoring.py" -v
+      - name: Test OpenTimestamps audit checkpoint helpers
+        run: python -m unittest discover -s tests -p "test_audit_ots.py" -v
       - name: Test fail-closed PostgreSQL runtime guard
         run: python -m unittest discover -s tests -p "test_postgres_runtime_guard.py" -v
       - name: Start OPA policy engine
@@ -85,8 +106,40 @@ jobs:
           exit 1
       - name: Test full gateway API on PostgreSQL
         run: python -m unittest discover -s tests -p "test_postgres_gateway_api_integration.py" -v
-      - name: Test canonical action digest and approval tamper resistance
+      - name: Start two independent PostgreSQL-backed gateway instances
+        run: |
+          uvicorn main:app --host 127.0.0.1 --port 8001 --log-level warning > /tmp/gateway-multi-a.log 2>&1 &
+          echo $! > /tmp/gateway-multi-a.pid
+          uvicorn main:app --host 127.0.0.1 --port 8002 --log-level warning > /tmp/gateway-multi-b.log 2>&1 &
+          echo $! > /tmp/gateway-multi-b.pid
+      - name: Wait for both gateway instances
+        run: |
+          for port in 8001 8002; do
+            ready=0
+            for i in $(seq 1 45); do
+              if curl -fsS "http://127.0.0.1:$port/ready" >/dev/null; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              cat /tmp/gateway-multi-a.log /tmp/gateway-multi-b.log
+              exit 1
+            fi
+          done
+      - name: Test multi-instance PostgreSQL authorization and execution races
+        run: python tests/test_multi_instance_gateway_api.py
+      - name: Stop multi-instance gateway processes
+        if: always()
+        run: |
+          for pidfile in /tmp/gateway-multi-a.pid /tmp/gateway-multi-b.pid; do
+            if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; fi
+          done
+      - name: Test purpose-scoped authorization, canonical action digest and approval tamper resistance
         run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
+      - name: Test bounded non-transitive agent delegation and revocation
+        run: python -m unittest discover -s tests -p "test_delegated_authority.py" -v
       - name: Start PostgreSQL-backed gateway for MCP test
         run: |
           uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning > /tmp/gateway.log 2>&1 &
@@ -104,10 +157,77 @@ jobs:
           python -m venv /tmp/mcp-venv
           /tmp/mcp-venv/bin/pip install -r examples/mcp-email-sandbox/requirements.txt
           /tmp/mcp-venv/bin/python tests/test_mcp_gateway_e2e.py
+      - name: Verify gateway restart recovers PostgreSQL-backed state
+        run: |
+          kill "$(cat /tmp/gateway.pid)" || true
+          sleep 2
+          uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning > /tmp/gateway-restarted.log 2>&1 &
+          echo $! > /tmp/gateway-restarted.pid
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/ready >/tmp/restarted-ready.json; then break; fi
+            sleep 2
+          done
+          python - <<'PY'
+          import json
+          with open("/tmp/restarted-ready.json", encoding="utf-8") as handle:
+              ready = json.load(handle)
+          assert ready["status"] == "ready", ready
+          assert ready["components"]["database_backend"] == "postgresql", ready
+          from gateway_database import connect_gateway_db
+          from postgres_audit_integrity import verify_postgres_audit_chain
+          db = connect_gateway_db(timeout=5)
+          try:
+              tenants = db.execute("SELECT COUNT(*) FROM tenants").fetchone()[0]
+              assert tenants > 0, "tenant records disappeared after gateway restart"
+              audit = verify_postgres_audit_chain(db)
+              assert audit["valid"], audit
+              print(f"Restart recovery passed: tenants={tenants}, audit_events={audit['event_count']}")
+          finally:
+              db.close()
+          PY
+      - name: Rehearse PostgreSQL backup and isolated restore
+        run: |
+          docker run --rm --network host -e PGPASSWORD=trust_test_password -v /tmp:/tmp postgres:16 \
+            pg_dump -h localhost -U trust_test -d trust_test --format=custom --no-owner --no-acl \
+            --file=/tmp/trust-staging.dump
+          docker run --rm --network host -e PGPASSWORD=trust_test_password postgres:16 \
+            createdb -h localhost -U trust_test trust_restore_test
+          docker run --rm --network host -e PGPASSWORD=trust_test_password -v /tmp:/tmp postgres:16 \
+            pg_restore --exit-on-error --no-owner --no-acl -h localhost -U trust_test \
+            -d trust_restore_test /tmp/trust-staging.dump
+          GATEWAY_DATABASE_URL="postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test" python - <<'PY'
+          import os
+          os.environ["GATEWAY_DATABASE_URL"] = "postgresql://trust_test:trust_test_password@localhost:5432/trust_restore_test"
+          from gateway_database import connect_gateway_db
+          from postgres_audit_integrity import verify_postgres_audit_chain
+
+          db = connect_gateway_db(timeout=5)
+          try:
+              required = {
+                  "tenants", "agent_identities", "approvals",
+                  "action_authorizations", "audit_events",
+                  "audit_chain_state", "audit_anchor_receipts",
+              }
+              rows = db.execute(
+                  "SELECT table_name FROM information_schema.tables "
+                  "WHERE table_schema = 'public'"
+              ).fetchall()
+              present = {row["table_name"] for row in rows}
+              assert required.issubset(present), sorted(required - present)
+              tenant_count = db.execute("SELECT COUNT(*) FROM tenants").fetchone()[0]
+              assert tenant_count > 0, "restored tenant records are missing"
+              audit = verify_postgres_audit_chain(db)
+              assert audit["valid"], audit
+              print(f"Isolated restore passed: tenants={tenant_count}, audit_events={audit['event_count']}")
+          finally:
+              db.close()
+          PY
       - name: Stop gateway
         if: always()
         run: |
-          if [ -f /tmp/gateway.pid ]; then kill "$(cat /tmp/gateway.pid)" || true; fi
+          for pidfile in /tmp/gateway.pid /tmp/gateway-restarted.pid; do
+            if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; fi
+          done
       - name: Stop OPA
         if: always()
         run: docker rm -f sovereign-test-opa || true

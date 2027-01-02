@@ -13,6 +13,8 @@ services:
       ALLOW_LEGACY_ENV_CREDENTIALS: "false"
       MASTER_ADMIN_KEY: ${MASTER_ADMIN_KEY:?Set MASTER_ADMIN_KEY from a secret manager}
       GATEWAY_PROVISIONING_KEY: ${GATEWAY_PROVISIONING_KEY:?Set a separate provisioning service key}
+      CREDENTIAL_HASH_PEPPER: ${CREDENTIAL_HASH_PEPPER:?Set a dedicated credential hashing pepper from a secret manager}
+      AUDIT_PSEUDONYM_KEY: ${AUDIT_PSEUDONYM_KEY:?Set a separate audit pseudonym key from a secret manager}
       TENANT_API_KEYS: "{}"
       APPROVER_API_KEYS: "{}"
       ACTION_PERMISSIONS: "[]"

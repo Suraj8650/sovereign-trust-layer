@@ -4,7 +4,7 @@
 
 Show that a tenant API key alone is not enough to authorize an AI-agent action. The caller must also prove the registered agent identity. The gateway checks the action permission, asks for human approval when required, and only then accepts an execution request.
 
-This runbook describes the current controlled demonstrator after Mission 022 is merged and deployed.
+This runbook describes the controlled demonstrator after the combined purpose-bound authorization and delegated-authority release was deployed to staging on 2 January 2027.
 
 ## Safety boundary
 
@@ -14,11 +14,58 @@ This runbook describes the current controlled demonstrator after Mission 022 is 
 - The hosted Render instance is a demonstration environment, not a production customer-data environment.
 - Do not claim PostgreSQL runtime, high availability, compliance certification or independent security certification.
 
+
+
+## Current staging pilot setup (2 January 2027)
+
+- Console: https://sovereign-trust-layer-1.onrender.com/?v=20270102-gold-spectrum
+- Gateway API: https://sovereign-staging-gateway-xv6n.onrender.com
+- The console's default gateway URL is the staging gateway. Confirm it before connecting.
+- The dedicated staging gateway now runs purpose-bound authorization and bounded delegation. Its startup logs confirm PostgreSQL migrations 005 and 006 were applied, OPA became healthy, and the gateway passed `/ready`.
+- The hosted executor remains simulation-only. Use synthetic data only.
+
+### Provision a fresh synthetic pilot tenant
+
+Only the platform operator should do this step. The master key is a privileged secret; read it from the approved secret store or Render environment, never paste it into chat, source control, screenshots, or the browser console.
+
+```sh
+curl -X POST "https://sovereign-staging-gateway-xv6n.onrender.com/v1/control/tenants" \
+  -H "X-Master-Key: $MASTER_ADMIN_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant_id": "pilot-demo",
+    "display_name": "Synthetic Design Partner",
+    "approver_id": "pilot-approver"
+  }'
+```
+
+The response displays the tenant and approver credentials once. Store them in a password manager and enter them into the console's Tenant API key and Approver API key fields. Do not reuse a production credential. The console keeps entered credentials in the current browser tab only; clearing credentials removes them from the page.
+
+### Purpose-bound permission check
+
+1. Register two synthetic agents, for example `invoice-agent` and `review-agent`.
+2. Grant `invoice-agent` an action permission with a purpose such as `invoice_reconciliation`.
+3. Authorize the same agent/action/resource with exactly that purpose; expect the normal OPA decision path.
+4. Change or omit the purpose; expect a deny for the purpose-scoped permission.
+5. Keep purpose values sourced from trusted workflow context, never from free-form model output.
+
+### Delegated-authority check
+
+1. Copy the `permission_id` from the Permission registry.
+2. Create a delegation from that source permission to the active `review-agent`.
+3. Set an expiry within 24 hours. The gateway derives the action, resource, purpose, and high-risk setting from the source permission; the request cannot widen them.
+4. Confirm the delegate can use only the inherited scope.
+5. Revoke the delegation and confirm a subsequent authorization is denied.
+6. Revoke the source permission and confirm any derived delegation is permanently revoked. Delegation is non-transitive.
+
+The console's delegated-authority panel performs the create/list/revoke API calls. If an older browser tab is open, refresh the page to load the latest controls.
+
+
 ## Demo sequence
 
 ### 1. Connect the console
 
-Open `/console/` on the gateway origin. Enter the tenant API key and approver API key for the demo tenant. Credentials are held in the current browser tab only.
+Open the static Trust Console at https://sovereign-trust-layer-1.onrender.com/?v=20270102-gold-spectrum. Confirm the Gateway API URL is `https://sovereign-staging-gateway-xv6n.onrender.com`, then enter the tenant API key and approver API key for the demo tenant. Credentials are held in the current browser tab only.
 
 ### 2. Register an agent
 
@@ -86,6 +133,9 @@ Rotate or revoke the agent credential, then try to use the previous credential f
 - [ ] Pending/rejected action cannot execute.
 - [ ] Execution requires tenant and agent credentials.
 - [ ] Same idempotency key is replay-safe.
+- [ ] Purpose mismatch and missing purpose are denied for purpose-scoped permissions.
+- [ ] Delegation inherits exact source scope and cannot be chained.
+- [ ] Expired, revoked, and source-revoked delegations are denied.
 - [ ] Different idempotency key cannot execute the same authorization twice.
 - [ ] Demo confirms no external side effect was performed.
 

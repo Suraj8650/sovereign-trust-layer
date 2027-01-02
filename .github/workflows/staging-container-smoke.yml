@@ -1,0 +1,188 @@
+name: Staging Container Smoke
+
+on:
+  push:
+    branches:
+      - mission-021-render-staging-infrastructure
+    paths:
+      - "Dockerfile"
+      - "Dockerfile.staging"
+      - "readiness_checks.py"
+      - "execution_outbox.py"
+      - "tenant_provider_credentials.py"
+      - "start_staging.sh"
+      - "main.py"
+      - "execution_outbox.py"
+      - "tenant_provider_credentials.py"
+      - "console/index.html"
+      - ".dockerignore"
+      - "tests/test_readiness_checks.py"
+      - "tests/test_postgres_readiness_contract.py"
+      - "mock_ai.py"
+      - "trust.rego"
+      - "requirements.txt"
+      - ".github/workflows/staging-container-smoke.yml"
+  pull_request:
+    paths:
+      - "Dockerfile.staging"
+      - "start_staging.sh"
+      - "main.py"
+      - "mock_ai.py"
+      - "trust.rego"
+      - "requirements.txt"
+      - ".github/workflows/staging-container-smoke.yml"
+  workflow_dispatch:
+
+jobs:
+  staging-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build isolated staging image
+        run: docker build -f Dockerfile.staging -t sovereign-staging-smoke .
+      - name: Start staging container with test-only credentials
+        run: |
+          docker run -d --name sovereign-staging-smoke \
+            -p 127.0.0.1:8000:10000 \
+            -e MASTER_ADMIN_KEY=ci-only-master-key \
+            -e GATEWAY_PROVISIONING_KEY=ci-only-provisioning-key \
+            -e ALLOW_LEGACY_ENV_CREDENTIALS=false \
+            sovereign-staging-smoke
+      - name: Verify gateway, OPA readiness and mock AI integration
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/ready >/tmp/ready.json; then break; fi
+            sleep 2
+          done
+          cat /tmp/ready.json
+          python - <<'PY'
+          import json
+          with open("/tmp/ready.json", encoding="utf-8") as handle:
+              result = json.load(handle)
+          assert result["status"] == "ready", result
+          assert result["components"]["policy_engine"] == "ready", result
+          assert result["components"]["database_backend"] == "sqlite", result
+          PY
+          curl -fsS http://127.0.0.1:8000/health
+          docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health', timeout=3)"
+          docker exec sovereign-staging-smoke python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"
+          curl -fsS http://127.0.0.1:8000/console/ | grep -q "SOVEREIGN"
+          curl -fsS http://127.0.0.1:8000/docs | grep -q "/docs-theme.css"
+          curl -fsS http://127.0.0.1:8000/docs-theme.css | grep -q "sovereign-aurora"
+      - name: Verify strict first-party console CORS preflight
+        run: |
+          ALLOWED_HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS http://127.0.0.1:8000/v1/authorize \
+            -H "Origin: https://sovereign-trust-layer-1.onrender.com" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: content-type,x-api-key,x-agent-key,x-approver-key,x-provisioning-key,idempotency-key")
+          echo "$ALLOWED_HEADERS"
+          echo "$ALLOWED_HEADERS" | grep -qi "access-control-allow-origin: https://sovereign-trust-layer-1.onrender.com"
+          echo "$ALLOWED_HEADERS" | grep -qi "access-control-allow-methods:"
+          DISALLOWED_HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS http://127.0.0.1:8000/v1/authorize \
+            -H "Origin: https://untrusted.example" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: content-type,x-api-key")
+          if echo "$DISALLOWED_HEADERS" | grep -qi "access-control-allow-origin"; then
+            echo "Untrusted origin unexpectedly received CORS permission"
+            exit 1
+          fi
+          echo "First-party CORS allowed; untrusted origin rejected"
+      - name: Verify hosted staging uses PostgreSQL and serves OpenAPI
+        if: github.event_name != 'pull_request'
+        env:
+          STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+        run: |
+          READY=false
+          for i in $(seq 1 60); do
+            code=$(curl -sS --max-time 6 -o /tmp/hosted-ready.json -w "%{http_code}" "$STAGING_BASE_URL/ready" || true)
+            if [ "$code" = "200" ]; then
+              if python - <<'PY'
+          import json
+          with open("/tmp/hosted-ready.json", encoding="utf-8") as handle:
+              result = json.load(handle)
+          components = result.get("components", {})
+          assert result.get("status") == "ready", result
+          assert components.get("database_backend") == "postgresql", result
+          assert components.get("database") == "ready", result
+          assert components.get("audit_storage") == "ready", result
+          assert components.get("policy_engine") == "ready", result
+          PY
+              then
+                READY=true
+                break
+              fi
+            elif [ "$((i % 5))" -eq 0 ]; then
+              echo "Hosted readiness attempt $i returned HTTP $code; response:"
+              cat /tmp/hosted-ready.json || true
+            fi
+            sleep 5
+          done
+          if [ "$READY" != "true" ]; then
+            echo "Hosted staging did not become PostgreSQL-ready; last response:"
+            cat /tmp/hosted-ready.json || true
+            exit 1
+          fi
+          openapi_code=$(curl -sS --max-time 10 -o /tmp/hosted-openapi.json -w "%{http_code}" "$STAGING_BASE_URL/openapi.json" || true)
+          if [ "$openapi_code" != "200" ]; then
+            echo "Hosted OpenAPI returned HTTP $openapi_code"
+            cat /tmp/hosted-openapi.json || true
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          with open("/tmp/hosted-openapi.json", encoding="utf-8") as handle:
+              spec = json.load(handle)
+          assert spec.get("openapi", "").startswith("3."), spec.keys()
+          assert "/v1/authorize" in spec.get("paths", {}), "authorization route missing"
+          print("Hosted PostgreSQL readiness and OpenAPI checks passed")
+          PY
+          console_code=$(curl -sS --max-time 10 -o /tmp/hosted-console.html -w "%{http_code}" "$STAGING_BASE_URL/console/" || true)
+          docs_code=$(curl -sS --max-time 10 -o /tmp/hosted-docs.html -w "%{http_code}" "$STAGING_BASE_URL/docs" || true)
+          css_code=$(curl -sS --max-time 10 -o /tmp/hosted-docs-theme.css -w "%{http_code}" "$STAGING_BASE_URL/docs-theme.css" || true)
+          test "$console_code" = "200" && grep -q "SOVEREIGN" /tmp/hosted-console.html
+          test "$docs_code" = "200" && grep -q "/docs-theme.css" /tmp/hosted-docs.html
+          test "$css_code" = "200" && grep -q "sovereign-aurora" /tmp/hosted-docs-theme.css
+          echo "Hosted operator console and Swagger theme checks passed"
+      - name: Sample hosted readiness stability and expose failing component
+        if: github.event_name != 'pull_request'
+        env:
+          STAGING_BASE_URL: https://sovereign-staging-gateway-xv6n.onrender.com
+        run: |
+          STREAK=0
+          for i in $(seq 1 30); do
+            code=$(curl -sS --max-time 6 -o /tmp/hosted-ready-sample.json -w "%{http_code}" "$STAGING_BASE_URL/ready" || true)
+            if [ "$code" = "200" ] && python - <<'PY'
+          import json
+          with open("/tmp/hosted-ready-sample.json", encoding="utf-8") as handle:
+              result = json.load(handle)
+          components = result.get("components", {})
+          assert result.get("status") == "ready", result
+          assert components.get("database_backend") == "postgresql", result
+          assert components.get("database") == "ready", result
+          assert components.get("audit_storage") == "ready", result
+          assert components.get("policy_engine") == "ready", result
+          PY
+            then
+              STREAK=$((STREAK + 1))
+              echo "Ready sample $STREAK/6 passed (attempt $i)"
+              if [ "$STREAK" -eq 6 ]; then
+                echo "Six consecutive hosted readiness probes passed"
+                exit 0
+              fi
+            else
+              echo "Readiness attempt $i returned HTTP $code; resetting consecutive-success streak."
+              cat /tmp/hosted-ready-sample.json || true
+              STREAK=0
+            fi
+            sleep 2
+          done
+          echo "Could not obtain six consecutive PostgreSQL-ready probes."
+          cat /tmp/hosted-ready-sample.json || true
+          exit 1
+      - name: Show logs on failure
+        if: failure()
+        run: docker logs sovereign-staging-smoke || true
+      - name: Stop staging container
+        if: always()
+        run: docker rm -f sovereign-staging-smoke || true

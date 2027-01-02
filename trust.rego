@@ -59,7 +59,7 @@ default action_decision := {
     "decision": "deny",
     "requires_approval": false,
     "reasons": ["invalid_or_missing_action_input"],
-    "policy_version": "0.1.0",
+    "policy_version": "0.2.0",
 }
 
 valid_action_input if {
@@ -73,9 +73,18 @@ valid_action_input if {
     is_string(input.resource)
     input.resource != ""
     is_string(input.jurisdiction)
+    is_string(object.get(input, "purpose", ""))
     is_array(input.permissions)
     input.risk_level in {"low", "medium", "high", "critical"}
     supported_jurisdiction
+}
+
+permission_purpose_matches(permission) if {
+    object.get(permission, "purpose", "") == ""
+}
+
+permission_purpose_matches(permission) if {
+    object.get(permission, "purpose", "") == input.purpose
 }
 
 permission_matches(permission) if {
@@ -83,6 +92,7 @@ permission_matches(permission) if {
     permission.agent_id == input.agent_id
     permission.action == input.action
     permission.resource == input.resource
+    permission_purpose_matches(permission)
 }
 
 permission_matches(permission) if {
@@ -90,6 +100,7 @@ permission_matches(permission) if {
     permission.agent_id == input.agent_id
     permission.action == input.action
     permission.resource == "*"
+    permission_purpose_matches(permission)
 }
 
 has_permission if {
@@ -107,7 +118,7 @@ action_decision := {
     "decision": "deny",
     "requires_approval": false,
     "reasons": ["critical_risk_blocked"],
-    "policy_version": "0.1.0",
+    "policy_version": "0.2.0",
 } if {
     valid_action_input
     input.risk_level == "critical"
@@ -117,7 +128,7 @@ action_decision := {
     "decision": "deny",
     "requires_approval": false,
     "reasons": ["no_matching_permission"],
-    "policy_version": "0.1.0",
+    "policy_version": "0.2.0",
 } if {
     valid_action_input
     input.risk_level != "critical"
@@ -128,7 +139,7 @@ action_decision := {
     "decision": "allow",
     "requires_approval": false,
     "reasons": ["explicit_permission_granted"],
-    "policy_version": "0.1.0",
+    "policy_version": "0.2.0",
 } if {
     valid_action_input
     input.risk_level in {"low", "medium"}
@@ -139,7 +150,7 @@ action_decision := {
     "decision": "allow",
     "requires_approval": false,
     "reasons": ["explicit_high_risk_permission_granted"],
-    "policy_version": "0.1.0",
+    "policy_version": "0.2.0",
 } if {
     valid_action_input
     input.risk_level == "high"
@@ -150,7 +161,7 @@ action_decision := {
     "decision": "require_approval",
     "requires_approval": true,
     "reasons": ["human_approval_required"],
-    "policy_version": "0.1.0",
+    "policy_version": "0.2.0",
 } if {
     valid_action_input
     input.risk_level == "high"

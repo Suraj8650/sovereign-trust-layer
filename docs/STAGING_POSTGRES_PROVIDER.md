@@ -1,54 +1,43 @@
-# Zero-cost PostgreSQL staging provider decision
+# PostgreSQL staging provider decision and status
 
-Date: 31 December 2026
+## Runtime decision
 
-## Recommendation: Neon Free for the first staging database
+The STL staging gateway uses a managed PostgreSQL database through the `GATEWAY_DATABASE_URL` environment variable. The exact connection string, username and password are secrets and must never be written into this document, GitHub, screenshots or chat.
 
-Use a dedicated Neon project for Sovereign—not the Awaaz database and not the Render database belonging to another project.
+The Render environment-variable audit confirms that `GATEWAY_DATABASE_URL` is present on the staging service. The merged staging smoke workflow verifies the hosted PostgreSQL runtime path, and the live PostgreSQL integration workflow exercises the full gateway API and concurrency cases against disposable PostgreSQL infrastructure.
 
-Why Neon is the preferred first choice:
-- Free plan with 100 compute-hours per month and 1 GB storage (verify current quotas in the Neon console before relying on them).
-- Managed PgBouncer pooler is available on every Neon database.
-- Pooled endpoint accepts many client connections and reuses a smaller number of server connections.
-- Compute scales to zero when idle, which is useful for low-traffic staging but means the first request after idle can incur a wake-up delay.
-- Pooled connection strings use the `-pooler` hostname suffix.
+The provider dashboard remains the source of truth for the exact project/branch, compute size, connection limits, retention and recovery configuration. Verify those details there before relying on any provider backup/PITR or RPO/RTO claim.
 
-Official references:
-- Free plan: https://neon.com/pricing
-- Connection pooling: https://neon.com/docs/connect/connection-pooling
-- Direct vs pooled connection: https://neon.com/docs/connect/choose-connection
+## Connection-string rules
 
-## Connection-string rule
+Use separate roles and connection paths where the provider supports them:
 
-Use two separate connection strings and credentials where possible:
+1. **Migration/admin connection:** direct database endpoint, restricted to schema migration and administrative maintenance.
+2. **Gateway runtime connection:** application role with least privilege, using the provider-supported pooled endpoint where appropriate.
 
-1. **Migration/admin connection:** direct Neon endpoint (no `-pooler` suffix), restricted to migration operations. Apply the reviewed SQL migrations using this endpoint.
-2. **Gateway runtime connection:** pooled Neon endpoint (hostname includes `-pooler`), supplied to Render as `GATEWAY_DATABASE_URL`. Use a least-privilege application role with only the permissions needed by the gateway.
+Do not run schema migrations through a transaction pooler. Use TLS with certificate verification. Keep connection, statement and lock timeouts bounded. Do not introduce session-level state or session advisory locks into a transaction-pooled runtime path.
 
-Neon's PgBouncer operates in transaction mode. The current gateway adapter uses transaction-scoped advisory locks (`pg_advisory_xact_lock`), not session-level advisory locks. Keep all transaction-scoped locks and row locks inside explicit transactions. Do not add session-level `SET`, `LISTEN/NOTIFY`, temp-table dependencies, or session-level advisory locks to the pooled runtime path.
+## Verified versus unverified
 
-Do not run schema migrations through the transaction pooler. Use the direct connection for migrations and administrative maintenance.
+Verified:
+- Staging Render has the `GATEWAY_DATABASE_URL` key configured (value not inspected or exposed).
+- The hosted staging smoke workflow passed after the current staging release.
+- The live PostgreSQL integration workflow passed full gateway API, two-process authorization/execution race, audit, MCP payload binding, restart recovery, and CI backup/isolated-restore rehearsal.
 
-## Alternative: Aiven Free PostgreSQL
+Not yet verified:
+- Provider-specific PITR/backup retention and latest recoverable point for the actual staging database.
+- A restore drill from an actual retained managed-provider backup into a separate isolated branch/database.
+- Production-grade role separation, TLS settings and connection-pool limits from the provider configuration.
+- Database failover and recovery under a real provider incident.
 
-Aiven is a valid fallback if Neon free compute-hour limits are too restrictive. Its free PostgreSQL service offers a small single-node database and a 20-connection limit; it does not provide a managed connection pooler on the free tier. Keep application-side concurrency low and test connection exhaustion before any pilot.
+## Recovery gate
 
-Official reference: https://aiven.io/free-postgresql-database
+Before production or customer data:
+1. Inspect the managed provider's backup/PITR settings for the staging database.
+2. Record the actual retention window and latest recoverable point without copying connection strings.
+3. Restore a retained point into a new isolated branch/database, never over production.
+4. Point a disposable test service at the restored database.
+5. Verify schema migrations, `/ready`, audit-chain verification and the PostgreSQL integration suite.
+6. Record measured restore duration and the recoverable point before claiming RPO/RTO.
 
-## Provisioning and cutover gates
-
-The provider account must be created by the account owner. Never commit connection strings, passwords, or API keys. Once the project is created:
-
-1. Create a dedicated Sovereign project/database and a migration role.
-2. Create a separate least-privilege gateway runtime role.
-3. Copy the direct connection string to a secure migration environment only.
-4. Apply `migrations/postgresql/001_gateway_schema.sql` and `002_audit_append_only.sql` with the direct connection.
-5. Run the full PostgreSQL adapter and gateway API integration workflows against a disposable/staging database.
-6. Configure Render `GATEWAY_DATABASE_URL` with the pooled connection string through the secure Render environment settings. Never paste the value into GitHub, an issue, a PR, or chat.
-7. Verify `/ready`, audit-chain verification, backup/restore, role grants, TLS, connection saturation, and recovery before any customer data is allowed.
-
-## Current status
-
-No dedicated persistent PostgreSQL project has been provisioned yet. The connected Render gateway currently has no `GATEWAY_DATABASE_URL` variable. The CI PostgreSQL service is ephemeral and is used only for automated integration tests; it is not a persistent staging database.
-
-Do not perform the production cutover until the provider account, database credentials, roles and migration rehearsal exist.
+No production database cutover or paid infrastructure change is authorized by this document.

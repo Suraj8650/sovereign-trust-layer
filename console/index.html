@@ -4,69 +4,133 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Sovereign | Trust Console</title>
+<title>SOVEREIGN — Trust Operations</title>
 <style>
-:root {
-  --bg:#090d18;--panel:#111827;--panel2:#172235;
-  --line:#26354b;--text:#edf4ff;--muted:#91a2ba;
-  --cyan:#55d9ee;--green:#39d99a;--red:#ff687c;
-  --amber:#f6bd60;
+:root{
+ --bg:#050711;--panel:rgba(13,19,35,.78);--panel2:#111b30;
+ --line:rgba(120,151,190,.20);--text:#edf5ff;--muted:#92a5c0;
+ --cyan:#65e7ff;--green:#55e5ac;--red:#ff718c;--amber:#ffd27b;
+ --violet:#a98bff;--pink:#ff79d2
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);
-font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
-header{height:70px;border-bottom:1px solid var(--line);
-display:flex;align-items:center;justify-content:space-between;
-padding:0 5%;background:#0d1422}
-.brand{font-weight:800;letter-spacing:.5px}
+html{min-height:100%;background:var(--bg)}
+body{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x:hidden;
+ color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;
+ background:radial-gradient(ellipse at 50% -15%,#1b2450 0,transparent 48%),#050711}
+body:before{content:"";position:fixed;z-index:-2;inset:-35%;pointer-events:none;
+ background:conic-gradient(from 0deg at 50% 50%,#6d39ff22,#00d9ff28,#20ffae1c,#ffcf3920,#ff4fae28,#6d39ff22);
+ filter:blur(90px);animation:aurora-drift 24s linear infinite;transform-origin:center}
+body:after{content:"";position:fixed;z-index:-1;inset:0;pointer-events:none;
+ background:radial-gradient(ellipse at 10% 15%,#25cfff13,transparent 34%),
+ radial-gradient(ellipse at 88% 72%,#a64cff18,transparent 38%),
+ linear-gradient(180deg,#05071155,#050711cc)}
+@keyframes aurora-drift{0%{transform:rotate(0deg) scale(1)}50%{transform:rotate(180deg) scale(1.12)}100%{transform:rotate(360deg) scale(1)}}
+@keyframes border-flow{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+@keyframes pulse-glow{0%,100%{box-shadow:0 0 16px #55d9ee12}50%{box-shadow:0 0 28px #8c5cff20}}
+header{height:76px;border-bottom:1px solid #9aafff22;display:flex;align-items:center;justify-content:space-between;
+ padding:0 5%;background:#080d1bd9;backdrop-filter:blur(20px);position:relative;z-index:2}
+header:after{content:"";height:1px;position:absolute;bottom:-1px;left:0;right:0;
+ background:linear-gradient(90deg,transparent,#55d9eeaa,#a98bffbb,#ff79d2aa,transparent);opacity:.75}
+.brand{font-weight:900;letter-spacing:2px;font-size:15px;text-shadow:0 0 22px #55d9ee33}
 .brand span{color:var(--cyan)}
-.status{font-size:12px;color:var(--green)}
-main{max-width:1250px;margin:auto;padding:28px 20px}
-h1{font-size:27px;margin:0 0 8px}
-.subtitle{color:var(--muted);margin:0 0 25px;font-size:14px}
+.status{font-size:11px;letter-spacing:1.5px;color:var(--green);display:flex;align-items:center;gap:8px}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green)}
+main{max-width:1320px;margin:auto;padding:34px 22px;position:relative}
+h1{font-size:clamp(26px,4vw,38px);letter-spacing:-1.2px;margin:0 0 8px;
+ background:linear-gradient(100deg,#fff 10%,#9defff 52%,#c6a8ff 88%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.subtitle{color:var(--muted);margin:0 0 28px;font-size:13px;letter-spacing:.25px}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.panel{background:var(--panel);border:1px solid var(--line);
-border-radius:13px;padding:18px;margin-bottom:16px}
-.metric{font-size:27px;font-weight:800;margin-top:9px}
+.panel{position:relative;background:linear-gradient(145deg,#111b30d9,#0a1020e8);
+ border:1px solid var(--line);border-radius:16px;padding:19px;margin-bottom:16px;
+ box-shadow:0 14px 40px #0005,inset 0 1px #ffffff08;backdrop-filter:blur(16px);
+ animation:pulse-glow 8s ease-in-out infinite}
+.panel:before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;
+ background:linear-gradient(120deg,#5ce7ff55,#a98bff28,#ff79d244,#55e5ac22,#5ce7ff55);
+ background-size:200% 100%;animation:border-flow 16s linear infinite;
+ -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+ -webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:.65}
+.metric{font-size:29px;font-weight:850;margin-top:10px;letter-spacing:-.8px}
 .muted{color:var(--muted);font-size:12px}
 .layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-h2{font-size:16px;margin:0 0 15px}
-label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
-input,select,textarea{width:100%;background:#0b1321;color:var(--text);
-border:1px solid var(--line);border-radius:8px;padding:11px;
-font:inherit;font-size:13px;outline:none}
-input:focus,select:focus,textarea:focus{border-color:var(--cyan)}
-textarea{min-height:72px;resize:vertical}
-button{border:0;border-radius:8px;padding:11px 15px;
-background:var(--cyan);color:#06121b;font-weight:750;
-cursor:pointer;margin-top:13px}
-button.secondary{background:#26364d;color:var(--text)}
-button.danger{background:#542432;color:#ffdbe1}
-button:disabled{opacity:.5;cursor:not-allowed}
+h2{font-size:15px;letter-spacing:.15px;margin:0 0 16px;color:#dceaff}
+label{display:block;font-size:11px;letter-spacing:.35px;color:var(--muted);margin:13px 0 7px}
+input,select,textarea{width:100%;background:#070d1b;color:var(--text);
+ border:1px solid #34435d;border-radius:9px;padding:12px;font:inherit;font-size:13px;outline:none;
+ transition:border-color .2s,box-shadow .2s,background .2s}
+input:focus,select:focus,textarea:focus{border-color:var(--cyan);background:#0b1728;box-shadow:0 0 0 3px #55d9ee16,0 0 18px #55d9ee12}
+textarea{min-height:78px;resize:vertical}
+button{border:1px solid #8cf0ff66;border-radius:9px;padding:11px 16px;
+ background:linear-gradient(110deg,#5ee5f5,#9b9cff 55%,#c48dff);background-size:180% 100%;
+ color:#07101c;font-weight:800;cursor:pointer;margin-top:13px;transition:transform .2s,filter .2s,box-shadow .2s}
+button:hover{transform:translateY(-1px);filter:brightness(1.1);box-shadow:0 7px 22px #65dfff2c}
+button.secondary{background:#1a2942;color:var(--text);border-color:#657b9b66}
+button.danger{background:linear-gradient(110deg,#64283d,#3c2039);color:#ffe1e8;border-color:#ff718c55}
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
-.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e19;
-border:1px solid var(--line);border-radius:9px;padding:12px;
-font-size:12px;color:#c7d8ed;max-height:300px;overflow:auto;margin-top:12px}
-.tag{display:inline-block;padding:5px 8px;border-radius:6px;
-background:#183b3d;color:var(--green);font-size:11px}
+.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#050a15d9;
+ border:1px solid #2b3b55;border-radius:10px;padding:13px;font-size:12px;color:#c7d8ed;
+ max-height:300px;overflow:auto;margin-top:13px;line-height:1.55}
+.tag{display:inline-block;padding:5px 8px;border-radius:6px;background:#183b3d;color:var(--green);font-size:11px}
 .warning{color:var(--amber);font-size:12px;line-height:1.6}
 table{width:100%;border-collapse:collapse;font-size:12px}
 td,th{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:600}
 .full{grid-column:1/-1}
 .hidden{display:none}
-#notice{position:sticky;top:0;z-index:4;padding:10px 5%;
-background:#14243a;color:var(--cyan);font-size:13px;display:none}
-footer{color:var(--muted);font-size:11px;padding:20px 0}
-@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}
-.layout{grid-template-columns:1fr}}
-@media(max-width:480px){main{padding:20px 12px}.grid{gap:8px}
-.panel{padding:13px}.metric{font-size:22px}}
+#notice{position:sticky;top:0;z-index:4;padding:11px 5%;background:#14243aee;
+ border:1px solid #55d9ee33;color:var(--cyan);font-size:13px;display:none;backdrop-filter:blur(16px)}
+footer{color:#7e91ad;font-size:11px;padding:24px 0 34px;border-top:1px solid #a9baff18;margin-top:10px}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}
+@media(max-width:480px){header{padding:0 16px;height:66px}main{padding:23px 12px}.grid{gap:8px}
+ .panel{padding:14px;border-radius:13px}.metric{font-size:23px}.status{font-size:9px;letter-spacing:.8px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Mission 022 visual direction: luminous arctic-glass, not an all-black dashboard. */
+:root{
+ --bg:#edf3fa;--panel:rgba(255,255,255,.82);--panel2:#ffffff;
+ --line:rgba(61,91,133,.18);--text:#14233a;--muted:#60738e;
+ --cyan:#087fbd;--green:#078b68;--red:#c83c61;--amber:#9a6500;
+ --violet:#6554c8;--pink:#c23d91
+}
+html{background:#edf3fa}
+body{color:var(--text);background:
+ radial-gradient(ellipse at 12% 5%,#b9e8ff 0,transparent 34%),
+ radial-gradient(ellipse at 88% 20%,#e9cfff 0,transparent 32%),
+ radial-gradient(ellipse at 55% 95%,#c8f3e7 0,transparent 35%),
+ linear-gradient(135deg,#f7faff,#eaf0f8 55%,#f8f4ff)}
+body:before{inset:-30%;filter:blur(100px);opacity:.75}
+body:after{background:linear-gradient(180deg,#ffffff20,#e8eff8aa)}
+header{background:rgba(248,251,255,.82);border-bottom:1px solid #ffffff;box-shadow:0 8px 30px #334e7020;backdrop-filter:blur(22px)}
+.brand{color:#172b47;text-shadow:none}
+.brand span{color:#087fbd}
+.status{color:#078b68}
+main{padding-top:38px}
+h1{background:linear-gradient(100deg,#142b4a 5%,#087fbd 48%,#7756cb 90%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.subtitle{color:#637895}
+.panel{background:linear-gradient(145deg,rgba(255,255,255,.94),rgba(246,250,255,.82));border:1px solid rgba(255,255,255,.95);box-shadow:0 16px 42px #49638418,inset 0 1px #fff;backdrop-filter:blur(18px)}
+.panel:before{opacity:.8;background:linear-gradient(120deg,#32b9e955,#9b82ed55,#ef8ecb44,#63cdb144,#32b9e955)}
+h2{color:#203958}
+label,.muted{color:#60738e}
+input,select,textarea{background:#f7faff;color:#172b47;border:1px solid #cbd8e8}
+input:focus,select:focus,textarea:focus{background:#fff;border-color:#1598c8;box-shadow:0 0 0 3px #1598c822,0 0 18px #1598c812}
+button{background:linear-gradient(110deg,#16a5c9,#6888e8 55%,#9a72df);color:#fff;border-color:#ffffffaa;box-shadow:0 6px 18px #397bb329}
+button.secondary{background:linear-gradient(115deg,#e0f4ff,#e8e7ff 55%,#f9e8f4);color:#23415f;border:1px solid #9bbbdc;box-shadow:0 5px 16px #5278a51c}
+button.danger{background:linear-gradient(110deg,#c43d62,#8e477f);color:#fff;border-color:#d77b9c}
+.result{background:linear-gradient(145deg,#f4f8fd,#edf3fa);border:1px solid #d7e1ed;color:#263e5d}
+.tag{background:#dff7ef;color:#087653}
+.warning{color:#8b5c00}
+#notice{background:#e8f7ffed;border:1px solid #8bd5f0;color:#075f91;box-shadow:0 8px 24px #376b8c20}
+footer{color:#71839b;border-top-color:#cdd9e8}
+.refresh-btn{background:linear-gradient(110deg,#d8f4ff,#dce4ff 48%,#f5def0)!important;color:#183e63!important;border:1px solid #80b8d7!important;box-shadow:0 7px 20px #3b8cb52b!important;font-weight:850;letter-spacing:.2px}
+.refresh-btn:before{content:"↻";font-size:16px;margin-right:7px;display:inline-block}
+.refresh-btn:hover{filter:saturate(1.2) brightness(1.02);box-shadow:0 9px 24px #397bb344!important}
+@media(max-width:480px){header{background:rgba(248,251,255,.92)}}
+
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">SOVEREIGN <span>TRUST</span></div>
+  <div class="brand">SOVEREIGN <span>TRUST</span> <small style="color:#8fa4c1;font-size:10px;letter-spacing:1.4px;margin-left:9px">OPERATIONS</small></div>
   <div class="status">● TRUST CONSOLE</div>
 </header>
 <div id="notice"></div>
@@ -77,7 +141,7 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
   <section class="panel">
     <h2>Gateway connection</h2>
     <label>Gateway API URL</label>
-    <input id="base" value="https://sovereign-trust-layer.onrender.com">
+    <input id="base" value="">
     <div class="layout">
       <div>
         <label>Tenant API key</label>
@@ -87,6 +151,10 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
         <label>Approver API key</label>
         <input id="approverKey" type="password" placeholder="apr_...">
       </div>
+      <div>
+        <label>Agent API key</label>
+        <input id="agentKey" type="password" placeholder="agt_...">
+      </div>
     </div>
     <div class="actions">
       <button onclick="connect()">Connect & load data</button>
@@ -94,6 +162,35 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
     </div>
     <p class="muted">Credentials remain in this browser tab only. Never share screenshots containing keys.</p>
     <div id="connection" class="muted">Not connected</div>
+  </section>
+
+  <section class="panel">
+    <h2>Organization onboarding</h2>
+    <p class="muted">Provision a new customer tenant through the protected provisioning service. The generated tenant and approver keys are shown once.</p>
+    <div class="layout">
+      <div>
+        <label>Organization ID (UUID)</label>
+        <input id="organizationId" placeholder="Click Generate ID">
+        <button class="secondary" onclick="generateOrganizationId()">Generate ID</button>
+      </div>
+      <div>
+        <label>Tenant ID</label>
+        <input id="newTenantId" placeholder="customer_org_001">
+      </div>
+      <div>
+        <label>Organization display name</label>
+        <input id="newTenantName" placeholder="Customer organization">
+      </div>
+      <div>
+        <label>Primary approver ID</label>
+        <input id="newApproverId" value="organization-approver">
+      </div>
+    </div>
+    <label>Provisioning service key</label>
+    <input id="provisioningKey" type="password" autocomplete="off" placeholder="Paste provisioning key from secure secret store">
+    <button onclick="provisionOrganization()">Create organization and tenant</button>
+    <div id="provisionResult" class="result">No organization provisioned.</div>
+    <p class="warning">Provisioning credentials are privileged. They are used only for this request and cleared from the form afterward. Store the returned tenant and approver keys securely; they are displayed once.</p>
   </section>
 
   <section class="grid">
@@ -124,6 +221,8 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
       <input id="permAction" value="send_email">
       <label>Resource</label>
       <input id="permResource" placeholder="invoice-123">
+      <label>Allowed purpose</label>
+      <input id="permPurpose" placeholder="invoice_processing">
       <label>Allow high-risk without approval?</label>
       <select id="highRisk"><option value="false">No — require approval</option><option value="true">Yes — explicitly allow</option></select>
       <button onclick="createPermission()">Create permission</button>
@@ -138,6 +237,8 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
       <input id="authAction" value="send_email">
       <label>Resource</label>
       <input id="authResource" placeholder="invoice-123">
+      <label>Purpose</label>
+      <input id="authPurpose" placeholder="invoice_processing">
       <label>Jurisdiction</label>
       <select id="jurisdiction"><option>IN-DPDP</option><option>EU-GDPR</option></select>
       <label>Risk level</label>
@@ -173,14 +274,30 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
     </section>
 
     <section class="panel">
+      <h2>Tenant model provider</h2>
+      <label>Provider</label>
+      <select id="providerName">
+        <option value="groq">Groq</option>
+        <option value="openai">OpenAI</option>
+      </select>
+      <label>Model (optional)</label>
+      <input id="providerModel" placeholder="Leave blank for provider default">
+      <label>Provider API key</label>
+      <input id="providerSecret" type="password" autocomplete="off" placeholder="Paste tenant-owned provider key">
+      <button onclick="saveProviderCredential()">Validate & connect provider</button>
+      <button class="secondary" onclick="loadProviders()">Refresh provider status</button>
+      <div id="providerResult" class="result">No provider status loaded.</div>
+      <p class="warning">The key is sent once over HTTPS, validated against the provider, encrypted before storage, and never displayed again. The gateway encryption key must be configured by the operator before connecting BYOK.</p>
+    </section>
+    <section class="panel">
       <h2>Agent registry</h2>
-      <button class="secondary" onclick="loadAgents()">Refresh agents</button>
+      <button class="refresh-btn" onclick="loadAgents()">Refresh agents</button>
       <div id="agentsTable" class="result">Connect to load agents.</div>
     </section>
 
     <section class="panel">
       <h2>Permission registry</h2>
-      <button class="secondary" onclick="loadPermissions()">Refresh permissions</button>
+      <button class="refresh-btn" onclick="loadPermissions()">Refresh permissions</button>
       <div id="permissionsTable" class="result">Connect to load permissions.</div>
     </section>
 
@@ -191,7 +308,7 @@ footer{color:var(--muted);font-size:11px;padding:20px 0}
   </div>
 
   <footer>
-    Sovereign AI Trust Gateway · Console prototype · Verify all decisions on the gateway.
+    Sovereign AI Trust Gateway · Operator console · Verify every decision and execution at the gateway.
     This interface is not a security certification or compliance determination.
   </footer>
 </main>
@@ -202,6 +319,7 @@ let activityLog = [];
 
 const $ = id => document.getElementById(id);
 const value = id => $(id).value.trim();
+$("base").value=window.location.origin;
 
 function baseUrl(){
   return value("base").replace(/\/+$/,"");
@@ -210,6 +328,7 @@ function headers(extra={}){
   const h={...extra};
   if(value("tenantKey")) h["X-API-Key"]=value("tenantKey");
   if(value("approverKey")) h["X-Approver-Key"]=value("approverKey");
+  if(value("agentKey")) h["X-Agent-Key"]=value("agentKey");
   return h;
 }
 function log(message,data){
@@ -226,6 +345,11 @@ function log(message,data){
 function show(id,data){
   $(id).textContent=typeof data==="string"?data:JSON.stringify(data,null,2);
   log(id,data);
+}
+function showSensitiveOnce(id,data){
+  // One-time credentials are rendered for the operator but never copied into
+  // the console activity log or retained in the activityLog array.
+  $(id).textContent=JSON.stringify(data,null,2);
 }
 function notice(message){
   $("notice").textContent=message;
@@ -255,6 +379,7 @@ function body(idFields){
 function clearKeys(){
   $("tenantKey").value="";
   $("approverKey").value="";
+  $("agentKey").value="";
   $("connection").textContent="Credentials cleared from this tab.";
   notice("Credentials cleared.");
 }
@@ -263,7 +388,7 @@ async function connect(){
     const health=await api("/health",{headers:{}});
     $("gatewayStatus").textContent=health.status||"Online";
     $("connection").textContent=`Connected · ${health.service||"Gateway"} · ${health.version||""}`;
-    await Promise.all([loadAgents(),loadPermissions()]);
+    await Promise.all([loadAgents(),loadPermissions(),loadProviders()]);
     notice("Gateway connected.");
   }catch(e){
     $("gatewayStatus").textContent="Error";
@@ -286,6 +411,63 @@ async function registerAgent(){
     await loadAgents();
   }catch(e){show("agentResult",e.message);}
 }
+function generateOrganizationId(){
+  if(!window.crypto||!crypto.randomUUID){
+    show("provisionResult","This browser cannot generate a secure UUID. Generate one with a trusted UUID tool.");
+    return;
+  }
+  $("organizationId").value=crypto.randomUUID();
+}
+async function provisionOrganization(){
+  try{
+    if(!value("provisioningKey"))throw new Error("Provisioning service key is required.");
+    if(!value("organizationId")||!value("newTenantId")||!value("newTenantName"))
+      throw new Error("Organization ID, tenant ID and display name are required.");
+    const data=await api("/v1/internal/provisioning/tenants",{
+      method:"POST",
+      headers:{"X-Provisioning-Key":value("provisioningKey")},
+      body:JSON.stringify({
+        organization_id:value("organizationId"),
+        tenant_id:value("newTenantId"),
+        display_name:value("newTenantName"),
+        approver_id:value("newApproverId")||"organization-approver"
+      })
+    });
+    showSensitiveOnce("provisionResult",data);
+    notice("Organization provisioned. Secure the one-time credentials now.");
+  }catch(e){
+    show("provisionResult",e.message);
+  }finally{
+    $("provisioningKey").value="";
+  }
+}
+async function saveProviderCredential(){
+  const secret=value("providerSecret");
+  try{
+    if(!secret)throw new Error("Provider API key is required.");
+    const data=await api("/v1/providers/credentials",{
+      method:"POST",
+      body:JSON.stringify({
+        provider:value("providerName"),
+        api_key:secret,
+        model:value("providerModel")||null
+      })
+    });
+    $("providerSecret").value="";
+    show("providerResult",data);
+    await loadProviders();
+    notice("Provider credential validated and stored.");
+  }catch(e){
+    $("providerSecret").value="";
+    show("providerResult",e.message);
+  }
+}
+async function loadProviders(){
+  try{
+    const data=await api("/v1/providers");
+    $("providerResult").textContent=JSON.stringify(data,null,2);
+  }catch(e){$("providerResult").textContent=e.message;}
+}
 async function loadAgents(){
   try{
     const data=await api("/v1/agents");
@@ -304,6 +486,7 @@ async function createPermission(){
         agent_id:value("permAgent"),
         action:value("permAction"),
         resource:value("permResource"),
+        purpose:value("permPurpose"),
         allow_high_risk:value("highRisk")==="true"
       })
     });
@@ -317,7 +500,7 @@ async function loadPermissions(){
     const items=data.permissions||[];
     $("permissionCount").textContent=items.filter(p=>p.status==="active").length;
     $("permissionsTable").textContent=items.length?
-      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
+      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | purpose:${p.purpose||"legacy"} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
       "No permissions found.";
   }catch(e){$("permissionsTable").textContent=e.message;}
 }
@@ -329,6 +512,7 @@ async function authorize(){
         agent_id:value("authAgent"),
         action:value("authAction"),
         resource:value("authResource"),
+        purpose:value("authPurpose"),
         jurisdiction:value("jurisdiction"),
         risk_level:value("risk"),
         context:value("context")||null
