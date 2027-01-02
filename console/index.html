@@ -108,6 +108,11 @@ footer{border-top-color:rgba(226,198,137,.18)}
 @media(max-width:640px){.ambient-scene .orbit-line{width:115vw;height:115vw;top:17%}.ambient-scene .light{opacity:.075;filter:blur(55px)}.pilot-ribbon{font-size:8px;letter-spacing:1px}}
 @media(prefers-reduced-motion:reduce){.ambient-scene .light,.ambient-scene .orbit-line,.brand span,.hero:before{animation:none!important}.ambient-scene{opacity:.35}}
 
+
+/* Keep the animated orbit centered while it rotates */
+@keyframes orbitCentered{from{transform:translateX(-50%) rotate(-22deg)}to{transform:translateX(-50%) rotate(338deg)}}
+.ambient-scene .orbit-line{animation:orbitCentered 90s linear infinite}
+
 </style>
 </head>
 <body>
