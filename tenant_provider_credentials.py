@@ -14,7 +14,8 @@ import uuid
 from datetime import datetime, timezone
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-import httpx\nfrom fastapi import APIRouter, Header, HTTPException
+import httpx
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from gateway_database import connect_gateway_db, postgres_enabled
