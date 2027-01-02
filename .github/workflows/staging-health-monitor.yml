@@ -29,11 +29,97 @@ jobs:
           check_endpoint() {
             name="$1"
             url="$2"
-            code="$(curl --silent --show-error --fail-with-body --output /dev/null --write-out '%{http_code}' --connect-timeout 15 --retry 8 --retry-connrefused --retry-all-errors --retry-delay 5 --retry-max-time 180 --max-time 30 "$url" 2>/dev/null)"
+            error_file="$(mktemp)"
+            code="$(curl --silent --show-error --fail-with-body --output /dev/null --write-out '%{http_code}' --connect-timeout 15 --retry 8 --retry-connrefused --retry-all-errors --retry-delay 5 --retry-max-time 180 --max-time 30 "$url" 2>"$error_file")"
             rc=$?
             if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
-              failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc})"$'\n'
+              error_detail="$(tr '\n' ' ' < "$error_file" | cut -c1-400)"
+              failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc}) ${error_detail}"
+          check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
+          check_endpoint "gateway-readiness" "https://sovereign-staging-gateway-xv6n.onrender.com/ready"
+          if [ -n "$failures" ]; then
+            {
+              echo "status=degraded"
+              echo "details<<EOF"
+              printf '%s' "$failures"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "status=healthy" >> "$GITHUB_OUTPUT"
+          echo "details=Both /health and /ready returned HTTP 200." >> "$GITHUB_OUTPUT"
+
+      - name: Open or update one incident issue; close it after recovery
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          HEALTH_STATUS: ${{ steps.probe.outputs.status }}
+          HEALTH_DETAILS: ${{ steps.probe.outputs.details }}
+        with:
+          script: |
+            const title = "[STAGING] Sovereign gateway health degraded";
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: "open", per_page: 100
+            });
+            const incident = issues.find(item => !item.pull_request && item.title === title);
+            const status = process.env.HEALTH_STATUS || "unknown";
+            const details = process.env.HEALTH_DETAILS || "Health probe did not produce a result.";
+            const timestamp = new Date().toISOString();
+            if (status !== "healthy") {
+              const existingCycle = incident?.body?.includes("<!-- stl-health-cycle:")
+                ? incident.body.split("<!-- stl-health-cycle:")[1].split(" -->")[0]
+                : null;
+              const cycle = existingCycle || timestamp;
+              const body = [
+                "<!-- stl-health-cycle:" + cycle + " -->",
+                "Automated staging health monitor detected a problem.",
+                "",
+                "**Status:** " + status,
+                "**Checked:** " + timestamp,
+                "",
+                "**Probe details:**",
+                details,
+                "",
+                "Endpoints:",
+                "- https://sovereign-staging-gateway-xv6n.onrender.com/health",
+                "- https://sovereign-staging-gateway-xv6n.onrender.com/ready",
+                "",
+                "This monitor checks staging gateway liveness and bounded readiness. Investigate Render deploys and gateway logs when either probe fails. Do not disable fail-closed policy enforcement."
+              ].join("\n");
+              if (incident) {
+                await github.rest.issues.update({
+                  owner, repo, issue_number: incident.number, body
+                });
+              } else {
+                await github.rest.issues.create({ owner, repo, title, body });
+              }
+            } else if (incident) {
+              const cycle = incident.body?.includes("<!-- stl-health-cycle:")
+                ? incident.body.split("<!-- stl-health-cycle:")[1].split(" -->")[0]
+                : "unknown";
+              const recoveryMarker = "<!-- stl-health-recovered:" + cycle + " -->";
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: incident.number, per_page: 100
+              });
+              const recoveryAlreadyNoted = comments.some(comment =>
+                comment.body?.includes(recoveryMarker)
+              );
+              if (!recoveryAlreadyNoted) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: incident.number,
+                  body: "Staging health recovered at " + timestamp + ". " + details + "\n\n" + recoveryMarker
+                });
+              }
+              await github.rest.issues.update({
+                owner, repo, issue_number: incident.number, state: "closed"
+              });
+            }
+\n'
+              echo "::warning::${name} failed: HTTP ${code:-no-response}; curl exit ${rc}; ${error_detail}"
             fi
+            rm -f "$error_file"
           }
           check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
           check_endpoint "gateway-readiness" "https://sovereign-staging-gateway-xv6n.onrender.com/ready"
