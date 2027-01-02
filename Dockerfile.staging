@@ -2,10 +2,10 @@ FROM openpolicyagent/opa:1.0.0 AS opa
 
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV STL_STAGING=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
-
 WORKDIR /app
 
 COPY requirements.txt .
@@ -20,6 +20,8 @@ COPY main.py gateway_database.py action_authorization.py action_adapters.py agen
 COPY trust.rego /policies/trust.rego
 COPY console ./console
 COPY start_staging.sh ./start_staging.sh
+COPY scripts/apply_staging_migrations.py ./scripts/apply_staging_migrations.py
+COPY migrations/postgresql ./migrations/postgresql
 
 RUN groupadd --system --gid 10001 trust \
     && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin trust \
