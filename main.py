@@ -162,8 +162,11 @@ async def readiness():
     components = {}
 
     try:
-        with get_db() as db:
+        db = get_db()
+        try:
             db.execute("SELECT 1").fetchone()
+        finally:
+            db.close()
         components["database"] = "ready"
     except Exception:
         components["database"] = "unavailable"
