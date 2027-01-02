@@ -212,6 +212,8 @@ def save_tenant_provider_credential(
     provider = request.provider
     model = request.model or PROVIDERS[provider]["default_model"]
 
+    version, key = _encryption_key()
+
     # Validate the key against the fixed provider origin before persisting it.
     # Never log or return the submitted credential or provider error body.
     try:
@@ -231,7 +233,6 @@ def save_tenant_provider_credential(
             detail="Provider key validation is unavailable; credential was not stored.",
         ) from exc
 
-    version, key = _encryption_key()
     credential_id = str(uuid.uuid4())
     nonce, ciphertext, version = encrypt_provider_secret(
         tenant_id, credential_id, provider, model, request.api_key,
