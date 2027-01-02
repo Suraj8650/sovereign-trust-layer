@@ -375,8 +375,8 @@ async function registerAgent(){
 }
 async function saveProviderCredential(){
   const secret=value("providerSecret");
-  if(!secret)throw new Error("Provider API key is required.");
   try{
+    if(!secret)throw new Error("Provider API key is required.");
     const data=await api("/v1/providers/credentials",{
       method:"POST",
       body:JSON.stringify({
