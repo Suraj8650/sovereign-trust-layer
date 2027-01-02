@@ -66,6 +66,24 @@ jobs:
           curl -fsS http://127.0.0.1:8000/console/ | grep -q "SOVEREIGN"
           curl -fsS http://127.0.0.1:8000/docs | grep -q "/docs-theme.css"
           curl -fsS http://127.0.0.1:8000/docs-theme.css | grep -q "sovereign-aurora"
+      - name: Verify strict first-party console CORS preflight
+        run: |
+          ALLOWED_HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS http://127.0.0.1:8000/v1/authorize \
+            -H "Origin: https://sovereign-trust-layer-1.onrender.com" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: content-type,x-api-key,x-agent-key,x-approver-key,idempotency-key")
+          echo "$ALLOWED_HEADERS"
+          echo "$ALLOWED_HEADERS" | grep -qi "access-control-allow-origin: https://sovereign-trust-layer-1.onrender.com"
+          echo "$ALLOWED_HEADERS" | grep -qi "access-control-allow-methods:"
+          DISALLOWED_HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS http://127.0.0.1:8000/v1/authorize \
+            -H "Origin: https://untrusted.example" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: content-type,x-api-key")
+          if echo "$DISALLOWED_HEADERS" | grep -qi "access-control-allow-origin"; then
+            echo "Untrusted origin unexpectedly received CORS permission"
+            exit 1
+          fi
+          echo "First-party CORS allowed; untrusted origin rejected"
       - name: Verify hosted staging uses PostgreSQL and serves OpenAPI
         if: github.event_name != 'pull_request'
         env:
