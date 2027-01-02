@@ -32,6 +32,11 @@ from delegated_authority import router as delegated_authority_router
 from tenant_credential_admin import (
     router as tenant_credential_admin_router,
 )
+from tenant_provider_credentials import (
+    router as tenant_provider_credentials_router,
+    active_provider_for_tenant,
+)
+from execution_outbox import recover_expired_leases
 
 from identity_auth import authenticate_tenant
 from gateway_database import postgres_enabled  # retained for runtime guards and compatibility tests
@@ -70,6 +75,7 @@ app.add_middleware(
         "X-API-Key",
         "X-Approver-Key",
         "X-Agent-Key",
+        "X-Provisioning-Key",
         "Idempotency-Key",
     ],
     max_age=600,
@@ -80,9 +86,21 @@ app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(delegated_authority_router)
 app.include_router(tenant_credential_admin_router)
+app.include_router(tenant_provider_credentials_router)
 
 
 app.include_router(license_verification_router)
+
+
+@app.on_event("startup")
+def recover_stale_execution_leases():
+    """Reconcile lease expiry safely before serving requests after restart."""
+    result = recover_expired_leases()
+    logging.getLogger(__name__).info(
+        "execution outbox recovery completed safe_pre_dispatch_requeued=%s dispatching_quarantined=%s",
+        result["safe_pre_dispatch_requeued"],
+        result["dispatching_quarantined"],
+    )
 
 
 @app.get("/console", include_in_schema=False)
@@ -546,16 +564,37 @@ def chat(
         "policy_approved"
     )
 
+    provider_config = active_provider_for_tenant(tenant_id)
     try:
-        with httpx.Client(timeout=15.0, trust_env=False) as client:
-            ai_response = client.post(
-                f"{AI_URL}/generate",
-                json={"prompt": request.prompt}
-            )
-            ai_response.raise_for_status()
-            ai_result = ai_response.json()
+        with httpx.Client(timeout=30.0, trust_env=False) as client:
+            if provider_config:
+                ai_response = client.post(
+                    f"{provider_config['base_url']}/chat/completions",
+                    headers={"Authorization": f"Bearer {provider_config['api_key']}"},
+                    json={
+                        "model": provider_config["model"],
+                        "messages": [{"role": "user", "content": request.prompt}],
+                    },
+                )
+                ai_response.raise_for_status()
+                provider_body = ai_response.json()
+                choices = provider_body.get("choices") if isinstance(provider_body, dict) else None
+                message = choices[0].get("message") if isinstance(choices, list) and choices else None
+                answer = message.get("content") if isinstance(message, dict) else None
+                ai_result = {
+                    "response": answer,
+                    "provider": provider_config["provider"],
+                    "model": provider_config["model"],
+                }
+            else:
+                ai_response = client.post(
+                    f"{AI_URL}/generate",
+                    json={"prompt": request.prompt}
+                )
+                ai_response.raise_for_status()
+                ai_result = ai_response.json()
 
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         write_audit(
             tenant_id,
             request.jurisdiction,
@@ -564,7 +603,7 @@ def chat(
         )
         raise HTTPException(
             status_code=502,
-            detail="AI service unavailable."
+            detail="AI service unavailable or returned an invalid response."
         )
 
     if (
@@ -587,6 +626,8 @@ def chat(
         "tenant_id": tenant_id,
         "trust_decision": "approved",
         "policy_reasons": reasons,
-        "response": ai_result["response"]
+        "response": ai_result["response"],
+        "provider": ai_result.get("provider", "staging_mock"),
+        "model": ai_result.get("model")
     }
 

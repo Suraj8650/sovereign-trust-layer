@@ -195,6 +195,8 @@ class ActionDigestBindingTests(unittest.TestCase):
         self.assertEqual(status_body["agent_id"], self.agent_id)
         self.assertEqual(status_body["action"], "send_email")
         self.assertTrue(status_body["result_recorded"])
+        self.assertEqual(status_body["delivery"]["status"], "succeeded")
+        self.assertFalse(status_body["delivery"]["provider_reference_present"])
         self.assertEqual(
             [event["event_type"] for event in status_body["events"]],
             ["execution_started", "execution_succeeded"],

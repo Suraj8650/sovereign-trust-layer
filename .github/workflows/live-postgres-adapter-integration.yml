@@ -75,6 +75,7 @@ jobs:
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/004_audit_ots_proofs.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/005_purpose_bound_authorization.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/006_delegated_authority.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/007_execution_outbox_provider_credentials.sql
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests

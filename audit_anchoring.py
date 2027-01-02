@@ -52,7 +52,8 @@ def _require_anchor_config():
 
 
 def _load_public_key():
-    _require_anchor_config()
+    if not ANCHOR_PUBLIC_KEY_FILE or not Path(ANCHOR_PUBLIC_KEY_FILE).is_file():
+        raise AnchorConfigurationError("Anchor public key file is unavailable")
     try:
         key = serialization.load_pem_public_key(
             Path(ANCHOR_PUBLIC_KEY_FILE).read_bytes()

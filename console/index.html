@@ -164,6 +164,35 @@ footer{color:#71839b;border-top-color:#cdd9e8}
     <div id="connection" class="muted">Not connected</div>
   </section>
 
+  <section class="panel">
+    <h2>Organization onboarding</h2>
+    <p class="muted">Provision a new customer tenant through the protected provisioning service. The generated tenant and approver keys are shown once.</p>
+    <div class="layout">
+      <div>
+        <label>Organization ID (UUID)</label>
+        <input id="organizationId" placeholder="Click Generate ID">
+        <button class="secondary" onclick="generateOrganizationId()">Generate ID</button>
+      </div>
+      <div>
+        <label>Tenant ID</label>
+        <input id="newTenantId" placeholder="customer_org_001">
+      </div>
+      <div>
+        <label>Organization display name</label>
+        <input id="newTenantName" placeholder="Customer organization">
+      </div>
+      <div>
+        <label>Primary approver ID</label>
+        <input id="newApproverId" value="organization-approver">
+      </div>
+    </div>
+    <label>Provisioning service key</label>
+    <input id="provisioningKey" type="password" autocomplete="off" placeholder="Paste provisioning key from secure secret store">
+    <button onclick="provisionOrganization()">Create organization and tenant</button>
+    <div id="provisionResult" class="result">No organization provisioned.</div>
+    <p class="warning">Provisioning credentials are privileged. They are used only for this request and cleared from the form afterward. Store the returned tenant and approver keys securely; they are displayed once.</p>
+  </section>
+
   <section class="grid">
     <div class="panel"><div class="muted">Registered agents</div><div class="metric" id="agentCount">—</div></div>
     <div class="panel"><div class="muted">Permissions</div><div class="metric" id="permissionCount">—</div></div>
@@ -192,6 +221,8 @@ footer{color:#71839b;border-top-color:#cdd9e8}
       <input id="permAction" value="send_email">
       <label>Resource</label>
       <input id="permResource" placeholder="invoice-123">
+      <label>Allowed purpose</label>
+      <input id="permPurpose" placeholder="invoice_processing">
       <label>Allow high-risk without approval?</label>
       <select id="highRisk"><option value="false">No — require approval</option><option value="true">Yes — explicitly allow</option></select>
       <button onclick="createPermission()">Create permission</button>
@@ -206,6 +237,8 @@ footer{color:#71839b;border-top-color:#cdd9e8}
       <input id="authAction" value="send_email">
       <label>Resource</label>
       <input id="authResource" placeholder="invoice-123">
+      <label>Purpose</label>
+      <input id="authPurpose" placeholder="invoice_processing">
       <label>Jurisdiction</label>
       <select id="jurisdiction"><option>IN-DPDP</option><option>EU-GDPR</option></select>
       <label>Risk level</label>
@@ -240,6 +273,22 @@ footer{color:#71839b;border-top-color:#cdd9e8}
       <p class="warning">Current gateway executor is simulation-only. It does not send emails or perform external business actions.</p>
     </section>
 
+    <section class="panel">
+      <h2>Tenant model provider</h2>
+      <label>Provider</label>
+      <select id="providerName">
+        <option value="groq">Groq</option>
+        <option value="openai">OpenAI</option>
+      </select>
+      <label>Model (optional)</label>
+      <input id="providerModel" placeholder="Leave blank for provider default">
+      <label>Provider API key</label>
+      <input id="providerSecret" type="password" autocomplete="off" placeholder="Paste tenant-owned provider key">
+      <button onclick="saveProviderCredential()">Validate & connect provider</button>
+      <button class="secondary" onclick="loadProviders()">Refresh provider status</button>
+      <div id="providerResult" class="result">No provider status loaded.</div>
+      <p class="warning">The key is sent once over HTTPS, validated against the provider, encrypted before storage, and never displayed again. The gateway encryption key must be configured by the operator before connecting BYOK.</p>
+    </section>
     <section class="panel">
       <h2>Agent registry</h2>
       <button class="refresh-btn" onclick="loadAgents()">Refresh agents</button>
@@ -297,6 +346,11 @@ function show(id,data){
   $(id).textContent=typeof data==="string"?data:JSON.stringify(data,null,2);
   log(id,data);
 }
+function showSensitiveOnce(id,data){
+  // One-time credentials are rendered for the operator but never copied into
+  // the console activity log or retained in the activityLog array.
+  $(id).textContent=JSON.stringify(data,null,2);
+}
 function notice(message){
   $("notice").textContent=message;
   $("notice").style.display="block";
@@ -334,7 +388,7 @@ async function connect(){
     const health=await api("/health",{headers:{}});
     $("gatewayStatus").textContent=health.status||"Online";
     $("connection").textContent=`Connected · ${health.service||"Gateway"} · ${health.version||""}`;
-    await Promise.all([loadAgents(),loadPermissions()]);
+    await Promise.all([loadAgents(),loadPermissions(),loadProviders()]);
     notice("Gateway connected.");
   }catch(e){
     $("gatewayStatus").textContent="Error";
@@ -357,6 +411,63 @@ async function registerAgent(){
     await loadAgents();
   }catch(e){show("agentResult",e.message);}
 }
+function generateOrganizationId(){
+  if(!window.crypto||!crypto.randomUUID){
+    show("provisionResult","This browser cannot generate a secure UUID. Generate one with a trusted UUID tool.");
+    return;
+  }
+  $("organizationId").value=crypto.randomUUID();
+}
+async function provisionOrganization(){
+  try{
+    if(!value("provisioningKey"))throw new Error("Provisioning service key is required.");
+    if(!value("organizationId")||!value("newTenantId")||!value("newTenantName"))
+      throw new Error("Organization ID, tenant ID and display name are required.");
+    const data=await api("/v1/internal/provisioning/tenants",{
+      method:"POST",
+      headers:{"X-Provisioning-Key":value("provisioningKey")},
+      body:JSON.stringify({
+        organization_id:value("organizationId"),
+        tenant_id:value("newTenantId"),
+        display_name:value("newTenantName"),
+        approver_id:value("newApproverId")||"organization-approver"
+      })
+    });
+    showSensitiveOnce("provisionResult",data);
+    notice("Organization provisioned. Secure the one-time credentials now.");
+  }catch(e){
+    show("provisionResult",e.message);
+  }finally{
+    $("provisioningKey").value="";
+  }
+}
+async function saveProviderCredential(){
+  const secret=value("providerSecret");
+  try{
+    if(!secret)throw new Error("Provider API key is required.");
+    const data=await api("/v1/providers/credentials",{
+      method:"POST",
+      body:JSON.stringify({
+        provider:value("providerName"),
+        api_key:secret,
+        model:value("providerModel")||null
+      })
+    });
+    $("providerSecret").value="";
+    show("providerResult",data);
+    await loadProviders();
+    notice("Provider credential validated and stored.");
+  }catch(e){
+    $("providerSecret").value="";
+    show("providerResult",e.message);
+  }
+}
+async function loadProviders(){
+  try{
+    const data=await api("/v1/providers");
+    $("providerResult").textContent=JSON.stringify(data,null,2);
+  }catch(e){$("providerResult").textContent=e.message;}
+}
 async function loadAgents(){
   try{
     const data=await api("/v1/agents");
@@ -375,6 +486,7 @@ async function createPermission(){
         agent_id:value("permAgent"),
         action:value("permAction"),
         resource:value("permResource"),
+        purpose:value("permPurpose"),
         allow_high_risk:value("highRisk")==="true"
       })
     });
@@ -388,7 +500,7 @@ async function loadPermissions(){
     const items=data.permissions||[];
     $("permissionCount").textContent=items.filter(p=>p.status==="active").length;
     $("permissionsTable").textContent=items.length?
-      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
+      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | purpose:${p.purpose||"legacy"} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
       "No permissions found.";
   }catch(e){$("permissionsTable").textContent=e.message;}
 }
@@ -400,6 +512,7 @@ async function authorize(){
         agent_id:value("authAgent"),
         action:value("authAction"),
         resource:value("authResource"),
+        purpose:value("authPurpose"),
         jurisdiction:value("jurisdiction"),
         risk_level:value("risk"),
         context:value("context")||null
