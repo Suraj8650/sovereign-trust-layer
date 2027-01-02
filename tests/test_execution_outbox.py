@@ -1,0 +1,102 @@
+"""Durable outbox state-machine tests using an isolated SQLite database."""
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import execution_outbox as outbox
+from gateway_database import connect_gateway_db
+
+
+class ExecutionOutboxTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp.name, "outbox.db")
+        self.env = patch.dict(os.environ, {"APPROVAL_DB_PATH": self.db_path})
+        self.env.start()
+        outbox.initialize_outbox_schema()
+
+    def tearDown(self):
+        self.env.stop()
+        self.temp.cleanup()
+
+    def enqueue(self, execution_id):
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with connect_gateway_db(path=self.db_path) as db:
+            outbox.enqueue_execution(
+                db, execution_id, "tenant-test", "idem-" + execution_id, timestamp
+            )
+        return execution_id
+
+    def test_success_requires_dispatch_lease_and_fencing_token(self):
+        self.enqueue("exec-success")
+        lease = outbox.claim_pending_execution("worker-a", execution_id="exec-success")
+        self.assertIsNotNone(lease)
+        self.assertFalse(outbox.mark_dispatching(lease["outbox_id"], "wrong-token"))
+        self.assertTrue(outbox.mark_dispatching(lease["outbox_id"], lease["lease_token"]))
+        self.assertFalse(outbox.complete_execution(lease["outbox_id"], "wrong-token"))
+        self.assertTrue(outbox.complete_execution(lease["outbox_id"], lease["lease_token"],
+                                                  provider_reference="provider-ref-1"))
+        with connect_gateway_db(path=self.db_path) as db:
+            row = db.execute(
+                "SELECT status, provider_reference FROM execution_outbox WHERE outbox_id=?",
+                (lease["outbox_id"],),
+            ).fetchone()
+        self.assertEqual(row["status"], "succeeded")
+        self.assertEqual(row["provider_reference"], "provider-ref-1")
+
+    def test_expired_pre_dispatch_lease_can_be_requeued(self):
+        self.enqueue("exec-pre-dispatch")
+        lease = outbox.claim_pending_execution("worker-a", execution_id="exec-pre-dispatch")
+        expired = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        with connect_gateway_db(path=self.db_path) as db:
+            db.execute(
+                "UPDATE execution_outbox SET lease_expires_at=? WHERE outbox_id=?",
+                (expired, lease["outbox_id"]),
+            )
+        result = outbox.recover_expired_leases()
+        self.assertEqual(result["safe_pre_dispatch_requeued"], 1)
+        with connect_gateway_db(path=self.db_path) as db:
+            status = db.execute(
+                "SELECT status FROM execution_outbox WHERE outbox_id=?",
+                (lease["outbox_id"],),
+            ).fetchone()["status"]
+        self.assertEqual(status, "pending")
+
+    def test_expired_dispatching_lease_is_quarantined_not_retried(self):
+        self.enqueue("exec-uncertain")
+        lease = outbox.claim_pending_execution("worker-a", execution_id="exec-uncertain")
+        self.assertTrue(outbox.mark_dispatching(lease["outbox_id"], lease["lease_token"]))
+        expired = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        with connect_gateway_db(path=self.db_path) as db:
+            db.execute(
+                "UPDATE execution_outbox SET lease_expires_at=? WHERE outbox_id=?",
+                (expired, lease["outbox_id"]),
+            )
+        result = outbox.recover_expired_leases()
+        self.assertEqual(result["dispatching_quarantined"], 1)
+        with connect_gateway_db(path=self.db_path) as db:
+            status = db.execute(
+                "SELECT status FROM execution_outbox WHERE outbox_id=?",
+                (lease["outbox_id"],),
+            ).fetchone()["status"]
+        self.assertEqual(status, "uncertain")
+        self.assertFalse(outbox.claim_pending_execution("worker-b", execution_id="exec-uncertain"))
+
+    def test_reconciliation_requires_evidence_and_is_terminal(self):
+        self.enqueue("exec-reconcile")
+        lease = outbox.claim_pending_execution("worker-a", execution_id="exec-reconcile")
+        outbox.mark_dispatching(lease["outbox_id"], lease["lease_token"])
+        outbox.mark_execution_uncertain(lease["outbox_id"], lease["lease_token"])
+        self.assertTrue(outbox.reconcile_terminal_outcome(
+            lease["outbox_id"], "tenant-test", "succeeded", "provider-query:abc123"
+        ))
+        self.assertFalse(outbox.claim_pending_execution("worker-b", execution_id="exec-reconcile"))
+        self.assertFalse(outbox.reconcile_terminal_outcome(
+            lease["outbox_id"], "tenant-test", "failed", "second-resolution"
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
