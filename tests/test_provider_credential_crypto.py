@@ -1,5 +1,5 @@
 """Cryptographic boundary tests for tenant provider credential encryption."""
-import unittest
+import base64\nimport unittest\nfrom unittest.mock import patch
 
 from tenant_provider_credentials import (
     encrypt_provider_secret,
@@ -40,6 +40,29 @@ class ProviderCredentialCryptoTests(unittest.TestCase):
                               self.model, version)).encode("utf-8")
         with self.assertRaises(Exception):
             AESGCM(self.key).decrypt(nonce, ciphertext, wrong_aad)
+
+    def test_decryption_requires_correct_tenant_context_and_key_version(self):
+        nonce, ciphertext, version = encrypt_provider_secret(
+            self.tenant, self.credential, self.provider, self.model,
+            "synthetic-provider-secret", version="test-v1", key=self.key,
+        )
+        env = {
+            "STL_PROVIDER_CREDENTIAL_KEK": base64.b64encode(self.key).decode("ascii"),
+            "STL_PROVIDER_CREDENTIAL_KEK_VERSION": "test-v1",
+        }
+        with patch.dict("os.environ", env):
+            self.assertEqual(
+                decrypt_provider_secret(
+                    self.tenant, self.credential, self.provider, self.model,
+                    nonce, ciphertext, version,
+                ),
+                "synthetic-provider-secret",
+            )
+            with self.assertRaises(HTTPException):
+                decrypt_provider_secret(
+                    "tenant-other", self.credential, self.provider, self.model,
+                    nonce, ciphertext, version,
+                )
 
     def test_nonce_is_unique_for_repeated_encryption(self):
         first = encrypt_provider_secret(
