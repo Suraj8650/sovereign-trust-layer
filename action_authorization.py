@@ -1325,7 +1325,7 @@ def execute_authorized_action(
             provider_reference = result.get("provider_reference")
             if not isinstance(provider_reference, str) or len(provider_reference) > 256:
                 provider_reference = None
-            db.execute("""
+            outbox_completed = db.execute("""
                 UPDATE execution_outbox
                 SET status='succeeded', provider_reference=?,
                     completed_at=?, updated_at=?, lease_owner=NULL,
@@ -1336,8 +1336,7 @@ def execute_authorized_action(
                 provider_reference, completed_at, completed_at,
                 execution_id, tenant_id, outbox_lease["lease_token"],
             ))
-            if db.execute("SELECT status FROM execution_outbox WHERE execution_id=? AND tenant_id=?",
-                           (execution_id, tenant_id)).fetchone()["status"] != "succeeded":
+            if outbox_completed.rowcount != 1:
                 raise sqlite3.IntegrityError("Execution outbox lease was lost before completion")
             append_audit_event(
                 db, "action.outbox_succeeded", tenant_id,
