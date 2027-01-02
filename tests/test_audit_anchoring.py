@@ -134,6 +134,22 @@ class ExternalAnchorTests(unittest.TestCase):
                 "anchor-001", client=client, public_key=self.public_key
             )
 
+    def test_checkpoint_refuses_empty_audit_chain(self):
+        with unittest.mock.patch.object(
+            audit_anchoring,
+            "verify_audit_chain",
+            return_value={
+                "valid": True,
+                "event_count": 0,
+                "head_hash": "0" * 64,
+            },
+        ):
+            with self.assertRaisesRegex(
+                audit_anchoring.AnchorVerificationError,
+                "empty audit chain",
+            ):
+                audit_anchoring.build_checkpoint()
+
     def test_checkpoint_cannot_repeat_same_ledger_sequence(self):
         first = audit_anchoring.build_checkpoint()
         receipt = self.make_receipt(first)
