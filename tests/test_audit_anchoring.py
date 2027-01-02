@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 import httpx
@@ -133,6 +134,22 @@ class ExternalAnchorTests(unittest.TestCase):
             audit_anchoring.verify_remote_anchor(
                 "anchor-001", client=client, public_key=self.public_key
             )
+
+    def test_checkpoint_refuses_empty_audit_chain(self):
+        with patch.object(
+            audit_anchoring,
+            "verify_audit_chain",
+            return_value={
+                "valid": True,
+                "event_count": 0,
+                "head_hash": "0" * 64,
+            },
+        ):
+            with self.assertRaisesRegex(
+                audit_anchoring.AnchorVerificationError,
+                "empty audit chain",
+            ):
+                audit_anchoring.build_checkpoint()
 
     def test_checkpoint_cannot_repeat_same_ledger_sequence(self):
         first = audit_anchoring.build_checkpoint()
