@@ -164,7 +164,7 @@ def initialize_database():
             }
             if not required_columns.issubset(column_names):
                 raise RuntimeError(
-                    "PostgreSQL action_authorizations digest schema is missing; apply migration 003"
+                    "PostgreSQL action_authorizations digest/purpose schema is missing; apply migrations 003 and 005"
                 )
             approval_columns = db.execute(
                 "SELECT column_name FROM information_schema.columns "
@@ -174,7 +174,7 @@ def initialize_database():
                 {row["column_name"] for row in approval_columns}
             ):
                 raise RuntimeError(
-                    "PostgreSQL approvals digest schema is missing; apply migration 003"
+                    "PostgreSQL approvals digest/purpose schema is missing; apply migrations 003 and 005"
                 )
         finally:
             db.close()
