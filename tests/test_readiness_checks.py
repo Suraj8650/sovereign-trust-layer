@@ -11,7 +11,7 @@ class ReadinessStorageTests(unittest.TestCase):
         self.db.execute.return_value.fetchall.return_value = [
             {"table_name": "audit_events"},
             {"table_name": "audit_chain_state"},
-            {"table_name": "audit_anchor_receipts"},
+            {"table_name": "audit_anchor_receipts"},\n            {"table_name": "execution_outbox"},\n            {"table_name": "tenant_provider_credentials"},\n            {"table_name": "tenant_provider_preferences"},
         ]
         self.db.execute.return_value.fetchone.return_value = (1,)
 
@@ -45,7 +45,7 @@ class ReadinessStorageTests(unittest.TestCase):
         self.db.execute.return_value.fetchall.return_value = [
             {"name": "audit_events"},
             {"name": "audit_chain_state"},
-            {"name": "audit_anchor_receipts"},
+            {"name": "audit_anchor_receipts"},\n            {"name": "execution_outbox"},\n            {"name": "tenant_provider_credentials"},\n            {"name": "tenant_provider_preferences"},
         ]
         self.db.execute.return_value.fetchone.return_value = ("ok",)
         with patch("readiness_checks.connect_gateway_db", return_value=self.db), patch(
