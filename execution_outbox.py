@@ -129,8 +129,6 @@ def claim_pending_execution(owner: str, lease_seconds: int = 60,
 
 
 def mark_dispatching(outbox_id: str, lease_token: str) -> bool:
-    if not isinstance(provider_reference, str) or not re.fullmatch(r"[A-Za-z0-9:._-]{1,256}", provider_reference):
-        provider_reference = None
     timestamp = now_utc()
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -156,6 +154,8 @@ def mark_dispatching(outbox_id: str, lease_token: str) -> bool:
 
 def complete_execution(outbox_id: str, lease_token: str,
                        provider_reference: str | None = None) -> bool:
+    if not isinstance(provider_reference, str) or not re.fullmatch(r"[A-Za-z0-9:._-]{1,256}", provider_reference):
+        provider_reference = None
     timestamp = now_utc()
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
