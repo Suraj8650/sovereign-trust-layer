@@ -41,7 +41,7 @@ def parse_proposal(content: str) -> dict[str, str]:
         raise ValueError("Proposal fields must be strings.")
     if recipient != FIXED_SYNTHETIC_RECIPIENT:
         raise ValueError("Recipient must equal the fixed synthetic demo recipient.")
-    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test", recipient):
+    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.test", recipient):
         raise ValueError("Only the fixed synthetic .test recipient is allowed.")
     if not subject.strip() or len(subject) > 200:
         raise ValueError("Subject must contain 1–200 characters.")
@@ -82,11 +82,19 @@ def _config(source: dict[str, str] | None) -> dict[str, str]:
     if missing:
         raise RuntimeError("Missing required environment variables: " + ", ".join(missing))
 
+    try:
+        llm_timeout_seconds = float(env.get("LLM_TIMEOUT_SECONDS", "120"))
+    except ValueError as exc:
+        raise RuntimeError("LLM_TIMEOUT_SECONDS must be a number.") from exc
+    if not 10 <= llm_timeout_seconds <= 300:
+        raise RuntimeError("LLM_TIMEOUT_SECONDS must be between 10 and 300.")
+
     return {
         # Local Ollama does not require an API key. Remote model endpoints do.
         "LLM_API_KEY": env.get("LLM_API_KEY", ""),
         "LLM_BASE_URL": llm_base_url,
         "LLM_MODEL": env.get("LLM_MODEL", "gpt-4o-mini"),
+        "LLM_TIMEOUT_SECONDS": str(llm_timeout_seconds),
         "STL_URL": _secure_base_url("STL_URL", env["STL_URL"]),
         "STL_TENANT_API_KEY": env["STL_TENANT_API_KEY"],
         "STL_AGENT_ID": env["STL_AGENT_ID"],
@@ -107,8 +115,11 @@ def run_once(
 
     cfg = _config(config)
     owns_model_client, owns_gateway_client = model_client is None, gateway_client is None
-    model_client = model_client or httpx.Client(timeout=30.0, follow_redirects=False)
-    gateway_client = gateway_client or httpx.Client(timeout=15.0, follow_redirects=False)
+    model_client = model_client or httpx.Client(
+        timeout=httpx.Timeout(float(cfg["LLM_TIMEOUT_SECONDS"]), connect=15.0),
+        follow_redirects=False,
+    )
+    gateway_client = gateway_client or httpx.Client(timeout=30.0, follow_redirects=False)
 
     try:
         model_response = model_client.post(
