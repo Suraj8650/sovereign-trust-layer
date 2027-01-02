@@ -71,6 +71,7 @@ jobs:
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/002_audit_append_only.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/003_action_digest_binding.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/004_audit_ots_proofs.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/005_purpose_bound_authorization.sql
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
@@ -131,7 +132,7 @@ jobs:
           for pidfile in /tmp/gateway-multi-a.pid /tmp/gateway-multi-b.pid; do
             if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; fi
           done
-      - name: Test canonical action digest and approval tamper resistance
+      - name: Test purpose-scoped authorization, canonical action digest and approval tamper resistance
         run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
       - name: Start PostgreSQL-backed gateway for MCP test
         run: |
