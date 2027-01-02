@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: sovereign-phone-pilot-smoke
@@ -25,7 +26,7 @@ jobs:
   hosted-model-agent:
     name: Run isolated model-agent staging smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: staging
     steps:
       - name: Checkout staging branch
@@ -54,6 +55,7 @@ jobs:
         run: python scripts/staging_model_agent_smoke.py
 
       - name: Submit and upgrade the resulting audit checkpoint
+        id: ots
         env:
           STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
         run: |
@@ -81,6 +83,53 @@ jobs:
             pending_confirmation|bitcoin_verified) ;;
             *) echo "Unexpected OTS status: $STATUS"; exit 1 ;;
           esac
+          echo "checkpoint_hash=$CHECKPOINT_HASH" >> "$GITHUB_OUTPUT"
+          echo "sequence_number=$SEQUENCE" >> "$GITHUB_OUTPUT"
+          echo "ots_status=$STATUS" >> "$GITHUB_OUTPUT"
           echo "- OpenTimestamps checkpoint: submitted and upgrade attempted (sequence $SEQUENCE; status $STATUS)." >> "$GITHUB_STEP_SUMMARY"
           echo "OTS upgrade attempted; current status: $STATUS"
 
+      - name: Install Cosign
+        if: steps.ots.outputs.checkpoint_hash != ''
+        uses: sigstore/cosign-installer@v3.9.0
+        with:
+          cosign-release: "v3.0.2"
+
+      - name: Publish hash-only checkpoint signature to public Rekor and verify inclusion
+        if: steps.ots.outputs.checkpoint_hash != ''
+        env:
+          CHECKPOINT_HASH: ${{ steps.ots.outputs.checkpoint_hash }}
+          SEQUENCE_NUMBER: ${{ steps.ots.outputs.sequence_number }}
+          OTS_STATUS: ${{ steps.ots.outputs.ots_status }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg hash "$CHECKPOINT_HASH" \
+            --arg sequence "$SEQUENCE_NUMBER" \
+            --arg ots_status "$OTS_STATUS" \
+            '{
+              format: "sovereign-trust-staging-checkpoint-v1",
+              environment: "staging",
+              checkpoint_hash: $hash,
+              sequence_number: ($sequence | tonumber),
+              ots_status: $ots_status
+            }' > staging-checkpoint.json
+
+          cosign sign-blob --yes --bundle staging-checkpoint.sigstore.json staging-checkpoint.json
+          cosign verify-blob staging-checkpoint.json \
+            --bundle staging-checkpoint.sigstore.json \
+            --certificate-identity="https://github.com/Suraj8650/sovereign-trust-layer/.github/workflows/phone-pilot-model-agent.yml@refs/heads/mission-021-render-staging-infrastructure" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+
+          echo "- Sigstore/Rekor: hash-only staging checkpoint signed; Rekor inclusion and workflow identity verified." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve public verification material
+        if: steps.ots.outputs.checkpoint_hash != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sovereign-staging-rekor-checkpoint
+          path: |
+            staging-checkpoint.json
+            staging-checkpoint.sigstore.json
+          if-no-files-found: error
+          retention-days: 90
