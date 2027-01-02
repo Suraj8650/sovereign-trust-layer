@@ -16,6 +16,21 @@ class ExecutionOutboxTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {"APPROVAL_DB_PATH": self.db_path})
         self.env.start()
         outbox.initialize_outbox_schema()
+        with connect_gateway_db(path=self.db_path) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS action_executions (
+                    execution_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+                    status TEXT NOT NULL, result_json TEXT, completed_at TEXT
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS execution_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    execution_id TEXT NOT NULL, authorization_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                    timestamp TEXT NOT NULL, details_json TEXT NOT NULL
+                )
+            """)
 
     def tearDown(self):
         self.env.stop()
@@ -24,6 +39,11 @@ class ExecutionOutboxTests(unittest.TestCase):
     def enqueue(self, execution_id):
         timestamp = datetime.now(timezone.utc).isoformat()
         with connect_gateway_db(path=self.db_path) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO action_executions "
+                "(execution_id, tenant_id, status) VALUES (?, ?, 'started')",
+                (execution_id, "tenant-test"),
+            )
             outbox.enqueue_execution(
                 db, execution_id, "tenant-test", "idem-" + execution_id, timestamp
             )
@@ -89,12 +109,31 @@ class ExecutionOutboxTests(unittest.TestCase):
         lease = outbox.claim_pending_execution("worker-a", execution_id="exec-reconcile")
         outbox.mark_dispatching(lease["outbox_id"], lease["lease_token"])
         outbox.mark_execution_uncertain(lease["outbox_id"], lease["lease_token"])
+        def verify_provider_evidence(claim):
+            self.assertEqual(claim["tenant_id"], "tenant-test")
+            self.assertEqual(claim["idempotency_key"], "idem-exec-reconcile")
+            return {
+                "verified": True,
+                "outcome": "succeeded",
+                "evidence_id": "provider-query:abc123",
+                "provider_reference": "provider-ref-reconciled",
+            }
+
         self.assertTrue(outbox.reconcile_terminal_outcome(
-            lease["outbox_id"], "tenant-test", "succeeded", "provider-query:abc123"
+            lease["outbox_id"], "tenant-test", "succeeded",
+            "provider-query:abc123", verify_provider_evidence
         ))
+        with connect_gateway_db(path=self.db_path) as db:
+            execution = db.execute(
+                "SELECT status, result_json FROM action_executions WHERE execution_id=?",
+                ("exec-reconcile",),
+            ).fetchone()
+        self.assertEqual(execution["status"], "succeeded")
+        self.assertIn("reconciled", execution["result_json"])
         self.assertFalse(outbox.claim_pending_execution("worker-b", execution_id="exec-reconcile"))
         self.assertFalse(outbox.reconcile_terminal_outcome(
-            lease["outbox_id"], "tenant-test", "failed", "second-resolution"
+            lease["outbox_id"], "tenant-test", "failed", "second-resolution",
+            verify_provider_evidence
         ))
 
 
