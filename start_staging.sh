@@ -7,6 +7,9 @@ AI_PID=""
 GATEWAY_PID=""
 WATCHDOG_PID=""
 
+# Apply reviewed, additive staging-only schema changes before gateway startup.
+python /app/scripts/apply_staging_migrations.py
+
 cleanup() {
   for pid in "$WATCHDOG_PID" "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
     if [ -n "$pid" ]; then
