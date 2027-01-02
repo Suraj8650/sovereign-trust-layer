@@ -184,6 +184,27 @@ class ActionDigestBindingTests(unittest.TestCase):
         self.assertEqual(executed.json()["request_digest"], auth["request_digest"])
         self.assertFalse(executed.json()["result"]["side_effect_performed"])
 
+        execution_id = executed.json()["execution_id"]
+        status = self.client.get(
+            f"/v1/executions/{execution_id}",
+            headers={"X-API-Key": "ci-tenant-key"},
+        )
+        self.assertEqual(status.status_code, 200, status.text)
+        status_body = status.json()
+        self.assertEqual(status_body["status"], "succeeded")
+        self.assertEqual(status_body["agent_id"], self.agent_id)
+        self.assertEqual(status_body["action"], "send_email")
+        self.assertTrue(status_body["result_recorded"])
+        self.assertEqual(
+            [event["event_type"] for event in status_body["events"]],
+            ["execution_started", "execution_succeeded"],
+        )
+        # Status reads expose metadata only, never arguments, resource, or result.
+        self.assertNotIn("result", status_body)
+        self.assertNotIn("action_arguments", status_body)
+        self.assertNotIn("resource", status_body)
+
+
 
     def test_permission_is_scoped_to_exact_declared_purpose(self):
         permission = self.client.post(
