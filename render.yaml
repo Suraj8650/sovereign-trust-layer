@@ -12,7 +12,7 @@ projects:
             plan: free
             dockerfilePath: ./Dockerfile.staging
             dockerContext: .
-            healthCheckPath: /ready
+            healthCheckPath: /health
             autoDeployTrigger: commit
             envVars:
               - key: MASTER_ADMIN_KEY
