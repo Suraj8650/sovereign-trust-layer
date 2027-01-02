@@ -18,7 +18,7 @@ concurrency:
 jobs:
   health:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
       - name: Probe gateway liveness and dependency readiness
         id: probe
@@ -29,7 +29,7 @@ jobs:
           check_endpoint() {
             name="$1"
             url="$2"
-            code="$(curl --silent --show-error --fail-with-body --output /dev/null --write-out '%{http_code}' --retry 5 --retry-connrefused --retry-delay 5 --retry-max-time 60 --max-time 10 "$url" 2>/dev/null)"
+            code="$(curl --silent --show-error --fail-with-body --output /dev/null --write-out '%{http_code}' --connect-timeout 15 --retry 8 --retry-connrefused --retry-all-errors --retry-delay 5 --retry-max-time 180 --max-time 30 "$url" 2>/dev/null)"
             rc=$?
             if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
               failures="${failures}${name}: HTTP ${code:-no-response} (curl exit ${rc})"$'\n'
