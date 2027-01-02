@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 import httpx
 
 
-READINESS_DEADLINE_SECONDS = 90
+READINESS_DEADLINE_SECONDS = 180
 READINESS_RETRY_SECONDS = 5
 
 
@@ -168,6 +168,7 @@ def main() -> int:
                     "LLM_API_KEY": provider_key,
                     "LLM_BASE_URL": provider_base,
                     "LLM_MODEL": os.getenv("LLM_MODEL", "gpt-4o-mini"),
+                    "LLM_TIMEOUT_SECONDS": os.getenv("LLM_TIMEOUT_SECONDS", "120"),
                     "STL_URL": base_url,
                     "STL_TENANT_API_KEY": tenant_key,
                     "STL_AGENT_ID": agent_id,
@@ -184,7 +185,7 @@ def main() -> int:
                 env=child_env,
                 capture_output=True,
                 text=True,
-                timeout=120,
+                timeout=300,
                 check=False,
             )
             if completed.returncode != 0:
