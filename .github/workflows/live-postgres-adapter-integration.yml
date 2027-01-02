@@ -137,6 +137,8 @@ jobs:
           done
       - name: Test purpose-scoped authorization, canonical action digest and approval tamper resistance
         run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
+      - name: Test bounded non-transitive agent delegation and revocation
+        run: python -m unittest discover -s tests -p "test_delegated_authority.py" -v
       - name: Start PostgreSQL-backed gateway for MCP test
         run: |
           uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning > /tmp/gateway.log 2>&1 &
