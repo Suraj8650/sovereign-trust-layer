@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Probe gateway liveness and dependency readiness
+      - name: Probe gateway liveness
         id: probe
         shell: bash
         run: |
@@ -83,9 +83,8 @@ jobs:
                 "",
                 "Endpoints:",
                 "- https://sovereign-staging-gateway-xv6n.onrender.com/health",
-                "- https://sovereign-staging-gateway-xv6n.onrender.com/ready",
                 "",
-                "This monitor checks staging only. Investigate Render deploys, gateway logs, PostgreSQL readiness and OPA health. Do not disable fail-closed policy enforcement."
+                "This monitor checks staging gateway liveness only; it does not certify database or OPA readiness. Investigate those dependencies separately when diagnosing an incident. Do not disable fail-closed policy enforcement."
               ].join("\n");
               if (incident) {
                 await github.rest.issues.update({
