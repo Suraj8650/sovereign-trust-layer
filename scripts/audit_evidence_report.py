@@ -15,7 +15,7 @@ from pathlib import Path
 
 from gateway_database import connect_gateway_db, postgres_enabled
 from postgres_audit_integrity import verify_postgres_audit_chain
-from audit_anchoring import verify_signed_receipt, verify_remote_anchor
+from audit_anchoring import verify_signed_receipt, verify_remote_anchor, canonical_json
 from audit_ots import _is_bitcoin_verified, _run_ots
 
 
@@ -40,9 +40,17 @@ def build_report(verify_remote: bool = True) -> dict:
     for row in anchors:
         receipt = json.loads(row["receipt_json"])
         signature_valid = False
+        checkpoint_hash_matches = False
         remote_valid = None
         try:
-            signature_valid = bool(verify_signed_receipt(receipt))
+            calculated_hash = hashlib.sha256(
+                canonical_json(receipt["checkpoint"]).encode("utf-8")
+            ).hexdigest()
+            checkpoint_hash_matches = (
+                calculated_hash == row["checkpoint_hash"]
+                and int(receipt["checkpoint"]["sequence_number"]) == int(row["sequence_number"])
+            )
+            signature_valid = bool(verify_signed_receipt(receipt)) and checkpoint_hash_matches
         except Exception:
             signature_valid = False
         if verify_remote and signature_valid:
