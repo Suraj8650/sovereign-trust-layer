@@ -101,6 +101,9 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
     agent_credential = agent.get("agent_credential")
     record(results, "agent credential returned once", isinstance(agent_credential, str) and bool(agent_credential),
            "credential present in response; value intentionally not displayed")
+    if not isinstance(agent_credential, str) or not agent_credential:
+        raise CheckFailure("Agent registration did not return a usable credential")
+    agent_headers = {**tenant_headers, "X-Agent-Key": agent_credential}
     expect(results, "tenant agent listing", 200, "GET", "/v1/agents", headers=tenant_headers)
 
     expect(results, "create narrow synthetic permission", 201, "POST", "/v1/control/permissions",
@@ -109,7 +112,7 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
                   "allow_high_risk": False})
 
     low = expect(results, "low-risk authorization allow", 200, "POST", "/v1/authorize",
-                 headers=tenant_headers,
+                 headers=agent_headers,
                  body={"agent_id": agent_id, "action": action, "resource": resource,
                        "jurisdiction": jurisdiction, "risk_level": "low",
                        "context": "synthetic hosted smoke test"})
@@ -121,7 +124,7 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
 
     idem = "hosted-smoke-" + uuid.uuid4().hex
     execution = expect(results, "simulation execution", 200, "POST", f"/v1/execute/{low_id}",
-                       headers={**tenant_headers, "Idempotency-Key": idem})
+                       headers={**agent_headers, "Idempotency-Key": idem})
     simulated = execution.get("result", {})
     record(results, "execution has no real side effect",
            simulated.get("mode") == "simulation" and simulated.get("side_effect_performed") is False,
@@ -135,10 +138,10 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
            replay.get("replayed") is True, "same authorization and idempotency key replayed")
     expect(results, "different idempotency key rejected for same authorization", 409,
             "POST", f"/v1/execute/{low_id}",
-            headers={**tenant_headers, "Idempotency-Key": "different-" + uuid.uuid4().hex})
+            headers={**agent_headers, "Idempotency-Key": "different-" + uuid.uuid4().hex})
 
     high = expect(results, "high-risk request requires human approval", 200, "POST", "/v1/authorize",
-                  headers=tenant_headers,
+                  headers=agent_headers,
                   body={"agent_id": agent_id, "action": action, "resource": resource,
                         "jurisdiction": jurisdiction, "risk_level": "high",
                         "context": "synthetic approval-gate verification"})
@@ -156,7 +159,7 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
 
     expect(results, "pending approval cannot execute", 409, "POST",
             f"/v1/execute/{high['authorization_id']}",
-            headers={**tenant_headers, "Idempotency-Key": "pending-" + uuid.uuid4().hex})
+            headers={**agent_headers, "Idempotency-Key": "pending-" + uuid.uuid4().hex})
 
     rejected = expect(results, "human approver rejects synthetic request", 200, "POST",
                       f"/v1/approvals/{approval_id}/decision", headers=approver_headers,
@@ -167,7 +170,7 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
 
     expect(results, "rejected approval blocks execution", 403, "POST",
             f"/v1/execute/{high['authorization_id']}",
-            headers={**tenant_headers, "Idempotency-Key": "rejected-" + uuid.uuid4().hex})
+            headers={**agent_headers, "Idempotency-Key": "rejected-" + uuid.uuid4().hex})
 
 
 def main() -> int:
