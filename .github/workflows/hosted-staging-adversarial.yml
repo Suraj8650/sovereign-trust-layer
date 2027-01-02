@@ -56,7 +56,7 @@ jobs:
         run: python scripts/staging_provision_test_tenants.py
       - name: Run hosted adversarial security suite
         run: python scripts/staging_adversarial_smoke.py
-      - name: Execute constrained live model-agent test
+      - name: Execute constrained live Groq model-agent test
         if: inputs.run_live_model_agent || (github.event_name == 'push' && env.STL_STAGING_MODEL_PROVIDER_API_KEY != '')
         run: |
           if [ -z "$STL_STAGING_MODEL_PROVIDER_API_KEY" ]; then
@@ -65,8 +65,8 @@ jobs:
           fi
           python scripts/staging_model_agent_smoke.py
         env:
-          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.openai.com/v1' }}
-          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'gpt-4o-mini' }}
+          LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.groq.com/openai/v1' }}
+          LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'llama-3.3-70b-versatile' }}
       - name: Record verification summary
         if: always()
         run: |
@@ -75,6 +75,6 @@ jobs:
             echo "- Target: isolated Render staging gateway"
             echo "- Tenant isolation, approval, replay and revocation suite: see preceding job step"
             echo "- Real authorization expiry requested: ${{ inputs.include_expiry || 'false' }}"
-            echo "- Live model-agent test: explicitly requested on dispatch or automatically enabled on push when its secret exists"
+            echo "- Live Groq model-agent test: explicitly requested on dispatch or automatically enabled on push when its secret exists"
             echo "- All executions are constrained to synthetic .test resources and gateway simulation."
           } >> "$GITHUB_STEP_SUMMARY"
