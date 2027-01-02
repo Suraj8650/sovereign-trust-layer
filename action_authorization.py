@@ -75,7 +75,7 @@ if not {
     raise RuntimeError("Approver tenant must exist in TENANT_API_KEYS")
 
 
-def permissions_for_tenant(tenant_id, agent_id):
+def permissions_for_tenant(tenant_id, agent_id=None):
     """Resolve permissions from the tenant's database-backed control plane.
 
     Environment permissions are retained only for explicitly enabled local
@@ -85,7 +85,10 @@ def permissions_for_tenant(tenant_id, agent_id):
     try:
         if tenant_is_managed(tenant_id):
             direct = get_action_permissions(tenant_id)
-            delegated = get_delegated_action_permissions(tenant_id, agent_id)
+            delegated = (
+                get_delegated_action_permissions(tenant_id, agent_id)
+                if agent_id is not None else []
+            )
             return direct + delegated
     except sqlite3.Error as exc:
         raise HTTPException(
