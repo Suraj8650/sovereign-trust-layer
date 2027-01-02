@@ -300,7 +300,7 @@ def reconcile_terminal_outcome(
               outbox_id, tenant_id))
         if result.rowcount != 1:
             return False
-        db.execute("""
+        execution_update = db.execute("""
             UPDATE action_executions
             SET status=?, result_json=?, completed_at=?
             WHERE execution_id=? AND tenant_id=? AND status='started'
@@ -313,6 +313,8 @@ def reconcile_terminal_outcome(
             }),
             timestamp, row["execution_id"], tenant_id,
         ))
+        if execution_update.rowcount != 1:
+            raise sqlite3.IntegrityError("Uncertain execution record could not be reconciled atomically")
         db.execute("""
             INSERT INTO execution_events (
                 execution_id, authorization_id, tenant_id,
