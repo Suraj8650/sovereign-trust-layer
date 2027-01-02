@@ -3,6 +3,7 @@
 Delegations are created by the tenant control plane, not by an agent. A grant
 can only reference an existing direct permission and an active delegate identity.
 """
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -16,7 +17,7 @@ from audit_integrity import append_audit_event
 from postgres_audit_integrity import append_postgres_audit_event
 
 router = APIRouter()
-DB_PATH = "/var/lib/trust/approvals.db"
+DB_PATH = os.getenv("APPROVAL_DB_PATH", "/var/lib/trust/approvals.db")
 MAX_DELEGATION_HOURS = 24
 
 
