@@ -138,6 +138,17 @@ class DelegatedAuthorityTests(unittest.TestCase):
         denied = self.authorize_child()
         self.assertEqual(denied.status_code, 200, denied.text)
         self.assertEqual(denied.json()["decision"], "deny")
+        delegations = self.client.get(
+            "/v1/control/delegations",
+            headers=self.tenant_headers,
+        )
+        self.assertEqual(delegations.status_code, 200, delegations.text)
+        matching = [
+            item for item in delegations.json()["delegations"]
+            if item["delegation_id"] == grant.json()["delegation_id"]
+        ]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]["status"], "revoked")
 
 
 if __name__ == "__main__":
