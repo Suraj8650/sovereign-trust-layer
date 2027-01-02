@@ -359,7 +359,7 @@ class ActionDigestBindingTests(unittest.TestCase):
         self.assertEqual(status.json()["delivery"]["status"], "succeeded")
         self.assertEqual(
             [event["event_type"] for event in status.json()["events"]],
-            ["execution_started", "execution_dispatch_resumed", "execution_succeeded"],
+            ["execution_started", "execution_dispatch_resume_attempted", "execution_succeeded"],
         )
 
         replay = self.client.post(
