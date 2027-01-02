@@ -106,6 +106,7 @@ class ActionDigestBindingTests(unittest.TestCase):
                 "resource": "email:alice@example.test",
                 "jurisdiction": "IN-DPDP",
                 "risk_level": "high",
+                "purpose": "quarterly_communications",
                 "context": "digest binding integration test",
                 "action_arguments": action_arguments,
             },
@@ -123,6 +124,7 @@ class ActionDigestBindingTests(unittest.TestCase):
         approval_body = approval.json()
         self.assertEqual(approval_body["request_digest"], auth["request_digest"])
         self.assertEqual(approval_body["action_arguments"], action_arguments)
+        self.assertEqual(approval_body["purpose"], "quarterly_communications")
 
         changed = {
             **action_arguments,
