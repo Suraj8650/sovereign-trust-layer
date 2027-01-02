@@ -7,13 +7,14 @@ This is an evidence record for the isolated STL staging environment. It is not a
 - Render service: `sovereign-staging-gateway-xv6n`
 - URL: https://sovereign-staging-gateway-xv6n.onrender.com
 - Branch: `mission-021-render-staging-infrastructure`
-- Live commit: `0b2480975b0e2798bcfea8d6dc1109b41a28aa81`
-- Render deploy: `dep-dcseqlo473hc73fsjb20` — status `live`
+- Live branch head: `a24b0d9b3d4ef1eeb08426d0001b8650dfa8da35` (includes the gateway CORS change from `42676feb0c8b5a2f3c7ff2817b037a325c38d7f0`)
+- Render deploy: `dep-dcses7qklsis73b5u2j0` — status `live`
 - Render region / plan / instances: Singapore / Free / one instance
 - The combined purpose-bound authorization and bounded delegated-authority release is deployed.
 - The staging startup runner applied and logged successful completion of migrations `005_purpose_bound_authorization.sql` and `006_delegated_authority.sql` before starting the updated gateway.
 - Render logs then showed OPA health ready, Uvicorn application startup complete, `GET /health` HTTP 200, and `GET /ready` HTTP 200 on the new instance.
-- The static Trust Console is deployed from `main`; latest live frontend commit: `361bc1cfc968b6246eb4d6877a70426df2017bc2`.
+- The static Trust Console is deployed from `main`; latest live frontend commit: `e83462ba0c557d9e2af962b1d8cc51f7a0a929eb`.
+- The gateway CORS policy permits only the first-party static console origin (`https://sovereign-trust-layer-1.onrender.com`), with the required API-key and idempotency headers; browser credentials/cookies are not enabled. Staging Container Smoke push run `53297749962` passed the allowlisted preflight, rejected an untrusted origin, verified hosted PostgreSQL readiness, and sampled hosted readiness stability.
 - No production service or production database was changed. Real email, payment, CRM, file-write and other external side effects remain disabled.
 
 ## Release checks on the combined PR
