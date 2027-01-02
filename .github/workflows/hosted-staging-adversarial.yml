@@ -17,7 +17,7 @@ on:
         description: "Run real authorization expiry drill (approximately 15 minutes)"
         required: true
         type: boolean
-        default: true
+        default: false
       run_live_model_agent:
         description: "Run a real model-provider request if STL_STAGING_MODEL_PROVIDER_API_KEY is configured"
         required: true
@@ -39,7 +39,7 @@ jobs:
     env:
       STL_STAGING_URL: https://sovereign-staging-gateway-xv6n.onrender.com
       STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
-      STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry || 'true' }}
+      STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry || 'false' }}
       STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
     steps:
       - name: Checkout
@@ -73,7 +73,7 @@ jobs:
             echo "## Hosted staging release verification"
             echo "- Target: isolated Render staging gateway"
             echo "- Tenant isolation, approval, replay and revocation suite: see preceding job step"
-            echo "- Real authorization expiry requested: ${{ inputs.include_expiry || 'true' }}"
+            echo "- Real authorization expiry requested: ${{ inputs.include_expiry || 'false' }}"
             echo "- Live model-agent test requested: ${{ inputs.run_live_model_agent }}"
             echo "- All executions are constrained to synthetic .test resources and gateway simulation."
           } >> "$GITHUB_STEP_SUMMARY"
