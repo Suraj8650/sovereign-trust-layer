@@ -1168,13 +1168,13 @@ def execute_authorized_action(
                         execution_id, authorization_id, tenant_id,
                         event_type, timestamp, details_json
                     )
-                    VALUES (?, ?, ?, 'execution_dispatch_resumed', ?, ?)
+                    VALUES (?, ?, ?, 'execution_dispatch_resume_attempted', ?, ?)
                 """, (
                     execution_id, authorization_id, tenant_id, created_at,
                     json.dumps({"request_digest": authorization["request_digest"]}),
                 ))
                 append_audit_event(
-                    db, "action.execution_dispatch_resumed", tenant_id,
+                    db, "action.execution_dispatch_resume_attempted", tenant_id,
                     authorization["agent_id"],
                     {"execution_id": execution_id,
                      "authorization_id": authorization_id,
