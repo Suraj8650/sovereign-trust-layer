@@ -9,6 +9,8 @@ on:
       - mission-020-action-digest-binding
       - mission-020-mcp-payload-bound-demo
       - mission-021-render-staging-infrastructure
+      - mission-022-purpose-bound-authorization
+      - mission-023-delegated-authority
       - mission-023-opentimestamps-audit-anchor
   pull_request:
     branches:
@@ -71,10 +73,12 @@ jobs:
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/002_audit_append_only.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/003_action_digest_binding.sql
           psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/004_audit_ots_proofs.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/005_purpose_bound_authorization.sql
+          psql "$GATEWAY_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/postgresql/006_delegated_authority.sql
         env:
           PGPASSWORD: trust_test_password
       - name: Compile adapter and integration tests
-        run: python -m py_compile gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_audit_anchoring.py tests/test_audit_ots.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py scripts/staging_adversarial_smoke.py tests/test_multi_instance_gateway_api.py tests/test_action_digest_binding.py tests/test_mcp_gateway_e2e.py
+        run: python -m py_compile scripts/apply_staging_migrations.py delegated_authority.py gateway_database.py postgres_audit_integrity.py tests/test_postgres_live_integration.py tests/test_postgres_audit_integrity.py tests/test_postgres_audit_anchoring.py tests/test_audit_ots.py tests/test_postgres_runtime_guard.py tests/test_postgres_gateway_api_integration.py scripts/staging_adversarial_smoke.py tests/test_multi_instance_gateway_api.py tests/test_action_digest_binding.py tests/test_delegated_authority.py tests/test_mcp_gateway_e2e.py
       - name: Test real PostgreSQL connection, transaction lock and schema
         run: python -m unittest discover -s tests -p "test_postgres_live_integration.py" -v
       - name: Test PostgreSQL audit append, verification and tamper detection
@@ -131,8 +135,10 @@ jobs:
           for pidfile in /tmp/gateway-multi-a.pid /tmp/gateway-multi-b.pid; do
             if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; fi
           done
-      - name: Test canonical action digest and approval tamper resistance
+      - name: Test purpose-scoped authorization, canonical action digest and approval tamper resistance
         run: python -m unittest discover -s tests -p "test_action_digest_binding.py" -v
+      - name: Test bounded non-transitive agent delegation and revocation
+        run: python -m unittest discover -s tests -p "test_delegated_authority.py" -v
       - name: Start PostgreSQL-backed gateway for MCP test
         run: |
           uvicorn main:app --host 127.0.0.1 --port 8000 --log-level warning > /tmp/gateway.log 2>&1 &

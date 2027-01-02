@@ -7,6 +7,11 @@ AI_PID=""
 GATEWAY_PID=""
 WATCHDOG_PID=""
 
+# Apply reviewed, idempotent staging-only schema changes before the gateway starts.
+# The runner refuses to operate unless this image sets STL_STAGING=1.
+echo "Checking required staging database migrations"
+python /app/scripts/apply_staging_migrations.py
+
 cleanup() {
   for pid in "$WATCHDOG_PID" "$GATEWAY_PID" "$AI_PID" "$OPA_PID"; do
     if [ -n "$pid" ]; then

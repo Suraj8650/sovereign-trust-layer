@@ -25,6 +25,7 @@ from identity_auth import (
     ALLOW_LEGACY_ENV_CREDENTIALS,
 )
 from tenant_control_plane import get_action_permissions, tenant_is_managed
+from delegated_authority import get_delegated_action_permissions
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 from action_adapters import ActionExecutionContext, AdapterExecutionError, get_action_adapter
 
@@ -74,7 +75,7 @@ if not {
     raise RuntimeError("Approver tenant must exist in TENANT_API_KEYS")
 
 
-def permissions_for_tenant(tenant_id):
+def permissions_for_tenant(tenant_id, agent_id=None):
     """Resolve permissions from the tenant's database-backed control plane.
 
     Environment permissions are retained only for explicitly enabled local
@@ -83,7 +84,12 @@ def permissions_for_tenant(tenant_id):
     """
     try:
         if tenant_is_managed(tenant_id):
-            return get_action_permissions(tenant_id)
+            direct = get_action_permissions(tenant_id)
+            delegated = (
+                get_delegated_action_permissions(tenant_id, agent_id)
+                if agent_id is not None else []
+            )
+            return direct + delegated
     except sqlite3.Error as exc:
         raise HTTPException(
             status_code=503,
@@ -109,6 +115,7 @@ class ActionRequest(BaseModel):
     resource: str = Field(min_length=1, max_length=512)
     jurisdiction: str = Field(min_length=1, max_length=32)
     risk_level: str
+    purpose: str = Field(default="", max_length=256)
     context: str | None = Field(default=None, max_length=1000)
     action_arguments: dict[str, Any] = Field(default_factory=dict)
 
@@ -159,21 +166,21 @@ def initialize_database():
             ).fetchall()
             column_names = {row["column_name"] for row in columns}
             required_columns = {
-                "resource", "request_digest", "action_arguments_json"
+                "resource", "request_digest", "action_arguments_json", "purpose"
             }
             if not required_columns.issubset(column_names):
                 raise RuntimeError(
-                    "PostgreSQL action_authorizations digest schema is missing; apply migration 003"
+                    "PostgreSQL action_authorizations digest/purpose schema is missing; apply migrations 003 and 005"
                 )
             approval_columns = db.execute(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'approvals'"
             ).fetchall()
-            if not {"request_digest", "action_arguments_json"}.issubset(
+            if not {"request_digest", "action_arguments_json", "purpose"}.issubset(
                 {row["column_name"] for row in approval_columns}
             ):
                 raise RuntimeError(
-                    "PostgreSQL approvals digest schema is missing; apply migration 003"
+                    "PostgreSQL approvals digest/purpose schema is missing; apply migrations 003 and 005"
                 )
         finally:
             db.close()
@@ -185,6 +192,7 @@ def initialize_database():
                 tenant_id TEXT NOT NULL,
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
                 resource_hash TEXT NOT NULL,
                 jurisdiction TEXT NOT NULL,
                 risk_level TEXT NOT NULL,
@@ -206,6 +214,8 @@ def initialize_database():
             db.execute("ALTER TABLE approvals ADD COLUMN request_digest TEXT NOT NULL DEFAULT ''")
         if "action_arguments_json" not in approval_columns:
             db.execute("ALTER TABLE approvals ADD COLUMN action_arguments_json TEXT NOT NULL DEFAULT '{}'")
+        if "purpose" not in approval_columns:
+            db.execute("ALTER TABLE approvals ADD COLUMN purpose TEXT NOT NULL DEFAULT ''")
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_approvals_tenant_status
             ON approvals (tenant_id, status)
@@ -231,6 +241,7 @@ def initialize_database():
                 tenant_id TEXT NOT NULL,
                 agent_id TEXT NOT NULL,
                 action TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
                 resource TEXT,
                 resource_hash TEXT NOT NULL,
                 jurisdiction TEXT NOT NULL,
@@ -263,6 +274,10 @@ def initialize_database():
         if "action_arguments_json" not in columns:
             db.execute(
                 "ALTER TABLE action_authorizations ADD COLUMN action_arguments_json TEXT NOT NULL DEFAULT '{}'"
+            )
+        if "purpose" not in columns:
+            db.execute(
+                "ALTER TABLE action_authorizations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''"
             )
 
         db.execute("""
@@ -325,10 +340,10 @@ def canonical_action_arguments(arguments):
 
 def action_request_digest(
     tenant_id, agent_id, action, resource, jurisdiction,
-    risk_level, policy_version, action_arguments_json,
+    risk_level, policy_version, action_arguments_json, purpose="",
 ):
     envelope = {
-        "schema": "sovereign-action-envelope-v1",
+        "schema": "sovereign-action-envelope-v2",
         "tenant_id": tenant_id,
         "agent_id": agent_id,
         "action": action,
@@ -336,6 +351,7 @@ def action_request_digest(
         "jurisdiction": jurisdiction,
         "risk_level": risk_level,
         "policy_version": policy_version,
+        "purpose": purpose,
         "action_arguments": json.loads(action_arguments_json),
     }
     canonical = json.dumps(
@@ -363,7 +379,7 @@ def validate_stored_action_digest(row):
     expected = action_request_digest(
         row["tenant_id"], row["agent_id"], row["action"], row["resource"],
         row["jurisdiction"], row["risk_level"], row["policy_version"],
-        canonical_stored_arguments,
+        canonical_stored_arguments, row["purpose"],
     )
     if not row["request_digest"] or not secrets.compare_digest(
         expected, row["request_digest"]
@@ -442,15 +458,15 @@ def create_pending_approval(
     with get_database() as db:
         db.execute("""
             INSERT INTO approvals (
-                approval_id, tenant_id, agent_id, action,
+                approval_id, tenant_id, agent_id, action, purpose,
                 resource_hash, jurisdiction, risk_level, status,
                 reasons_json, policy_version, request_digest,
                 action_arguments_json, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
         """, (
             approval_id, tenant_id, request.agent_id, request.action,
-            resource_digest(request.resource), request.jurisdiction,
+            request.purpose, resource_digest(request.resource), request.jurisdiction,
             request.risk_level, json.dumps(reasons), policy_version,
             request_digest, action_arguments_json, created_at
         ))
@@ -486,15 +502,15 @@ def store_authorization(
     with get_database() as db:
         db.execute("""
             INSERT INTO action_authorizations (
-                authorization_id, tenant_id, agent_id, action,
+                authorization_id, tenant_id, agent_id, action, purpose,
                 resource, resource_hash, jurisdiction, risk_level, decision,
                 approval_id, policy_version, request_digest,
                 action_arguments_json, created_at, expires_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             authorization_id, tenant_id, request.agent_id,
-            request.action, request.resource,
+            request.action, request.purpose, request.resource,
             resource_digest(request.resource),
             request.jurisdiction, request.risk_level, decision,
             approval_id, policy_version, request_digest,
@@ -519,6 +535,7 @@ def approval_response(row):
         "tenant_id": row["tenant_id"],
         "agent_id": row["agent_id"],
         "action": row["action"],
+        "purpose": row["purpose"],
         "resource_hash": row["resource_hash"],
         "request_digest": row["request_digest"],
         "action_arguments": json.loads(row["action_arguments_json"]),
@@ -570,8 +587,9 @@ def evaluate_current_policy(row, permissions=None):
             "resource": resource,
             "jurisdiction": row["jurisdiction"],
             "risk_level": row["risk_level"],
+            "purpose": row["purpose"],
             "action_arguments": json.loads(row["action_arguments_json"]),
-            "permissions": permissions if permissions is not None else permissions_for_tenant(row["tenant_id"]),
+            "permissions": permissions if permissions is not None else permissions_for_tenant(row["tenant_id"], row["agent_id"]),
         }
     }
 
@@ -633,8 +651,9 @@ def authorize_action(
             "resource": request.resource,
             "jurisdiction": request.jurisdiction,
             "risk_level": request.risk_level,
+            "purpose": request.purpose,
             "action_arguments": request.action_arguments,
-            "permissions": permissions_for_tenant(tenant_id),
+            "permissions": permissions_for_tenant(tenant_id, request.agent_id),
         }
     }
 
@@ -672,7 +691,7 @@ def authorize_action(
     request_digest = action_request_digest(
         tenant_id, request.agent_id, request.action, request.resource,
         request.jurisdiction, request.risk_level, result["policy_version"],
-        action_arguments_json,
+        action_arguments_json, request.purpose,
     )
 
     if (
@@ -726,6 +745,7 @@ def authorize_action(
         "reasons": reasons,
         "tenant_id": tenant_id,
         "policy_version": result["policy_version"],
+        "purpose": request.purpose,
         "request_digest": request_digest,
         "action_executed": False,
     }
@@ -924,7 +944,7 @@ def execute_authorized_action(
         tenant_id, authorization["agent_id"], authorization["action"],
         authorization["resource"], authorization["jurisdiction"],
         authorization["risk_level"], authorization["policy_version"],
-        action_arguments_json,
+        action_arguments_json, authorization["purpose"],
     )
     if (
         not secrets.compare_digest(action_arguments_json, stored_arguments_json)
@@ -986,6 +1006,7 @@ def execute_authorized_action(
             or approval["resource_hash"] != authorization["resource_hash"]
             or approval["risk_level"] != authorization["risk_level"]
             or approval["jurisdiction"] != authorization["jurisdiction"]
+            or approval["purpose"] != authorization["purpose"]
             or approval["request_digest"] != authorization["request_digest"]
             or approval["action_arguments_json"] != authorization["action_arguments_json"]
         ):
@@ -1010,7 +1031,7 @@ def execute_authorized_action(
     # network dependency and must never run while a transaction lock is
     # held: another request on this request path could otherwise stall other requests
     # while waiting for that same lock.
-    permissions_snapshot = permissions_for_tenant(tenant_id)
+    permissions_snapshot = permissions_for_tenant(tenant_id, authorization["agent_id"])
     current_policy = evaluate_current_policy(authorization, permissions_snapshot)
 
     execution_id = str(uuid.uuid4())
@@ -1056,7 +1077,7 @@ def execute_authorized_action(
             # Compare the permission snapshot under the lock so a concurrent
             # grant/revocation cannot slip between policy evaluation and the
             # execution reservation. Permission mutations use this same lock.
-            current_permissions = permissions_for_tenant(tenant_id)
+            current_permissions = permissions_for_tenant(tenant_id, authorization["agent_id"])
             if not secrets.compare_digest(
                 canonical_permission_snapshot(permissions_snapshot),
                 canonical_permission_snapshot(current_permissions),

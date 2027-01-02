@@ -2,7 +2,8 @@ FROM openpolicyagent/opa:1.0.0 AS opa
 
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV STL_STAGING=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
@@ -13,13 +14,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --from=opa /opa /usr/local/bin/opa
 
-COPY main.py gateway_database.py action_authorization.py action_adapters.py agent_identity.py \
+COPY main.py gateway_database.py action_authorization.py action_adapters.py agent_identity.py delegated_authority.py \
      tenant_control_plane.py tenant_credential_admin.py identity_auth.py \
      audit_integrity.py postgres_audit_integrity.py readiness_checks.py audit_anchoring.py audit_ots.py \
      license_verification.py mock_ai.py ./
 COPY trust.rego /policies/trust.rego
 COPY console ./console
 COPY start_staging.sh ./start_staging.sh
+COPY scripts/apply_staging_migrations.py ./scripts/apply_staging_migrations.py
+COPY migrations/postgresql ./migrations/postgresql
 
 RUN groupadd --system --gid 10001 trust \
     && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin trust \

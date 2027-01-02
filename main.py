@@ -27,6 +27,7 @@ from tenant_control_plane import (
     router as tenant_control_plane_router,
     authenticate_master,
 )
+from delegated_authority import router as delegated_authority_router
 from tenant_credential_admin import (
     router as tenant_credential_admin_router,
 )
@@ -58,6 +59,7 @@ app = FastAPI(
 app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
+app.include_router(delegated_authority_router)
 app.include_router(tenant_credential_admin_router)
 
 
