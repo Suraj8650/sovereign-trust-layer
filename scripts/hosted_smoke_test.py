@@ -133,7 +133,7 @@ def run_workflow(results: list[dict[str, Any]]) -> None:
         raise CheckFailure("Simulation did not report success")
 
     replay = expect(results, "idempotent replay", 200, "POST", f"/v1/execute/{low_id}",
-                    headers={**tenant_headers, "Idempotency-Key": idem})
+                    headers={**agent_headers, "Idempotency-Key": idem})
     record(results, "replay marked without new execution",
            replay.get("replayed") is True, "same authorization and idempotency key replayed")
     expect(results, "different idempotency key rejected for same authorization", 409,
