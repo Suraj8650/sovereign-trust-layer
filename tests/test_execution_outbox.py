@@ -19,7 +19,7 @@ class ExecutionOutboxTests(unittest.TestCase):
         with connect_gateway_db(path=self.db_path) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS action_executions (
-                    execution_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+                    execution_id TEXT PRIMARY KEY, authorization_id TEXT, tenant_id TEXT NOT NULL,
                     status TEXT NOT NULL, result_json TEXT, completed_at TEXT
                 )
             """)
