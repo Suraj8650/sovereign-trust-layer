@@ -20,6 +20,8 @@ COPY main.py gateway_database.py action_authorization.py action_adapters.py agen
 COPY trust.rego /policies/trust.rego
 COPY console ./console
 COPY start_staging.sh ./start_staging.sh
+COPY scripts/apply_staging_migrations.py ./scripts/apply_staging_migrations.py
+COPY migrations/postgresql ./migrations/postgresql
 
 RUN groupadd --system --gid 10001 trust \
     && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin trust \
