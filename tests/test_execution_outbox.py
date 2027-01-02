@@ -13,7 +13,7 @@ class ExecutionOutboxTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.temp.name, "outbox.db")
-        self.env = patch.dict(os.environ, {"APPROVAL_DB_PATH": self.db_path})
+        self.env = patch.dict(os.environ, {"APPROVAL_DB_PATH": self.db_path, "GATEWAY_DATABASE_URL": ""})
         self.env.start()
         outbox.initialize_outbox_schema()
         with connect_gateway_db(path=self.db_path) as db:
