@@ -206,6 +206,85 @@ class ActionDigestBindingTests(unittest.TestCase):
 
 
 
+    def test_ambiguous_adapter_outcome_remains_blocked_pending_reconciliation(self):
+        import action_authorization
+
+        authorized = self.client.post(
+            "/v1/authorize",
+            headers=self.headers,
+            json={
+                "agent_id": self.agent_id,
+                "action": "send_email",
+                "resource": "email:alice@example.test",
+                "jurisdiction": "IN-DPDP",
+                "risk_level": "low",
+                "purpose": "",
+                "action_arguments": {
+                    "recipient": "alice@example.test",
+                    "subject": "Synthetic ambiguous outcome",
+                    "body": "No real email is sent by this test.",
+                },
+            },
+        )
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        authorization_id = authorized.json()["authorization_id"]
+        idempotency_key = "ambiguous-" + uuid.uuid4().hex
+
+        class AmbiguousAdapter:
+            def execute(self, context):
+                # Simulate a provider accepting an action before the response
+                # connection fails. The gateway cannot safely infer failure.
+                raise RuntimeError("simulated lost provider response")
+
+        original_get_adapter = action_authorization.get_action_adapter
+        action_authorization.get_action_adapter = lambda action: AmbiguousAdapter()
+        try:
+            response = self.client.post(
+                f"/v1/execute/{authorization_id}",
+                headers={**self.headers, "Idempotency-Key": idempotency_key},
+                json={"action_arguments": {
+                    "recipient": "alice@example.test",
+                    "subject": "Synthetic ambiguous outcome",
+                    "body": "No real email is sent by this test.",
+                }},
+            )
+            self.assertEqual(response.status_code, 502, response.text)
+            self.assertIn("outcome is unknown", response.json()["detail"])
+
+            with connect_gateway_db() as db:
+                execution = db.execute(
+                    "SELECT execution_id, status FROM action_executions "
+                    "WHERE authorization_id = ? AND tenant_id = ?",
+                    (authorization_id, "ci-tenant"),
+                ).fetchone()
+            self.assertIsNotNone(execution)
+            self.assertEqual(execution["status"], "started")
+
+            status = self.client.get(
+                f"/v1/executions/{execution['execution_id']}",
+                headers={"X-API-Key": "ci-tenant-key"},
+            )
+            self.assertEqual(status.status_code, 200, status.text)
+            self.assertEqual(status.json()["status"], "started")
+            self.assertFalse(status.json()["result_recorded"])
+            self.assertEqual(
+                [event["event_type"] for event in status.json()["events"]],
+                ["execution_started", "execution_outcome_unknown"],
+            )
+
+            replay = self.client.post(
+                f"/v1/execute/{authorization_id}",
+                headers={**self.headers, "Idempotency-Key": idempotency_key},
+                json={"action_arguments": {
+                    "recipient": "alice@example.test",
+                    "subject": "Synthetic ambiguous outcome",
+                    "body": "No real email is sent by this test.",
+                }},
+            )
+            self.assertEqual(replay.status_code, 409, replay.text)
+        finally:
+            action_authorization.get_action_adapter = original_get_adapter
+
     def test_permission_is_scoped_to_exact_declared_purpose(self):
         permission = self.client.post(
             "/v1/control/permissions",
