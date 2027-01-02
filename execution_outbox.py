@@ -132,13 +132,24 @@ def mark_dispatching(outbox_id: str, lease_token: str) -> bool:
     timestamp = now_utc()
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""
+            SELECT tenant_id, execution_id FROM execution_outbox
+            WHERE outbox_id=? AND status='leased' AND lease_token=?
+              AND lease_expires_at > ?
+        """, (outbox_id, lease_token, timestamp)).fetchone()
+        if row is None:
+            return False
         result = db.execute("""
             UPDATE execution_outbox
             SET status='dispatching', updated_at=?
             WHERE outbox_id=? AND status='leased' AND lease_token=?
               AND lease_expires_at > ?
         """, (timestamp, outbox_id, lease_token, timestamp))
-        return result.rowcount == 1
+        if result.rowcount != 1:
+            return False
+        _audit(db, "action.outbox_dispatching", row["tenant_id"], "execution-worker",
+               {"execution_id": row["execution_id"], "outbox_id": outbox_id}, timestamp)
+        return True
 
 
 def complete_execution(outbox_id: str, lease_token: str,
