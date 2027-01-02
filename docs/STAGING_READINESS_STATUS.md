@@ -2,7 +2,22 @@
 
 This is an evidence record for the isolated STL staging environment. It is not a production-readiness certificate.
 
-## Latest verified staging release — 2 January 2027
+## Latest verified staging release — 2 January 2027, 13:56 UTC
+
+- Render service: `sovereign-staging-gateway-xv6n`
+- URL: https://sovereign-staging-gateway-xv6n.onrender.com
+- Branch: `mission-021-render-staging-infrastructure`
+- Live gateway commit: `21bb3b009d5282821423b4a2d5a1f7d741b39fb4` (reject empty OpenTimestamps checkpoints and align operational health-check documentation)
+- Render deploy: `dep-dcsg47jncjis73cpf9e0` — status `live`; build and deploy events both succeeded.
+- Render runtime logs after deployment showed OPA watchdog healthy, application startup complete, `GET /health` HTTP 200, and `GET /ready` HTTP 200.
+- CI on this commit passed live PostgreSQL integration, staging container smoke, PostgreSQL migrations, execution safety, approval security, identity security, MCP sandbox, license verification, control-plane checks, and SDK tests. Hosted model-agent and hosted adversarial checks were skipped because their optional secrets/conditions were not available in that run; a duplicate identity workflow rerun was still in progress at the time of this record.
+- OpenTimestamps checkpoint creation now refuses a verified audit chain with zero events. Existing sequence-zero proof records remain historical records and must not be represented as evidence of activity.
+- The staging service environment-variable name audit did not find `AUDIT_ANCHOR_URL`, `AUDIT_ANCHOR_TOKEN`, or `AUDIT_ANCHOR_PUBLIC_KEY_FILE`; the independently operated Ed25519 HTTPS anchor is therefore not configured on this service.
+- The Render service remains Singapore / Free / one instance. This is not a high-availability or production SLA claim.
+- No production service or production database was changed. Real email, payment, CRM, file-write and other external side effects remain disabled.
+
+## Previous staging release (superseded) — 2 January 2027
+
 
 - Render service: `sovereign-staging-gateway-xv6n`
 - URL: https://sovereign-staging-gateway-xv6n.onrender.com
