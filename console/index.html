@@ -176,6 +176,8 @@ footer{border-top-color:rgba(226,198,137,.18)}
       <input id="permAction" value="send_email">
       <label>Resource</label>
       <input id="permResource" placeholder="invoice-123">
+      <label>Purpose scope (optional)</label>
+      <input id="permPurpose" placeholder="invoice_reconciliation">
       <label>Allow high-risk without approval?</label>
       <select id="highRisk"><option value="false">No — require approval</option><option value="true">Yes — explicitly allow</option></select>
       <button onclick="createPermission()">Create permission</button>
@@ -194,6 +196,8 @@ footer{border-top-color:rgba(226,198,137,.18)}
       <select id="jurisdiction"><option>IN-DPDP</option><option>EU-GDPR</option></select>
       <label>Risk level</label>
       <select id="risk"><option>low</option><option>medium</option><option selected>high</option><option>critical</option></select>
+      <label>Purpose (must match the permission)</label>
+      <input id="authPurpose" placeholder="invoice_reconciliation">
       <label>Context (optional)</label>
       <textarea id="context" placeholder="Explain why the agent wants this action"></textarea>
       <button onclick="authorize()">Evaluate action</button>
@@ -211,6 +215,25 @@ footer{border-top-color:rgba(226,198,137,.18)}
       </div>
       <div id="approvalResult" class="result">Approval details appear here.</div>
       <p class="warning">Approval is a separate decision. Approving does not itself execute the action.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Delegated authority</h2>
+      <label>Source permission ID</label>
+      <input id="delegationSource" placeholder="permission id from permission registry">
+      <label>Delegate agent ID</label>
+      <input id="delegationAgent" placeholder="agent-support-02">
+      <label>Expires at (maximum 24 hours)</label>
+      <input id="delegationExpiry" type="datetime-local">
+      <div class="actions">
+        <button onclick="createDelegation()">Create delegation</button>
+        <button class="secondary" onclick="loadDelegations()">Refresh</button>
+      </div>
+      <label>Delegation ID to revoke</label>
+      <input id="delegationId" placeholder="Paste delegation_id">
+      <button class="danger" onclick="revokeDelegation()">Revoke delegation</button>
+      <div id="delegationResult" class="result">Delegations appear here after connecting.</div>
+      <p class="warning">Delegation inherits the source permission scope, cannot be chained, and expires within 24 hours.</p>
     </section>
 
     <section class="panel full">
@@ -361,6 +384,7 @@ async function createPermission(){
         agent_id:value("permAgent"),
         action:value("permAction"),
         resource:value("permResource"),
+        purpose:value("permPurpose"),
         allow_high_risk:value("highRisk")==="true"
       })
     });
@@ -374,9 +398,48 @@ async function loadPermissions(){
     const items=data.permissions||[];
     $("permissionCount").textContent=items.filter(p=>p.status==="active").length;
     $("permissionsTable").textContent=items.length?
-      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
+      items.map(p=>`${p.agent_id} | ${p.action} | ${p.resource} | purpose:${p.purpose||"legacy / unscoped"} | ${p.status} | high-risk:${p.allow_high_risk}`).join("\n"):
       "No permissions found.";
   }catch(e){$("permissionsTable").textContent=e.message;}
+}
+async function createDelegation(){
+  try{
+    const expiry=value("delegationExpiry");
+    if(!expiry)throw new Error("Choose an expiry time.");
+    const expiresAt=new Date(expiry);
+    if(!Number.isFinite(expiresAt.getTime()))throw new Error("Expiry time is invalid.");
+    const data=await api("/v1/control/delegations",{
+      method:"POST",
+      body:JSON.stringify({
+        source_permission_id:value("delegationSource"),
+        delegate_agent_id:value("delegationAgent"),
+        expires_at:expiresAt.toISOString()
+      })
+    });
+    show("delegationResult",data);
+    if(data.delegation_id)$("delegationId").value=data.delegation_id;
+    await loadDelegations();
+    notice("Bounded delegation created.");
+  }catch(e){show("delegationResult",e.message);}
+}
+async function loadDelegations(){
+  try{
+    const data=await api("/v1/control/delegations");
+    const items=data.delegations||[];
+    $("delegationResult").textContent=items.length?
+      items.map(d=>d.delegation_id+" | "+d.delegator_agent_id+" → "+d.delegate_agent_id+" | "+d.status+" | expires "+d.expires_at).join("\n"):
+      "No delegations found.";
+  }catch(e){$("delegationResult").textContent=e.message;}
+}
+async function revokeDelegation(){
+  try{
+    const id=value("delegationId");
+    if(!id)throw new Error("Enter a delegation ID.");
+    const data=await api("/v1/control/delegations/"+encodeURIComponent(id),{method:"DELETE"});
+    show("delegationResult",data);
+    await loadDelegations();
+    notice("Delegation revocation recorded.");
+  }catch(e){show("delegationResult",e.message);}
 }
 async function authorize(){
   try{
@@ -388,6 +451,7 @@ async function authorize(){
         resource:value("authResource"),
         jurisdiction:value("jurisdiction"),
         risk_level:value("risk"),
+        purpose:value("authPurpose"),
         context:value("context")||null
       })
     });
