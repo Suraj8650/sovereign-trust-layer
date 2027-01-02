@@ -6,6 +6,7 @@ on:
       - mission-021-render-staging-infrastructure
     paths:
       - ".github/workflows/hosted-staging-adversarial.yml"
+      - ".github/workflows/phone-pilot-model-agent.yml"
       - "scripts/staging_adversarial_smoke.py"
       - "scripts/staging_provision_test_tenants.py"
       - "scripts/staging_model_agent_smoke.py"
