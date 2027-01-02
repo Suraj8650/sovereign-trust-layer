@@ -41,6 +41,7 @@ jobs:
       STL_STAGING_PROVISIONING_KEY: ${{ secrets.STL_STAGING_PROVISIONING_KEY }}
       STL_INCLUDE_EXPIRY_TEST: ${{ inputs.include_expiry || 'false' }}
       STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
+      STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,7 +56,7 @@ jobs:
       - name: Run hosted adversarial security suite
         run: python scripts/staging_adversarial_smoke.py
       - name: Execute constrained live model-agent test
-        if: inputs.run_live_model_agent
+        if: inputs.run_live_model_agent || (github.event_name == 'push' && env.STL_STAGING_MODEL_PROVIDER_API_KEY != '')
         run: |
           if [ -z "$STL_STAGING_MODEL_PROVIDER_API_KEY" ]; then
             echo "Live model test requested, but STL_STAGING_MODEL_PROVIDER_API_KEY is not configured."
@@ -63,7 +64,6 @@ jobs:
           fi
           python scripts/staging_model_agent_smoke.py
         env:
-          STL_STAGING_MODEL_PROVIDER_API_KEY: ${{ secrets.STL_STAGING_MODEL_PROVIDER_API_KEY }}
           LLM_BASE_URL: ${{ vars.STL_LLM_BASE_URL || 'https://api.openai.com/v1' }}
           LLM_MODEL: ${{ vars.STL_LLM_MODEL || 'gpt-4o-mini' }}
       - name: Record verification summary
@@ -74,6 +74,6 @@ jobs:
             echo "- Target: isolated Render staging gateway"
             echo "- Tenant isolation, approval, replay and revocation suite: see preceding job step"
             echo "- Real authorization expiry requested: ${{ inputs.include_expiry || 'false' }}"
-            echo "- Live model-agent test requested: ${{ inputs.run_live_model_agent }}"
+            echo "- Live model-agent test: explicitly requested on dispatch or automatically enabled on push when its secret exists"
             echo "- All executions are constrained to synthetic .test resources and gateway simulation."
           } >> "$GITHUB_STEP_SUMMARY"
