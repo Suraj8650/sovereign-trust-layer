@@ -28,6 +28,7 @@ from tenant_control_plane import get_action_permissions, tenant_is_managed
 from delegated_authority import get_delegated_action_permissions
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 from action_adapters import ActionExecutionContext, AdapterExecutionError, get_action_adapter
+from execution_outbox import enqueue_execution, claim_pending_execution, mark_dispatching
 
 OPA_URL = os.getenv("OPA_URL", "http://127.0.0.1:8181").rstrip("/")
 AUDIT_FILE = os.getenv("AUDIT_FILE", "audit.jsonl")
@@ -1175,6 +1176,9 @@ def execute_authorized_action(
                 execution_id, authorization_id, tenant_id, created_at,
                 json.dumps({"request_digest": authorization["request_digest"]}),
             ))
+            enqueue_execution(
+                db, execution_id, tenant_id, idempotency_key, created_at
+            )
             append_audit_event(
                 db, "action.execution_started", tenant_id,
                 authorization["agent_id"],
@@ -1207,6 +1211,17 @@ def execute_authorized_action(
         idempotency_key=idempotency_key,
         request_digest=authorization["request_digest"],
     )
+    outbox_lease = claim_pending_execution(
+        owner=f"gateway:{execution_id}", execution_id=execution_id
+    )
+    if outbox_lease is None or not mark_dispatching(
+        outbox_lease["outbox_id"], outbox_lease["lease_token"]
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Execution is durably queued but dispatch lease could not be acquired.",
+        )
+
     try:
         result = action_adapter.execute(adapter_context)
         if not isinstance(result, dict):
@@ -1240,6 +1255,26 @@ def execute_authorized_action(
                         "request_digest": authorization["request_digest"],
                         "reason_code": "adapter_result_unconfirmed",
                     },
+                    unknown_at,
+                )
+                db.execute("""
+                    UPDATE execution_outbox
+                    SET status='uncertain',
+                        last_error_code='adapter_result_unconfirmed',
+                        updated_at=?, lease_owner=NULL, lease_token=NULL,
+                        lease_expires_at=NULL
+                    WHERE execution_id=? AND tenant_id=?
+                      AND status='dispatching' AND lease_token=?
+                """, (
+                    unknown_at, execution_id, tenant_id,
+                    outbox_lease["lease_token"],
+                ))
+                append_audit_event(
+                    db, "action.outbox_uncertain", tenant_id,
+                    authorization["agent_id"],
+                    {"execution_id": execution_id,
+                     "outbox_id": outbox_lease["outbox_id"],
+                     "reason_code": "adapter_result_unconfirmed"},
                     unknown_at,
                 )
         except sqlite3.Error as storage_exc:
@@ -1277,6 +1312,28 @@ def execute_authorized_action(
                     "request_digest": authorization["request_digest"],
                 })
             ))
+            provider_reference = result.get("provider_reference")
+            if not isinstance(provider_reference, str) or len(provider_reference) > 256:
+                provider_reference = None
+            db.execute("""
+                UPDATE execution_outbox
+                SET status='succeeded', provider_reference=?,
+                    completed_at=?, updated_at=?, lease_owner=NULL,
+                    lease_token=NULL, lease_expires_at=NULL
+                WHERE execution_id=? AND tenant_id=?
+                  AND status='dispatching' AND lease_token=?
+            """, (
+                provider_reference, completed_at, completed_at,
+                execution_id, tenant_id, outbox_lease["lease_token"],
+            ))
+            append_audit_event(
+                db, "action.outbox_succeeded", tenant_id,
+                authorization["agent_id"],
+                {"execution_id": execution_id,
+                 "outbox_id": outbox_lease["outbox_id"],
+                 "provider_reference_present": bool(provider_reference)},
+                completed_at,
+            )
             append_audit_event(
                 db, "action.execution_succeeded", tenant_id,
                 authorization["agent_id"],
