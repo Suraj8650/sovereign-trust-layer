@@ -68,6 +68,9 @@ class ReadinessStorageTests(unittest.TestCase):
             {"name": "audit_events"},
             {"name": "audit_chain_state"},
             {"name": "audit_anchor_receipts"},
+            {"name": "execution_outbox"},
+            {"name": "tenant_provider_credentials"},
+            {"name": "tenant_provider_preferences"},
         ]
         self.db.execute.return_value.fetchone.return_value = ("not ok",)
         with patch("readiness_checks.connect_gateway_db", return_value=self.db), patch(
