@@ -25,6 +25,7 @@ from identity_auth import (
     ALLOW_LEGACY_ENV_CREDENTIALS,
 )
 from tenant_control_plane import get_action_permissions, tenant_is_managed
+from delegated_authority import get_delegated_action_permissions
 from audit_integrity import append_audit_event, initialize_audit_schema, record_audit_event
 from action_adapters import ActionExecutionContext, AdapterExecutionError, get_action_adapter
 
@@ -74,7 +75,7 @@ if not {
     raise RuntimeError("Approver tenant must exist in TENANT_API_KEYS")
 
 
-def permissions_for_tenant(tenant_id):
+def permissions_for_tenant(tenant_id, agent_id):
     """Resolve permissions from the tenant's database-backed control plane.
 
     Environment permissions are retained only for explicitly enabled local
@@ -83,7 +84,9 @@ def permissions_for_tenant(tenant_id):
     """
     try:
         if tenant_is_managed(tenant_id):
-            return get_action_permissions(tenant_id)
+            direct = get_action_permissions(tenant_id)
+            delegated = get_delegated_action_permissions(tenant_id, agent_id)
+            return direct + delegated
     except sqlite3.Error as exc:
         raise HTTPException(
             status_code=503,
@@ -647,7 +650,7 @@ def authorize_action(
             "risk_level": request.risk_level,
             "purpose": request.purpose,
             "action_arguments": request.action_arguments,
-            "permissions": permissions_for_tenant(tenant_id),
+            "permissions": permissions_for_tenant(tenant_id, request.agent_id),
         }
     }
 
