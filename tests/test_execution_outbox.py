@@ -41,8 +41,8 @@ class ExecutionOutboxTests(unittest.TestCase):
         with connect_gateway_db(path=self.db_path) as db:
             db.execute(
                 "INSERT OR IGNORE INTO action_executions "
-                "(execution_id, tenant_id, status) VALUES (?, ?, 'started')",
-                (execution_id, "tenant-test"),
+                "(execution_id, authorization_id, tenant_id, status) VALUES (?, ?, ?, 'started')",
+                (execution_id, "auth-" + execution_id, "tenant-test"),
             )
             outbox.enqueue_execution(
                 db, execution_id, "tenant-test", "idem-" + execution_id, timestamp
