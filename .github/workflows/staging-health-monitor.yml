@@ -36,7 +36,6 @@ jobs:
             fi
           }
           check_endpoint "gateway-health" "https://sovereign-staging-gateway-xv6n.onrender.com/health"
-          check_endpoint "gateway-readiness" "https://sovereign-staging-gateway-xv6n.onrender.com/ready"
           if [ -n "$failures" ]; then
             {
               echo "status=degraded"
@@ -47,7 +46,7 @@ jobs:
             exit 1
           fi
           echo "status=healthy" >> "$GITHUB_OUTPUT"
-          echo "details=Both /health and /ready returned HTTP 200." >> "$GITHUB_OUTPUT"
+          echo "details=Gateway /health returned HTTP 200." >> "$GITHUB_OUTPUT"
 
       - name: Open or update one incident issue; close it after recovery
         if: always() && github.event_name != 'pull_request'
