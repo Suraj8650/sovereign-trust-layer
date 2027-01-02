@@ -164,6 +164,35 @@ footer{color:#71839b;border-top-color:#cdd9e8}
     <div id="connection" class="muted">Not connected</div>
   </section>
 
+  <section class="panel">
+    <h2>Organization onboarding</h2>
+    <p class="muted">Provision a new customer tenant through the protected provisioning service. The generated tenant and approver keys are shown once.</p>
+    <div class="layout">
+      <div>
+        <label>Organization ID (UUID)</label>
+        <input id="organizationId" placeholder="Click Generate ID">
+        <button class="secondary" onclick="generateOrganizationId()">Generate ID</button>
+      </div>
+      <div>
+        <label>Tenant ID</label>
+        <input id="newTenantId" placeholder="customer_org_001">
+      </div>
+      <div>
+        <label>Organization display name</label>
+        <input id="newTenantName" placeholder="Customer organization">
+      </div>
+      <div>
+        <label>Primary approver ID</label>
+        <input id="newApproverId" value="organization-approver">
+      </div>
+    </div>
+    <label>Provisioning service key</label>
+    <input id="provisioningKey" type="password" autocomplete="off" placeholder="Paste provisioning key from secure secret store">
+    <button onclick="provisionOrganization()">Create organization and tenant</button>
+    <div id="provisionResult" class="result">No organization provisioned.</div>
+    <p class="warning">Provisioning credentials are privileged. They are used only for this request and cleared from the form afterward. Store the returned tenant and approver keys securely; they are displayed once.</p>
+  </section>
+
   <section class="grid">
     <div class="panel"><div class="muted">Registered agents</div><div class="metric" id="agentCount">—</div></div>
     <div class="panel"><div class="muted">Permissions</div><div class="metric" id="permissionCount">—</div></div>
@@ -372,6 +401,36 @@ async function registerAgent(){
     notice("Agent registered. Copy its credential and store it securely.");
     await loadAgents();
   }catch(e){show("agentResult",e.message);}
+}
+function generateOrganizationId(){
+  if(!window.crypto||!crypto.randomUUID){
+    show("provisionResult","This browser cannot generate a secure UUID. Generate one with a trusted UUID tool.");
+    return;
+  }
+  $("organizationId").value=crypto.randomUUID();
+}
+async function provisionOrganization(){
+  try{
+    if(!value("provisioningKey"))throw new Error("Provisioning service key is required.");
+    if(!value("organizationId")||!value("newTenantId")||!value("newTenantName"))
+      throw new Error("Organization ID, tenant ID and display name are required.");
+    const data=await api("/v1/internal/provisioning/tenants",{
+      method:"POST",
+      headers:{"X-Provisioning-Key":value("provisioningKey")},
+      body:JSON.stringify({
+        organization_id:value("organizationId"),
+        tenant_id:value("newTenantId"),
+        display_name:value("newTenantName"),
+        approver_id:value("newApproverId")||"organization-approver"
+      })
+    });
+    show("provisionResult",data);
+    notice("Organization provisioned. Secure the one-time credentials now.");
+  }catch(e){
+    show("provisionResult",e.message);
+  }finally{
+    $("provisioningKey").value="";
+  }
 }
 async function saveProviderCredential(){
   const secret=value("providerSecret");
