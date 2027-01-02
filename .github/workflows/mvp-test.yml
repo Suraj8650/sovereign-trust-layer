@@ -38,6 +38,12 @@ jobs:
           docker compose logs
           exit 1
 
+      - name: Verify database and policy readiness
+        run: |
+          CODE=$(curl -s -o /tmp/ready.json -w "%{http_code}" http://localhost:8000/ready)
+          test "$CODE" = "200"
+          grep -q '"status":"ready"' /tmp/ready.json
+
       - name: Verify console root redirect
         run: |
           CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/)
