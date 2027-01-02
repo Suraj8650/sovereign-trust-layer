@@ -80,7 +80,8 @@ app.include_router(action_authorization_router)
 app.include_router(agent_identity_router)
 app.include_router(tenant_control_plane_router)
 app.include_router(delegated_authority_router)
-app.include_router(tenant_credential_admin_router)\napp.include_router(tenant_provider_credentials_router)
+app.include_router(tenant_credential_admin_router)
+app.include_router(tenant_provider_credentials_router)
 
 
 app.include_router(license_verification_router)
