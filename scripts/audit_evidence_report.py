@@ -95,8 +95,20 @@ def build_report(verify_remote: bool = True) -> dict:
             "updated_at": row["updated_at"],
         })
 
+    anchor_checks_pass = bool(anchor_results) and all(
+        item["signature_valid"] and (
+            item["remote_verified"] is True if verify_remote else True
+        )
+        for item in anchor_results
+    )
+    report_status = (
+        "verified"
+        if chain.get("valid") and anchor_checks_pass
+        else "incomplete_or_failed"
+    )
     return {
         "format": "stl-audit-evidence-report-v1",
+        "verification_status": report_status,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "ledger_integrity": {
             "valid": bool(chain.get("valid")),
@@ -128,7 +140,7 @@ def main() -> int:
         print(f"Evidence report written: {target}")
     else:
         print(rendered)
-    return 0 if report["ledger_integrity"]["valid"] else 2
+    return 0 if report["verification_status"] == "verified" else 2
 
 
 if __name__ == "__main__":
