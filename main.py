@@ -70,6 +70,7 @@ app.add_middleware(
         "X-API-Key",
         "X-Approver-Key",
         "X-Agent-Key",
+        "X-Provisioning-Key",
         "Idempotency-Key",
     ],
     max_age=600,
