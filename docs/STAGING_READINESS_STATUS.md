@@ -31,7 +31,7 @@ The final PR head `e5d64fd0fcfc1191179b7b3496b033e54c09661b` reported successful
 The hosted live-model-agent and hosted adversarial checks were skipped on this run. A prior controlled live model-provider smoke is recorded below; it was not repeated as part of this release.
 
 
-## Verified staging deployment
+## Prior staging baseline (1 January 2027; superseded by latest release above)
 
 - Render service: `sovereign-staging-gateway-xv6n`
 - URL: https://sovereign-staging-gateway-xv6n.onrender.com
@@ -44,7 +44,7 @@ The hosted live-model-agent and hosted adversarial checks were skipped on this r
 - After the deploy, Render logs show repeated `GET /ready` HTTP 200 responses, repeated `GET /health` HTTP 200 responses, OPA startup readiness, and repeated healthy OPA watchdog probes.
 - The deploy is staging-only. No production service or production database was changed.
 
-## Verified CI evidence on the live commit
+## Prior CI evidence on the 1 January baseline
 
 All five workflows below completed successfully on commit `08f39d81557bff5184c1c06842abcdd265d13777`:
 
