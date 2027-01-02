@@ -13,6 +13,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, FileResponse, RedirectResponse
 from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,6 +55,24 @@ app = FastAPI(
     version="0.5.0",
     docs_url=None,
     redoc_url=None,
+)
+
+# The static Trust Console is a separate Render origin. Allow only that
+# first-party origin and the exact headers/methods used by the operator UI.
+# API-key headers are explicit; browser cookies are not used.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://sovereign-trust-layer-1.onrender.com"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Content-Type",
+        "X-API-Key",
+        "X-Approver-Key",
+        "X-Agent-Key",
+        "Idempotency-Key",
+    ],
+    max_age=600,
 )
 
 app.include_router(action_authorization_router)
