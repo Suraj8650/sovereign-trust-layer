@@ -228,10 +228,80 @@ main{max-width:1760px}
 @media(max-width:390px){.hero-visual{height:260px}.data-chip{transform:scale(.68)}}
 @media(prefers-reduced-motion:reduce){.hero-visual:before,.hero-visual:after{animation:none!important}}
 
+
+/* STL IMMERSIVE TRUST ENVIRONMENT — layered motion-graphic command backdrop */
+html,body{background:#05070d!important}
+body{isolation:isolate;background:
+ radial-gradient(ellipse at 50% 0%,rgba(74,54,118,.22),transparent 48%),
+ radial-gradient(ellipse at 8% 48%,rgba(31,91,111,.15),transparent 36%),
+ radial-gradient(ellipse at 92% 76%,rgba(111,66,132,.15),transparent 38%),#05070d!important}
+.ambient-scene{z-index:-2!important;opacity:1!important}
+.ambient-scene .light{opacity:.22!important;filter:blur(90px)!important}
+.stl-backplane{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;opacity:.82;
+ background:linear-gradient(180deg,rgba(4,7,14,.08),rgba(4,7,14,.58)),
+ repeating-linear-gradient(90deg,rgba(219,190,129,.045) 0 1px,transparent 1px 9.09%),
+ repeating-linear-gradient(0deg,rgba(139,162,205,.035) 0 1px,transparent 1px 12.5%)}
+.stl-backplane:before{content:"";position:absolute;inset:-30%;
+ background:conic-gradient(from 0deg at 50% 50%,transparent 0 14%,rgba(209,166,95,.09) 19%,transparent 24% 42%,rgba(111,106,221,.1) 48%,transparent 54% 70%,rgba(61,199,207,.075) 77%,transparent 83%);
+ filter:blur(46px);animation:stl-nebula 48s linear infinite}
+.stl-backplane:after{content:"";position:absolute;left:-10%;right:-10%;top:54%;height:38%;
+ background:repeating-linear-gradient(90deg,rgba(219,190,129,.11) 0 1px,transparent 1px 7.2%);
+ transform:perspective(550px) rotateX(68deg) scale(1.35);transform-origin:top center;
+ mask-image:linear-gradient(to bottom,rgba(0,0,0,.75),transparent 88%);animation:stl-floor 12s ease-in-out infinite alternate}
+.stl-backplane svg{position:absolute;inset:0;width:100%;height:100%;opacity:.65}
+.stl-backplane .flow{fill:none;stroke:url(#stl-spectrum);stroke-width:1.1;stroke-dasharray:9 15;animation:stl-flow 18s linear infinite}
+.stl-backplane .flow.alt{stroke-width:.7;opacity:.55;animation-duration:26s;animation-direction:reverse}
+.stl-backplane .pulse{fill:#f4d58d;filter:drop-shadow(0 0 8px #e9c47a);animation:stl-pulse 3.4s ease-in-out infinite}
+.stl-backplane .back-label{position:absolute;color:rgba(218,197,157,.36);font:700 9px/1.5 ui-monospace,monospace;letter-spacing:3px;text-transform:uppercase}
+.stl-backplane .back-label.left{left:3.5%;top:28%}.stl-backplane .back-label.right{right:3.5%;top:68%;text-align:right}
+.stl-backplane .back-label.bottom{left:50%;bottom:4%;transform:translateX(-50%);letter-spacing:5px;white-space:nowrap}
+@keyframes stl-nebula{to{transform:rotate(360deg) scale(1.08)}}
+@keyframes stl-flow{to{stroke-dashoffset:-420}}
+@keyframes stl-pulse{0%,100%{opacity:.25;r:2}50%{opacity:1;r:5}}
+@keyframes stl-floor{to{transform:perspective(550px) rotateX(68deg) scale(1.5) translateY(3%)}}
+main{position:relative;z-index:1;max-width:1840px!important}
+header{z-index:5!important;background:rgba(5,7,13,.78)!important;border-bottom-color:rgba(226,192,126,.18)!important}
+header:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,#e4c17c,#9b8aff,#6ad9dc,transparent);opacity:.85}
+.hero{position:relative;min-height:520px!important;padding:34px clamp(22px,3.5vw,64px)!important;
+ background:linear-gradient(100deg,rgba(6,9,16,.96),rgba(7,10,18,.79) 48%,rgba(8,10,17,.9))!important;
+ border:1px solid rgba(222,190,124,.26)!important;box-shadow:0 38px 110px rgba(0,0,0,.58),inset 0 0 110px rgba(219,183,110,.055)!important}
+.hero:before{content:"";position:absolute;inset:0;pointer-events:none;background:
+ linear-gradient(115deg,transparent 0 46%,rgba(255,255,255,.025) 50%,transparent 54%),
+ repeating-linear-gradient(90deg,transparent 0 12.4%,rgba(223,191,127,.04) 12.5%,transparent 12.6%);mask-image:linear-gradient(90deg,transparent,#000 55%,#000)}
+.hero-copy{flex-basis:31%!important;max-width:520px!important}
+.hero-visual{height:clamp(390px,39vw,590px)!important;max-width:1250px!important;flex-basis:69%!important;width:69%!important;
+ border-color:rgba(230,197,131,.32)!important;border-radius:8px!important;
+ box-shadow:0 0 0 1px rgba(230,197,131,.08),0 0 0 10px rgba(230,197,131,.025),0 30px 100px rgba(0,0,0,.6),inset 0 0 90px rgba(0,0,0,.72)!important}
+.trust-emblem{width:min(82%,820px)!important;filter:drop-shadow(0 0 42px rgba(231,192,119,.3)) drop-shadow(0 0 110px rgba(151,132,255,.2))!important}
+.hero h2{color:#fff4d8!important;text-shadow:0 0 30px rgba(225,191,123,.2)}
+.hero p{color:#b9c5d5!important}
+.eyebrow,.visual-caption{color:#e0c58f!important}
+.panel{background:linear-gradient(145deg,rgba(11,16,27,.94),rgba(8,12,21,.92))!important;border-color:rgba(190,174,143,.2)!important;box-shadow:0 20px 60px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.035)!important}
+.panel h2{color:#f0e4ca!important}.muted,.subtitle,label{color:#98a8bd!important}
+input,select,textarea{background:#080e19!important;color:#eaf2ff!important;border-color:#34435b!important}
+.result{background:rgba(5,9,16,.88)!important;color:#c9d8e9!important;border-color:#334159!important}
+footer{color:#8392a8!important;border-color:rgba(220,190,130,.15)!important}
+@media(max-width:900px){.hero{min-height:0!important}.hero-visual{height:390px!important;flex-basis:62%!important;width:62%!important}}
+@media(max-width:640px){.stl-backplane .back-label{display:none}.hero{padding:20px 15px!important}.hero-visual{height:310px!important;flex-basis:auto!important;width:100%!important}.hero-copy{flex-basis:auto!important}}
+@media(prefers-reduced-motion:reduce){.stl-backplane:before,.stl-backplane:after,.stl-backplane .flow,.stl-backplane .pulse{animation:none!important}}
+
 </style>
 </head>
 <body>
 <div class="ambient-scene" aria-hidden="true"><span class="light one"></span><span class="light two"></span><span class="light three"></span></div>
+<div class="stl-backplane" aria-hidden="true">
+  <svg viewBox="0 0 1800 1000" preserveAspectRatio="xMidYMid slice">
+    <defs><linearGradient id="stl-spectrum"><stop stop-color="#d8b36d" stop-opacity=".05"/><stop offset=".34" stop-color="#e9c77e" stop-opacity=".8"/><stop offset=".66" stop-color="#a68bff" stop-opacity=".75"/><stop offset="1" stop-color="#61dbe0" stop-opacity=".05"/></linearGradient></defs>
+    <path class="flow" d="M-100 250 C280 60 380 520 760 310 S1320 80 1900 280"/>
+    <path class="flow alt" d="M-100 650 C240 850 470 380 850 620 S1440 850 1900 560"/>
+    <path class="flow" d="M100 1050 C420 700 600 900 900 540 S1420 250 1800 -80"/>
+    <path class="flow alt" d="M-80 420 C350 180 530 180 850 430 S1410 740 1900 390"/>
+    <circle class="pulse" cx="365" cy="315" r="4"/><circle class="pulse" cx="850" cy="430" r="4" style="animation-delay:-1s"/><circle class="pulse" cx="1390" cy="600" r="4" style="animation-delay:-2s"/>
+  </svg>
+  <span class="back-label left">IDENTITY FABRIC<br/>01 / VERIFIED</span>
+  <span class="back-label right">POLICY PLANE<br/>02 / ENFORCED</span>
+  <span class="back-label bottom">SOVEREIGN TRUST LAYER &nbsp; · &nbsp; TRUST FABRIC / GLOBAL CONTROL PLANE</span>
+</div>
 <header>
   <div class="brand">SOVEREIGN <span>TRUST</span></div>
   <div class="status">TRUST CONSOLE &nbsp; / &nbsp; SYSTEM ACTIVE</div>
