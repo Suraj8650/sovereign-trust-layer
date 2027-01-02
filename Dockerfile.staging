@@ -21,7 +21,8 @@ COPY main.py gateway_database.py action_authorization.py action_adapters.py agen
 COPY trust.rego /policies/trust.rego
 COPY console ./console
 COPY start_staging.sh ./start_staging.sh
-COPY scripts/apply_staging_migrations.py ./scripts/apply_staging_migrations.py\nCOPY scripts/audit_evidence_report.py ./scripts/audit_evidence_report.py
+COPY scripts/apply_staging_migrations.py ./scripts/apply_staging_migrations.py
+COPY scripts/audit_evidence_report.py ./scripts/audit_evidence_report.py
 COPY migrations/postgresql ./migrations/postgresql
 
 RUN groupadd --system --gid 10001 trust \
