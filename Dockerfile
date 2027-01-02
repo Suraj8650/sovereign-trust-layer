@@ -14,6 +14,7 @@ COPY --chown=10001:10001 gateway_database.py .
 COPY --chown=10001:10001 action_authorization.py .
 COPY --chown=10001:10001 action_adapters.py .
 COPY --chown=10001:10001 agent_identity.py .
+COPY --chown=10001:10001 delegated_authority.py .
 COPY --chown=10001:10001 tenant_control_plane.py .
 COPY --chown=10001:10001 tenant_credential_admin.py .
 COPY --chown=10001:10001 identity_auth.py .
