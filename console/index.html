@@ -113,10 +113,51 @@ footer{border-top-color:rgba(226,198,137,.18)}
 @keyframes orbitCentered{from{transform:translateX(-50%) rotate(-22deg)}to{transform:translateX(-50%) rotate(338deg)}}
 .ambient-scene .orbit-line{animation:orbitCentered 90s linear infinite}
 
+
+/* CINEMATIC TRUST-FABRIC VISUAL — replaces the small orbital orb */
+.hero{min-height:290px;padding:34px 36px;isolation:isolate}
+.hero-copy{max-width:600px;z-index:5}
+.hero-visual{position:relative;flex:0 0 min(47%,520px);height:255px;min-width:300px;overflow:hidden;isolation:isolate;perspective:900px}
+.visual-grid{position:absolute;inset:8% 0 0;background-image:linear-gradient(rgba(224,195,133,.09) 1px,transparent 1px),linear-gradient(90deg,rgba(224,195,133,.09) 1px,transparent 1px);background-size:29px 29px;transform:perspective(450px) rotateX(58deg) scale(1.45) translateY(24%);transform-origin:bottom center;mask-image:linear-gradient(to top,rgba(0,0,0,.85),transparent 85%);opacity:.42}
+.hero-visual:before{content:"";position:absolute;inset:12% 5%;background:radial-gradient(ellipse at 50% 50%,rgba(226,183,100,.18),rgba(159,133,255,.12) 34%,transparent 68%);filter:blur(18px);animation:coreSurge 5s ease-in-out infinite}
+.hero-visual:after{content:"";position:absolute;left:3%;right:3%;top:51%;height:1px;background:linear-gradient(90deg,transparent,rgba(239,208,142,.75),rgba(157,145,255,.9),rgba(119,224,222,.75),transparent);box-shadow:0 0 20px rgba(230,194,126,.55);animation:beamSweep 4.8s ease-in-out infinite}
+.trust-emblem{position:absolute;width:min(94%,410px);height:100%;left:50%;top:0;transform:translateX(-50%);overflow:visible;z-index:3;filter:drop-shadow(0 0 25px rgba(231,192,119,.16));animation:emblemFloat 6s ease-in-out infinite}
+.shield-back{transform-origin:210px 150px;animation:shieldSpin 18s ease-in-out infinite alternate;opacity:.4}
+.shield-face{stroke-dasharray:780;stroke-dashoffset:0;animation:shieldTrace 7s ease-in-out infinite}
+.shield-cut{stroke-dasharray:100;stroke-dashoffset:100;animation:checkDraw 4.5s ease-in-out infinite}
+.shield-trace{animation:traceFlow 5s linear infinite}
+.energy-beam{position:absolute;height:1px;z-index:2;opacity:0;background:linear-gradient(90deg,transparent,#f4d58d,#b29aff,#9be8ef,transparent);box-shadow:0 0 12px rgba(231,194,123,.55);transform-origin:center}
+.beam-a{width:80%;left:-90%;top:28%;animation:laneA 5.4s linear infinite}
+.beam-b{width:65%;right:-75%;top:68%;animation:laneB 6.2s linear infinite 1s}
+.beam-c{width:48%;left:-60%;top:82%;animation:laneA 7s linear infinite 2.4s;opacity:.55}
+.signal-node{position:absolute;width:11px;height:11px;border:1px solid rgba(255,225,164,.9);transform:rotate(45deg);z-index:4;background:rgba(232,199,127,.12);box-shadow:0 0 14px rgba(232,199,127,.7);animation:nodePulse 2.6s ease-in-out infinite}
+.signal-node span{position:absolute;inset:3px;background:#fff0bd;box-shadow:0 0 8px #fff0bd}
+.node-a{left:18%;top:26%}.node-b{right:15%;top:35%;animation-delay:.6s}.node-c{left:25%;bottom:19%;animation-delay:1.2s}.node-d{right:24%;bottom:14%;animation-delay:1.8s}
+.data-chip{position:absolute;z-index:5;display:grid;grid-template-columns:6px auto;column-gap:7px;align-items:center;padding:7px 9px;background:linear-gradient(110deg,rgba(10,12,18,.92),rgba(26,23,31,.76));border:1px solid rgba(232,199,127,.32);box-shadow:0 8px 25px rgba(0,0,0,.3),0 0 18px rgba(232,199,127,.06);backdrop-filter:blur(8px);font-size:7px;letter-spacing:1.2px;color:#cdbb91;animation:chipDrift 5s ease-in-out infinite}
+.data-chip i{grid-row:span 2;width:5px;height:5px;border-radius:50%;background:#e8c77f;box-shadow:0 0 9px #e8c77f}
+.data-chip b{font-size:8px;color:#fff0cb;letter-spacing:1.1px;font-weight:750}
+.chip-a{left:2%;top:13%}.chip-b{right:0;top:13%;animation-delay:-1.8s}.chip-c{right:6%;bottom:3%;animation-delay:-3s}
+.visual-caption{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:7px;letter-spacing:2px;color:#cdbb91;z-index:6}
+.visual-caption span{color:#f4d58d;font-weight:900}.visual-caption i{width:20px;height:1px;background:var(--spectrum)}.visual-caption b{color:#f0dfbd;font-weight:700}.visual-caption em{font-style:normal;color:#8f98a8;font-size:6px}
+@keyframes coreSurge{0%,100%{opacity:.48;transform:scale(.86)}50%{opacity:1;transform:scale(1.14)}}
+@keyframes beamSweep{0%,100%{opacity:.18;transform:scaleX(.72)}50%{opacity:.95;transform:scaleX(1.06)}}
+@keyframes emblemFloat{0%,100%{translate:0 3px;scale:.98}50%{translate:0 -5px;scale:1.015}}
+@keyframes shieldSpin{0%{transform:rotateY(-13deg) rotateX(5deg)}100%{transform:rotateY(13deg) rotateX(-4deg)}}
+@keyframes shieldTrace{0%,12%{stroke-dashoffset:780;opacity:.3}55%,100%{stroke-dashoffset:0;opacity:1}}
+@keyframes checkDraw{0%,18%{stroke-dashoffset:100;opacity:.15}48%,82%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:100;opacity:.15}}
+@keyframes traceFlow{to{stroke-dashoffset:-48}}
+@keyframes laneA{0%{left:-90%;opacity:0}12%{opacity:.9}80%{opacity:.7}100%{left:110%;opacity:0}}
+@keyframes laneB{0%{right:-75%;opacity:0}12%{opacity:.85}80%{opacity:.6}100%{right:110%;opacity:0}}
+@keyframes nodePulse{0%,100%{opacity:.45;scale:.8}50%{opacity:1;scale:1.35}}
+@keyframes chipDrift{0%,100%{translate:0 0}50%{translate:0 -6px}}
+@media(max-width:760px){.hero{display:block;padding:23px 19px 12px;min-height:0}.hero-copy{max-width:none}.hero-visual{height:205px;width:100%;min-width:0;margin:12px auto 0;flex:none}.data-chip{padding:6px 7px}.chip-a{left:0}.chip-b{right:0}.trust-emblem{width:100%}}
+@media(max-width:420px){.hero-visual{height:175px}.data-chip{font-size:6px;letter-spacing:.7px}.data-chip b{font-size:7px}.visual-caption{letter-spacing:1px}.visual-caption em{display:none}}
+@media(prefers-reduced-motion:reduce){.hero-visual:before,.hero-visual:after,.trust-emblem,.shield-back,.shield-face,.shield-cut,.shield-trace,.energy-beam,.signal-node,.data-chip{animation:none!important}.shield-cut{stroke-dashoffset:0}}
+
 </style>
 </head>
 <body>
-<div class="ambient-scene" aria-hidden="true"><span class="light one"></span><span class="light two"></span><span class="light three"></span><span class="orbit-line"></span></div>
+<div class="ambient-scene" aria-hidden="true"><span class="light one"></span><span class="light two"></span><span class="light three"></span></div>
 <header>
   <div class="brand">SOVEREIGN <span>TRUST</span></div>
   <div class="status">TRUST CONSOLE &nbsp; / &nbsp; SYSTEM ACTIVE</div>
@@ -125,7 +166,29 @@ footer{border-top-color:rgba(226,198,137,.18)}
 <main>
   <h1>AI Trust Control Center</h1>
   <p class="subtitle">Identity · Permissions · Authorization · Human Approval · Execution</p>
-  <section class="hero"><div class="hero-copy"><div class="eyebrow">SOVEREIGN CONTROL PLANE &nbsp; / &nbsp; 01</div><h2>Trust is not assumed. It is engineered.</h2><p>A command environment for the next generation of autonomous systems. Every identity verified. Every action governed. Every decision accountable.</p><div class="pilot-ribbon">Pilot environment &nbsp; · &nbsp; Simulated execution only</div></div><div class="core" aria-hidden="true"><i></i><b></b></div></section>
+  <section class="hero"><div class="hero-copy"><div class="eyebrow">SOVEREIGN CONTROL PLANE &nbsp; / &nbsp; 01</div><h2>Trust is not assumed. It is engineered.</h2><p>A command environment for the next generation of autonomous systems. Every identity verified. Every action governed. Every decision accountable.</p><div class="pilot-ribbon">Pilot environment &nbsp; · &nbsp; Simulated execution only</div></div><div class="hero-visual" aria-hidden="true">
+  <div class="visual-grid"></div>
+  <div class="energy-beam beam-a"></div><div class="energy-beam beam-b"></div><div class="energy-beam beam-c"></div>
+  <div class="signal-node node-a"><span></span></div><div class="signal-node node-b"><span></span></div><div class="signal-node node-c"><span></span></div><div class="signal-node node-d"><span></span></div>
+  <div class="data-chip chip-a"><i></i><span>IDENTITY</span><b>VERIFIED</b></div>
+  <div class="data-chip chip-b"><i></i><span>POLICY</span><b>ENFORCED</b></div>
+  <div class="data-chip chip-c"><i></i><span>AUDIT</span><b>SEALED</b></div>
+  <svg class="trust-emblem" viewBox="0 0 420 300" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="shieldGold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff5ce"/><stop offset=".28" stop-color="#e8c77f"/><stop offset=".58" stop-color="#b99aff"/><stop offset=".82" stop-color="#8be5e5"/><stop offset="1" stop-color="#f4d18a"/></linearGradient>
+      <linearGradient id="shieldFill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f4d58d" stop-opacity=".22"/><stop offset=".48" stop-color="#a99aff" stop-opacity=".08"/><stop offset="1" stop-color="#78e7e1" stop-opacity=".2"/></linearGradient>
+      <filter id="goldGlow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="7" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <path class="shield-back" d="M210 24 335 75 322 174 210 270 98 174 85 75Z" fill="url(#shieldFill)" stroke="url(#shieldGold)" stroke-width="1.2"/>
+    <path class="shield-face" d="M210 42 314 84 303 165 210 246 117 165 106 84Z" fill="url(#shieldFill)" stroke="url(#shieldGold)" stroke-width="2.2" filter="url(#goldGlow)"/>
+    <path d="M210 42V246M106 84 210 132 314 84M117 165 210 132 303 165" fill="none" stroke="url(#shieldGold)" stroke-opacity=".65" stroke-width="1.2"/>
+    <path class="shield-cut" d="m177 145 23 23 47-53" fill="none" stroke="#fff0bd" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" filter="url(#goldGlow)"/>
+    <path class="shield-trace" d="M60 150H128L155 124M360 150H292L265 124M210 8V43M210 246V288" fill="none" stroke="url(#shieldGold)" stroke-width="1.6" stroke-dasharray="5 7"/>
+    <path d="M72 211 115 211 138 188M348 211 305 211 282 188" fill="none" stroke="#a99aff" stroke-opacity=".8" stroke-width="1"/>
+    <circle cx="60" cy="150" r="3" fill="#ffe8ae"/><circle cx="360" cy="150" r="3" fill="#9be8ef"/><circle cx="210" cy="8" r="3" fill="#ffe8ae"/>
+  </svg>
+  <div class="visual-caption"><span>STL</span><i></i><b>TRUST FABRIC</b><em>LIVE VISUALIZATION</em></div>
+</div></section>
 
   <section class="panel">
     <h2>Gateway connection</h2>
