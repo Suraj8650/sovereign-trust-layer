@@ -151,6 +151,10 @@ footer{color:#71839b;border-top-color:#cdd9e8}
         <label>Approver API key</label>
         <input id="approverKey" type="password" placeholder="apr_...">
       </div>
+      <div>
+        <label>Agent API key</label>
+        <input id="agentKey" type="password" placeholder="agt_...">
+      </div>
     </div>
     <div class="actions">
       <button onclick="connect()">Connect & load data</button>
@@ -275,6 +279,7 @@ function headers(extra={}){
   const h={...extra};
   if(value("tenantKey")) h["X-API-Key"]=value("tenantKey");
   if(value("approverKey")) h["X-Approver-Key"]=value("approverKey");
+  if(value("agentKey")) h["X-Agent-Key"]=value("agentKey");
   return h;
 }
 function log(message,data){
@@ -320,6 +325,7 @@ function body(idFields){
 function clearKeys(){
   $("tenantKey").value="";
   $("approverKey").value="";
+  $("agentKey").value="";
   $("connection").textContent="Credentials cleared from this tab.";
   notice("Credentials cleared.");
 }
