@@ -1386,6 +1386,11 @@ def get_execution_status(
                 WHERE execution_id = ? AND tenant_id = ?
                 ORDER BY event_id ASC
             """, (execution_id, tenant_id)).fetchall()
+            delivery = db.execute("""
+                SELECT status, attempt_count, provider_reference, outcome_evidence_id
+                FROM execution_outbox
+                WHERE execution_id = ? AND tenant_id = ?
+            """, (execution_id, tenant_id)).fetchone()
     except HTTPException:
         raise
     except sqlite3.Error as exc:
@@ -1403,6 +1408,15 @@ def get_execution_status(
         "created_at": execution["created_at"],
         "completed_at": execution["completed_at"],
         "result_recorded": execution["status"] in {"succeeded", "failed"},
+        "delivery": (
+            {
+                "status": delivery["status"],
+                "attempt_count": delivery["attempt_count"],
+                "provider_reference_present": bool(delivery["provider_reference"]),
+                "reconciliation_evidence_present": bool(delivery["outcome_evidence_id"]),
+            }
+            if delivery else None
+        ),
         "events": [
             {"event_type": event["event_type"], "timestamp": event["timestamp"]}
             for event in events
