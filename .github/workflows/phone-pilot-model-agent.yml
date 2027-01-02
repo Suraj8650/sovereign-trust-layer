@@ -59,7 +59,12 @@ jobs:
         env:
           STL_STAGING_MASTER_ADMIN_KEY: ${{ secrets.STL_STAGING_MASTER_ADMIN_KEY }}
         run: |
+          set -euo pipefail
           set +x
+          if [ "$GITHUB_REF" != "refs/heads/mission-021-render-staging-infrastructure" ]; then
+            echo "Refusing to publish a staging checkpoint unless this workflow is dispatched on the staging branch."
+            exit 1
+          fi
           if [ -z "$STL_STAGING_MASTER_ADMIN_KEY" ]; then
             echo "SKIP: STL_STAGING_MASTER_ADMIN_KEY is not configured; no OTS checkpoint was requested."
             echo "- OpenTimestamps checkpoint: skipped (staging master-key secret unavailable)." >> "$GITHUB_STEP_SUMMARY"
@@ -71,8 +76,14 @@ jobs:
             -H "X-Master-Key: $STL_STAGING_MASTER_ADMIN_KEY")
           CHECKPOINT_HASH=$(printf '%s' "$SUBMITTED" | jq -r '.checkpoint_hash')
           SEQUENCE=$(printf '%s' "$SUBMITTED" | jq -r '.sequence_number')
-          test "$CHECKPOINT_HASH" != "null"
-          test "$SEQUENCE" -gt 0
+          if [[ ! "$CHECKPOINT_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Refusing malformed or empty SHA-256 checkpoint hash."
+            exit 1
+          fi
+          if [[ ! "$SEQUENCE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Refusing a non-positive or malformed audit sequence number."
+            exit 1
+          fi
           echo "Submitted non-empty audit checkpoint: sequence $SEQUENCE"
 
           UPGRADED=$(curl --silent --show-error --fail --max-time 120 \
